@@ -1,4 +1,4 @@
-# 📁 _MOTORES_/Git/c__git_ui_projeto/_projeto.py
+# 📁 _MOTORES_/GITS/c__git_ui_projeto/_projeto.py
 """
 Tela 3 — GitUIProjeto
 Exibida quando há um projeto aberto com Git configurado.
@@ -42,7 +42,12 @@ from COMPARTILHADO_.UTILITARIOS.tema_widgets import (
 )
 from COMPARTILHADO_.processos.processo_sem_console import opcoes_processo_sem_console
 from CONFIGURA_.gerenciador_tema import tema_global
-from CONFIGURA_ import VERDE, COR_INFO, COR_GIT_TEXTO_NEUTRO
+from CONFIGURA_ import (
+    COR_GIT_TEXTO_NEUTRO,
+    COR_INFO,
+    LIMITE_ARQUIVO_GIT_GRANDE_BYTES,
+    VERDE,
+)
 from _NUCLEO_.contratos import CapabilityUnavailable, GitHost
 from COMPARTILHADO_.projeto_arquivos import (
     ler_metadados_projeto,
@@ -296,6 +301,7 @@ class GitUIProjeto(QWidget):
         self._aba_github = None
         self._abas_alteracoes = None
         self._abas_avancado = None
+        self._abas_terminal = None
         self._painel_commits_pendentes = None
         self._painel_arquivos_bloqueados = None
         self._painel_ignore_completo = None
@@ -471,6 +477,10 @@ class GitUIProjeto(QWidget):
         # ── Botão para abrir aba Git no terminal central ───────────────
         corpo = QWidget()
         corpo.setStyleSheet("background:#0d0d0d;")
+        corpo.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Fixed,
+        )
         lay_corpo = QVBoxLayout(corpo)
         lay_corpo.setContentsMargins(8, 8, 8, 8)
         lay_corpo.setSpacing(6)
@@ -583,6 +593,7 @@ class GitUIProjeto(QWidget):
         )
         self._gh_lbl_escopos = QLabel("Permissões do token: aguardando consulta.")
         self._gh_lbl_escopos.setWordWrap(True)
+        self._gh_lbl_escopos.setTextFormat(Qt.TextFormat.RichText)
         self._gh_lbl_escopos.setStyleSheet(
             "font-size:10px; color:#888; padding:2px 8px 8px 8px;"
         )
@@ -902,12 +913,19 @@ class GitUIProjeto(QWidget):
         descricao = dialogo.descricao()
         privado = dialogo.privado()
         chave_licenca = dialogo.licenca()
+        evento = self._iniciar_cancelamento_git(
+            "Criando repositório e commit inicial"
+        )
+        if evento is None:
+            return
         tipo = "privado" if privado else "público"
         caminho = self._caminho
         self._terminal.info(f"Criando repositório {tipo} '{nome}' no GitHub...")
         self._bloquear_botoes(True)
 
         def _criar():
+            if evento.is_set():
+                return None, "Operação cancelada pelo usuário."
             api = GitHubAPI()
             if chave_licenca and not localizar_arquivo_licenca(caminho):
                 modelo = api.obter_modelo_licenca(chave_licenca)
@@ -956,6 +974,46 @@ class GitUIProjeto(QWidget):
             preparado, erro_preparo = self._garantir_git_local(caminho)
             if not preparado:
                 return None, erro_preparo
+            cfg = config_github()
+            identidade = self._git.configurar_identidade_local(
+                caminho,
+                cfg.nome or cfg.login,
+                f"{cfg.login}@users.noreply.github.com",
+            )
+            if not identidade.ok:
+                return None, (
+                    "Não consegui configurar a identidade Git deste projeto: "
+                    f"{identidade.erro}"
+                )
+
+            if not self._git.tem_commit(caminho):
+                r_commit = self._git.salvar_versao(
+                    caminho,
+                    f"{versao} — Projeto publicado",
+                    cancel_event=evento,
+                    callback_progresso=self._terminal.relatar_progresso,
+                )
+                if not r_commit.ok:
+                    return None, f"Falha no commit inicial: {r_commit.erro}"
+            else:
+                alterados, estado = self._git.arquivos_alterados_resultado(caminho)
+                if not estado or not estado.ok:
+                    erro = getattr(estado, "erro", "") or (
+                        "Não consegui verificar as alterações locais."
+                    )
+                    return clone_url, erro
+                if alterados:
+                    r_commit = self._git.salvar_versao(
+                        caminho,
+                        f"{versao} — Projeto publicado",
+                        cancel_event=evento,
+                        callback_progresso=self._terminal.relatar_progresso,
+                    )
+                    if not r_commit.ok:
+                        return None, f"Falha no commit inicial: {r_commit.erro}"
+
+            if evento.is_set():
+                return None, "Operação cancelada pelo usuário."
             repositorio = api.criar_repositorio(
                 nome,
                 descricao=descricao,
@@ -974,6 +1032,8 @@ class GitUIProjeto(QWidget):
                 return None, (
                     "O GitHub criou o repositório, mas não retornou uma URL de clone."
                 )
+            if evento.is_set():
+                return clone_url, "Operação cancelada pelo usuário."
 
             vinculo = self._git.definir_remoto(caminho, clone_url, token)
             if not vinculo.ok:
@@ -981,42 +1041,20 @@ class GitUIProjeto(QWidget):
                     "O repositório foi criado no GitHub, mas não consegui vincular "
                     f"o remote origin local: {vinculo.erro}"
                 )
-            cfg = config_github()
-            self._git.configurar_usuario(
-                cfg.nome or cfg.login,
-                f"{cfg.login}@users.noreply.github.com",
+
+            r_push = self._git.enviar_para_github(
+                caminho,
+                token,
+                cancel_event=evento,
+                callback_progresso=self._terminal.relatar_progresso,
             )
-
-            if not self._git.tem_commit(caminho):
-                r_commit = self._git.salvar_versao(
-                    caminho,
-                    f"{versao} — Projeto publicado",
-                )
-                if not r_commit.ok:
-                    return clone_url, f"Falha no commit inicial: {r_commit.erro}"
-            else:
-                alterados, estado = self._git.arquivos_alterados_resultado(caminho)
-                if not estado or not estado.ok:
-                    erro = getattr(estado, "erro", "") or (
-                        "Não consegui verificar as alterações locais."
-                    )
-                    return clone_url, erro
-                if alterados:
-                    r_commit = self._git.salvar_versao(
-                        caminho,
-                        f"{versao} — Projeto publicado",
-                    )
-                    if not r_commit.ok:
-                        return clone_url, f"Falha no commit inicial: {r_commit.erro}"
-
-            r_push = self._git.enviar_para_github(caminho, token)
             if not r_push.ok:
                 return clone_url, f"Falha ao enviar o projeto: {r_push.erro}"
             config_github().adicionar_projeto_recente(nome, caminho, clone_url)
             return clone_url, ""
 
         def _concluido(resultado):
-            self._bloquear_botoes(False)
+            self._finalizar_cancelamento_git(evento)
             clone_url, erro = resultado or (None, "Erro desconhecido.")
             self._atualizar_estado_remoto()
             if erro:
@@ -1090,11 +1128,13 @@ class GitUIProjeto(QWidget):
         def _buscar():
             api = GitHubAPI()
             usuario = api.buscar_usuario()
+            acessos = config_github().acessos_token()
             return {
                 "ok": isinstance(usuario, dict),
                 "scopes": sorted(api.ultimo_scopes or []),
                 "informados": api.ultimo_scopes is not None,
                 "status": api.ultimo_status_http,
+                "fine_grained": acessos["fine_grained"],
             }
 
         def _exibir(resultado):
@@ -1117,11 +1157,18 @@ class GitUIProjeto(QWidget):
                 return
             if not resultado.get("informados"):
                 self._escopos_github_ativos = None
-                texto = (
-                    "O GitHub não informou os escopos desta sessão. "
-                    "A disponibilidade de permissões será confirmada ao usar cada ação."
-                )
-                cor = "#e5c07b"
+                if resultado.get("fine_grained"):
+                    texto = (
+                        "Token fine-grained validado (HTTP 200); "
+                        "o GitHub não publica X-OAuth-Scopes para este tipo. "
+                        "A permissão será verificada ao executar cada ação."
+                    )
+                else:
+                    texto = (
+                        "Token validado (HTTP 200), mas o GitHub não informou "
+                        "X-OAuth-Scopes. As permissões serão verificadas por ação."
+                    )
+                cor = "#fbbf24"
             else:
                 escopos = {
                     str(escopo).strip()
@@ -1129,13 +1176,30 @@ class GitUIProjeto(QWidget):
                     if str(escopo).strip()
                 }
                 self._escopos_github_ativos = sorted(escopos)
-                nomes = ("repo", "workflow", "delete_repo")
-                estado = [
-                    f"{nome}: {'disponível' if nome in escopos else 'ausente'}"
-                    for nome in nomes
-                ]
+                esperados = (
+                    "repo",
+                    "workflow",
+                    "delete_repo",
+                    "read:user",
+                    "user:email",
+                )
+                estado = []
+                for nome in esperados:
+                    disponivel = nome in escopos
+                    cor_item = "#4ade80" if disponivel else "#fbbf24"
+                    status_item = "disponível" if disponivel else "ausente"
+                    estado.append(
+                        f'<span style="color:{cor_item}">'
+                        f"{_html_escape(nome)}: {status_item}</span>"
+                    )
+                extras = sorted(escopos - set(esperados))
+                estado.extend(
+                    f'<span style="color:#4ade80">'
+                    f"{_html_escape(nome)}: disponível</span>"
+                    for nome in extras
+                )
                 texto = "Permissões do token — " + " · ".join(estado)
-                cor = "#4ec994" if all(nome in escopos for nome in nomes) else "#e5c07b"
+                cor = "#4ade80"
             self._gh_lbl_escopos.setText(texto)
             self._gh_lbl_escopos.setStyleSheet(
                 f"font-size:10px; color:{cor}; padding:2px 8px 8px 8px;"
@@ -1367,26 +1431,58 @@ class GitUIProjeto(QWidget):
     def _bloqueios_dos_commits(commits: list[dict]) -> list[dict]:
         encontrados = {}
         for commit in commits:
-            for item in (
-                *commit.get("arquivos_bloqueados", []),
-                *commit.get("arquivos_pesados", []),
-                *commit.get("pastas_pesadas", []),
-            ):
+            for item in commit.get("arquivos_bloqueados", []):
                 caminho = str(item.get("caminho", "")).strip()
                 if not caminho:
                     continue
                 atual = encontrados.setdefault(
-                    caminho,
-                    {"caminho": caminho, "motivos": [], "tamanho_bytes": 0},
+                    caminho, {
+                        "caminho": caminho,
+                        "motivos": [],
+                        "tamanho_bytes": 0,
+                        "eh_pasta": False,
+                    }
                 )
                 for motivo in item.get("motivos", []):
                     if motivo not in atual["motivos"]:
                         atual["motivos"].append(motivo)
-                if item in commit.get("arquivos_pesados", []) or item in commit.get(
-                    "pastas_pesadas", []
-                ):
-                    if "acima de 100 MB" not in atual["motivos"]:
-                        atual["motivos"].append("acima de 100 MB")
+                atual["tamanho_bytes"] = max(
+                    atual["tamanho_bytes"],
+                    int(item.get("tamanho_bytes", 0) or 0),
+                )
+            for item in commit.get("arquivos_pesados", []):
+                caminho = str(item.get("caminho", "")).strip()
+                if not caminho:
+                    continue
+                atual = encontrados.setdefault(
+                    caminho, {
+                        "caminho": caminho,
+                        "motivos": [],
+                        "tamanho_bytes": 0,
+                        "eh_pasta": False,
+                    }
+                )
+                if "acima de 100 MB" not in atual["motivos"]:
+                    atual["motivos"].append("acima de 100 MB")
+                atual["tamanho_bytes"] = max(
+                    atual["tamanho_bytes"],
+                    int(item.get("tamanho_bytes", 0) or 0),
+                )
+            for item in commit.get("pastas_pesadas", []):
+                caminho = str(item.get("caminho", "")).strip()
+                if not caminho:
+                    continue
+                atual = encontrados.setdefault(
+                    caminho, {
+                        "caminho": caminho,
+                        "motivos": [],
+                        "tamanho_bytes": 0,
+                        "eh_pasta": True,
+                    }
+                )
+                atual["eh_pasta"] = True
+                if "tamanho total da pasta" not in atual["motivos"]:
+                    atual["motivos"].append("tamanho total da pasta")
                 atual["tamanho_bytes"] = max(
                     atual["tamanho_bytes"],
                     int(item.get("tamanho_bytes", 0) or 0),
@@ -1396,8 +1492,12 @@ class GitUIProjeto(QWidget):
                 if not caminho:
                     continue
                 atual = encontrados.setdefault(
-                    caminho,
-                    {"caminho": caminho, "motivos": [], "tamanho_bytes": 0},
+                    caminho, {
+                        "caminho": caminho,
+                        "motivos": [],
+                        "tamanho_bytes": 0,
+                        "eh_pasta": False,
+                    }
                 )
                 if "Ignore Global" not in atual["motivos"]:
                     atual["motivos"].append("Ignore Global")
@@ -1428,7 +1528,9 @@ class GitUIProjeto(QWidget):
             if callable(ao_concluir):
                 ao_concluir()
             return
-        evento = self._iniciar_cancelamento_git()
+        evento = self._iniciar_cancelamento_git(
+            "Carregando commits pendentes"
+        )
         if evento is None:
             return
 
@@ -1465,8 +1567,10 @@ class GitUIProjeto(QWidget):
             total = int(resultado.get("tamanho_total_bytes", 0) or 0)
             bloqueios = self._bloqueios_dos_commits(commits)
             pesados = any(
-                commit.get("arquivos_pesados")
-                for commit in commits
+                not item.get("eh_pasta")
+                and int(item.get("tamanho_bytes", 0) or 0)
+                >= LIMITE_ARQUIVO_GIT_GRANDE_BYTES
+                for item in bloqueios
             )
             self._painel_commits_pendentes.definir_commits(
                 commits,
@@ -1483,7 +1587,7 @@ class GitUIProjeto(QWidget):
             )
             self._btn_enviar.setEnabled(
                 bool(commits)
-                and not bloqueios
+                and not pesados
                 and bool(config_github().token)
                 and self._verificar_remoto()
             )
@@ -1557,7 +1661,9 @@ class GitUIProjeto(QWidget):
         if not token:
             self._terminal.erro("Erro: não há sessão ativa")
             return
-        evento = self._iniciar_cancelamento_git()
+        evento = self._iniciar_cancelamento_git(
+            "Aplicando resolução do conflito de envio"
+        )
         if evento is None:
             return
         caminho = self._caminho
@@ -1573,6 +1679,7 @@ class GitUIProjeto(QWidget):
                 preferencia,
                 hash_versao=hash_versao,
                 cancel_event=evento,
+                callback_progresso=self._terminal.relatar_progresso,
             )
             if resultado and resultado.ok:
                 try:
@@ -1654,24 +1761,51 @@ class GitUIProjeto(QWidget):
         ):
             return
 
+        arquivos_grandes = [
+            item
+            for item in commit.get("arquivos_pesados", [])
+            if int(item.get("tamanho_bytes", 0) or 0)
+            >= LIMITE_ARQUIVO_GIT_GRANDE_BYTES
+        ]
+        if arquivos_grandes:
+            nomes = ", ".join(
+                f"{item.get('caminho', '')} "
+                f"({int(item.get('tamanho_bytes', 0) or 0):,} bytes)"
+                for item in arquivos_grandes
+            )
+            self._terminal.erro(
+                "Envio bloqueado: arquivo(s) individual(is) atingem o limite "
+                "de 100 MiB: "
+                + nomes
+            )
+            return
+        commits_selecionados = []
+        for item_commit in (
+            self._commits_pendentes_cache or {}
+        ).get("commits", []):
+            commits_selecionados.append(item_commit)
+            if item_commit.get("hash_completo") == hash_commit:
+                break
+        arquivos_ignorados = sorted({
+            str(caminho).strip()
+            for item_commit in commits_selecionados
+            for caminho in item_commit.get("arquivos_ignorados", [])
+            if str(caminho).strip()
+        })
+        if arquivos_ignorados:
+            nomes = ", ".join(arquivos_ignorados[:8])
+            self._terminal.aviso(
+                "Aviso: os commits pendentes contêm arquivos listados no "
+                f".gitignore / Ignore Global: {nomes}"
+            )
+
         caminho = self._caminho
-        evento = self._iniciar_cancelamento_git()
+        evento = self._iniciar_cancelamento_git(
+            "Enviando versões para o GitHub"
+        )
         if evento is None:
             return
         self._bloquear_botoes(True)
-        if commit.get("arquivos_pesados"):
-            nomes = ", ".join(
-                item.get("caminho", "")
-                for item in commit["arquivos_pesados"][:5]
-            )
-            self._terminal.aviso(
-                f"Esta versão contém arquivo(s) acima de 100 MB: {nomes}"
-            )
-        if commit.get("arquivos_ignorados"):
-            nomes = ", ".join(commit["arquivos_ignorados"][:5])
-            self._terminal.erro(
-                f"Envio bloqueado por arquivos do Ignore Global: {nomes}"
-            )
         self._terminal.info(f"Enviando versões até {hash_commit[:7]}...")
 
         def _enviar():
@@ -1680,6 +1814,7 @@ class GitUIProjeto(QWidget):
                 token,
                 hash_commit,
                 cancel_event=evento,
+                callback_progresso=self._terminal.relatar_progresso,
             )
             if resultado and resultado.ok:
                 from COMPARTILHADO_.versionamento import registrar_push
@@ -1748,7 +1883,7 @@ class GitUIProjeto(QWidget):
             return
 
         caminho = self._caminho
-        evento = self._iniciar_cancelamento_git()
+        evento = self._iniciar_cancelamento_git("Desfazendo último commit")
         if evento is None:
             return
         self._bloquear_botoes(True)
@@ -1784,7 +1919,9 @@ class GitUIProjeto(QWidget):
             )
             return
         caminho = self._caminho
-        evento = self._iniciar_cancelamento_git()
+        evento = self._iniciar_cancelamento_git(
+            "Limpando arquivos bloqueados do índice"
+        )
         if evento is None:
             return
         self._terminal.info("Limpando do índice os arquivos bloqueados...")
@@ -1855,7 +1992,9 @@ class GitUIProjeto(QWidget):
             return
 
         caminho = self._caminho
-        evento = self._iniciar_cancelamento_git()
+        evento = self._iniciar_cancelamento_git(
+            "Limpando histórico local bloqueado"
+        )
         if evento is None:
             return
         self._bloquear_botoes(True)
@@ -2139,7 +2278,7 @@ class GitUIProjeto(QWidget):
     def _ao_remover_bloqueado_ignore_global(self, arquivo: dict):
         self._alterar_regra_ignore_global(arquivo, adicionar=False)
 
-    def _iniciar_cancelamento_git(self):
+    def _iniciar_cancelamento_git(self, etapa="Operação Git"):
         """Cria o evento de interrupção compartilhado com o subprocesso Git."""
         try:
             if self._evento_cancelamento_git is not None:
@@ -2165,6 +2304,7 @@ class GitUIProjeto(QWidget):
             self._terminal.mostrar_cancelar(
                 lambda evento=evento: self._cancelar_operacao_git(evento)
             )
+            self._terminal.iniciar_progresso(etapa)
             return evento
         except Exception:
             evento = self._evento_cancelamento_git
@@ -2198,6 +2338,14 @@ class GitUIProjeto(QWidget):
             pass
         finally:
             self._operacao_em_andamento = False
+            try:
+                self._terminal.finalizar_progresso()
+            except RuntimeError:
+                log.aviso(
+                    _ARQ,
+                    "_finalizar_cancelamento_git",
+                    "terminal destruído ao encerrar progresso",
+                )
             try:
                 self._bloquear_botoes(False)
             finally:
@@ -2908,7 +3056,9 @@ class GitUIProjeto(QWidget):
 
         self._terminal.limpar_acao_recuperacao()
         caminho = self._caminho
-        evento = self._iniciar_cancelamento_git()
+        evento = self._iniciar_cancelamento_git(
+            "Verificando Ignore Global e alterações"
+        )
         if evento is None:
             return
         self._terminal.info("Verificando Ignore Global e alterações...")
@@ -2918,27 +3068,31 @@ class GitUIProjeto(QWidget):
             limpeza = self._git.limpar_cache_ignore_global(
                 caminho,
                 cancel_event=evento,
+                callback_progresso=self._terminal.relatar_progresso,
             )
             if not limpeza.ok:
                 return limpeza, [], None
             alterados, estado = self._git.arquivos_alterados_resultado(
-                caminho
+                caminho,
+                callback_progresso=self._terminal.relatar_progresso,
             )
             return limpeza, alterados, estado
 
         def _apos_preparar(resultado):
-            self._finalizar_cancelamento_git(evento)
             if evento.is_set():
+                self._finalizar_cancelamento_git(evento)
                 self._terminal.aviso("Preparação do salvamento cancelada.")
                 return
             try:
                 limpeza, alterados, resultado_status = resultado
             except (TypeError, ValueError):
+                self._finalizar_cancelamento_git(evento)
                 self._terminal.erro(
                     "Não consegui preparar os arquivos para salvar."
                 )
                 return
             if not limpeza or not limpeza.ok:
+                self._finalizar_cancelamento_git(evento)
                 erro_limpeza = getattr(limpeza, "erro", "") or (
                     "Não consegui limpar arquivos do Ignore Global."
                 )
@@ -2949,6 +3103,7 @@ class GitUIProjeto(QWidget):
                 )
                 return
             if not resultado_status or not resultado_status.ok:
+                self._finalizar_cancelamento_git(evento)
                 erro_status = getattr(resultado_status, "erro", "") or (
                     "Não consegui verificar as alterações do projeto."
                 )
@@ -2957,6 +3112,7 @@ class GitUIProjeto(QWidget):
                 return
 
             if not alterados:
+                self._finalizar_cancelamento_git(evento)
                 self._terminal.info("Nenhuma alteração detectada para salvar.")
                 self._terminal.info(
                     "Se esperava salvar arquivos, eles podem estar ignorados "
@@ -2969,7 +3125,9 @@ class GitUIProjeto(QWidget):
                 )
                 return
 
-            self._preparar_salvamento_com_alteracoes(caminho, alterados)
+            self._preparar_salvamento_com_alteracoes(
+                caminho, alterados, evento
+            )
 
         ponte = _em_thread(_preparar, _apos_preparar, self)
         self._pontes.append(ponte)
@@ -2978,8 +3136,10 @@ class GitUIProjeto(QWidget):
         self,
         caminho: str,
         alterados: list[dict],
+        evento,
     ):
         if self._caminho != caminho:
+            self._finalizar_cancelamento_git(evento)
             self._terminal.aviso("O projeto aberto mudou.")
             return
 
@@ -2988,17 +3148,26 @@ class GitUIProjeto(QWidget):
             mensagem = "Versão salva pelo hen Editor"
 
         self._terminal.info("Consultando tags e preparando VERSION...")
+        self._terminal.atualizar_etapa_progresso(
+            "Consultando tags e preparando VERSION"
+        )
 
         def _preparar_versao():
             return preparar_versao_commit(caminho)
 
         def _versao_pronta(resultado):
+            if evento.is_set():
+                self._finalizar_cancelamento_git(evento)
+                self._terminal.aviso("Preparação do salvamento cancelada.")
+                return
             if self._caminho != caminho:
+                self._finalizar_cancelamento_git(evento)
                 self._terminal.aviso("O projeto aberto mudou.")
                 return
             try:
                 versao_atual, nova_versao = resultado
             except (TypeError, ValueError):
+                self._finalizar_cancelamento_git(evento)
                 erro = "Não consegui preparar a versão para o commit."
                 self._terminal.erro(erro)
                 log.erro(_ARQ, "_ao_salvar", erro)
@@ -3011,6 +3180,7 @@ class GitUIProjeto(QWidget):
                 nova_versao=nova_versao,
                 versao_atual=versao_atual,
                 qtd_arquivos=len(alterados),
+                evento=evento,
             )
 
         ponte = _em_thread(_preparar_versao, _versao_pronta, self)
@@ -3099,6 +3269,7 @@ class GitUIProjeto(QWidget):
         qtd_arquivos: int,
         tentativa_recuperacao: bool = False,
         index_lock_ja_recuperado: bool = False,
+        evento=None,
     ):
         caminho = self._caminho
         if not caminho:
@@ -3111,9 +3282,19 @@ class GitUIProjeto(QWidget):
             else "Salvando versão..."
         )
         self._terminal.info(texto)
-        evento = self._iniciar_cancelamento_git()
         if evento is None:
-            return
+            evento = self._iniciar_cancelamento_git(
+                "Salvando versão (git add / commit)"
+            )
+            if evento is None:
+                return
+        else:
+            if evento is not self._evento_cancelamento_git:
+                return
+            self._terminal.atualizar_etapa_progresso(
+                "Salvando versão (git add / commit)",
+                percentual=35,
+            )
         self._bloquear_botoes(True)
         log.info(_ARQ, "_ao_salvar", f"commit em {caminho}")
 
@@ -3122,6 +3303,7 @@ class GitUIProjeto(QWidget):
                 caminho,
                 mensagem,
                 cancel_event=evento,
+                callback_progresso=self._terminal.relatar_progresso,
             )
             if (
                 resultado
@@ -3153,6 +3335,7 @@ class GitUIProjeto(QWidget):
             return self._git.arquivos_pesados(
                 caminho,
                 cancel_event=evento,
+                callback_progresso=self._terminal.relatar_progresso,
             )
 
         def _apos_analise(resultado_analise):
@@ -3866,21 +4049,23 @@ class GitUIProjeto(QWidget):
             ]
         if arquivos_pesados:
             nomes = ", ".join(
-                item.get("caminho", "")
+                f"{item.get('caminho', '')} "
+                f"({int(item.get('tamanho_bytes', 0) or 0):,} bytes)"
                 for item in arquivos_pesados[:5]
             )
             self._terminal.aviso(
-                f"Enviando versão(ões) com arquivo(s) acima de 100 MB: {nomes}"
+                f"Arquivo(s) individual(is) no limite GitHub: {nomes}"
             )
         arquivos_ignorados = cache.get("arquivos_ignorados", [])
         if arquivos_ignorados:
             nomes = ", ".join(arquivos_ignorados[:5])
-            self._terminal.erro(
-                f"Os commits pendentes incluem arquivos bloqueados pelo Ignore Global: {nomes}"
+            self._terminal.aviso(
+                "Aviso: os commits pendentes contêm arquivos listados no "
+                f".gitignore / Ignore Global: {nomes}"
             )
 
         caminho = self._caminho
-        evento = self._iniciar_cancelamento_git()
+        evento = self._iniciar_cancelamento_git("Enviando para o GitHub")
         if evento is None:
             return
         self._terminal.info("Enviando para o GitHub...")
@@ -3892,6 +4077,7 @@ class GitUIProjeto(QWidget):
                 caminho,
                 token,
                 cancel_event=evento,
+                callback_progresso=self._terminal.relatar_progresso,
             )
             if resultado and resultado.ok:
                 try:
@@ -4030,7 +4216,9 @@ class GitUIProjeto(QWidget):
         ):
             return
 
-        evento = self._iniciar_cancelamento_git()
+        evento = self._iniciar_cancelamento_git(
+            "Recriando histórico e enviando (git push)"
+        )
         if evento is None:
             return
         caminho = self._caminho
@@ -4049,6 +4237,7 @@ class GitUIProjeto(QWidget):
                 caminho,
                 token,
                 cancel_event=evento,
+                callback_progresso=self._terminal.relatar_progresso,
             )
             if resultado and resultado.ok:
                 try:
@@ -4157,7 +4346,9 @@ class GitUIProjeto(QWidget):
         ):
             return
 
-        evento = self._iniciar_cancelamento_git()
+        evento = self._iniciar_cancelamento_git(
+            "Enviando forçado (git push)"
+        )
         if evento is None:
             return
         caminho = self._caminho
@@ -4170,6 +4361,7 @@ class GitUIProjeto(QWidget):
                 caminho,
                 token,
                 cancel_event=evento,
+                callback_progresso=self._terminal.relatar_progresso,
             )
             if resultado and resultado.ok:
                 try:
@@ -4236,7 +4428,9 @@ class GitUIProjeto(QWidget):
             self._terminal.erro("Erro: não há sessão ativa")
             return
 
-        evento = self._iniciar_cancelamento_git()
+        evento = self._iniciar_cancelamento_git(
+            "Baixando e reenviando alterações"
+        )
         if evento is None:
             return
         caminho = self._caminho
@@ -4249,6 +4443,7 @@ class GitUIProjeto(QWidget):
                 caminho,
                 token,
                 cancel_event=evento,
+                callback_progresso=self._terminal.relatar_progresso,
             )
             if resultado and resultado.ok:
                 try:
@@ -4315,7 +4510,9 @@ class GitUIProjeto(QWidget):
         ):
             return
 
-        evento = self._iniciar_cancelamento_git()
+        evento = self._iniciar_cancelamento_git(
+            "Baixando alterações (git pull)"
+        )
         if evento is None:
             return
         self._terminal.info("Verificando atualizações...")
@@ -4327,6 +4524,7 @@ class GitUIProjeto(QWidget):
                 self._caminho,
                 token,
                 cancel_event=evento,
+                callback_progresso=self._terminal.relatar_progresso,
             )
 
         def _concluido(r):
@@ -4404,7 +4602,9 @@ class GitUIProjeto(QWidget):
             return
 
         caminho = self._caminho
-        evento = self._iniciar_cancelamento_git()
+        evento = self._iniciar_cancelamento_git(
+            "Baixando alterações (git pull)"
+        )
         if evento is None:
             return
         self._terminal.info("Carregando histórico...")
@@ -4454,10 +4654,11 @@ class GitUIProjeto(QWidget):
             ):
                 self._commits_pendentes_cache = None
                 self._carregar_commits_pendentes()
+            abas_terminal = getattr(self, "_abas_terminal", None)
             if (
                 self._painel_arquivos_bloqueados is not None
-                and self._abas_terminal is not None
-                and self._abas_terminal.currentIndex() == 2
+                and abas_terminal is not None
+                and abas_terminal.currentIndex() == 2
             ):
                 self._carregar_arquivos_bloqueados()
 

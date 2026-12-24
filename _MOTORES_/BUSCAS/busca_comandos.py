@@ -1,4 +1,4 @@
-# 📁 _MOTORES_.BUSCAS/busca_comandos.py
+# 📁 _MOTORES_/BUSCAS/busca_comandos.py
 # coding: utf-8
 from .modelo_resultado import ResultadoBusca, TipoBusca
 from _NUCLEO_.contratos import CapabilityUnavailable

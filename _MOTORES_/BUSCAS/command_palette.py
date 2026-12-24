@@ -1,4 +1,4 @@
-# 📁 _MOTORES_.BUSCAS/command_palette.py
+# 📁 _MOTORES_/BUSCAS/command_palette.py
 # coding: utf-8
 """Command Palette — popup de comandos conectado ao núcleo via SearchHost."""
 from PySide6.QtWidgets import (

@@ -1,4 +1,4 @@
-# 📁 _MOTORES_.EDITORES/Autocomplete/autocomplete.py
+# 📁 _MOTORES_/EDITORES/Autocomplete/autocomplete.py
 # -*- coding: utf-8 -*-
 # 📁 _MOTORES_.EDITORES/Autocomplete/autocomplete.py
 """
@@ -451,6 +451,15 @@ def _arquivos_do_projeto(project_path: str, path_prefixo: str, arq_prefixo: str)
         })
 
     return resultado
+
+
+def _contexto_import_sem_prefixo(texto: str) -> bool:
+    """Permite acionar Jedi após espaços que aguardam nomes em uma importação."""
+    return bool(re.match(
+        r"^\s*(?:import\s+(?:[\w.]+\s*,\s*)*|"
+        r"from\s+[\w.]+\s+import\s+(?:[\w.]+\s*,\s*)*)$",
+        texto,
+    ))
 
 def _jedi_permitido(editor) -> bool:
     """
@@ -1226,7 +1235,11 @@ class GerenciadorAutocomplete:
         coluna      = cursor.positionInBlock()
         char_antes  = bloco_texto[coluna - 1] if 0 < coluna <= len(bloco_texto) else ""
 
-        if char_antes in (" ", "\t", ")", "]", "}", ";"):
+        contexto_import = (
+            char_antes in (" ", "\t")
+            and _contexto_import_sem_prefixo(bloco_texto[:coluna])
+        )
+        if char_antes in (" ", "\t", ")", "]", "}", ";") and not contexto_import:
             self.fechar()
 
             return

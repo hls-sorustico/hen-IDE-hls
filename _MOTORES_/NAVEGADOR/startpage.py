@@ -1,3 +1,4 @@
+# 📁 _MOTORES_/NAVEGADOR/startpage.py
 """Página inicial local e segura do navegador integrado."""
 
 from __future__ import annotations
@@ -5,6 +6,20 @@ from __future__ import annotations
 import html
 
 from _NUCLEO_.APP.browser_address import is_http_url
+
+_ATALHOS_DESENVOLVIMENTO = [
+    {"url": "https://github.com/", "title": "GitHub"},
+    {"url": "https://pypi.org/", "title": "PyPI"},
+    {"url": "https://docs.python.org/3/", "title": "Documentação Python"},
+    {
+        "url": "https://doc.qt.io/qtforpython-6/",
+        "title": "Documentação PySide6 / Qt",
+    },
+    {
+        "url": "https://aistudio.google.com/",
+        "title": "Google AI Studio",
+    },
+]
 
 
 def _cards(itens: list[dict]) -> str:
@@ -58,4 +73,6 @@ overflow-wrap:anywhere}}.vazio{{padding:12px;border:1px dashed #52675a}}
 <main><h1>Navegador</h1><p>Favoritos e páginas recentes</p>{aviso}
 <section><h2>Favoritos</h2><div class="grid">{_cards(favoritos)}</div></section>
 <section><h2>Recentes</h2><div class="grid">{cards_recentes}</div></section>
+<section><h2>Atalhos de desenvolvimento</h2>
+<div class="grid">{_cards(_ATALHOS_DESENVOLVIMENTO)}</div></section>
 </main></html>"""

@@ -1,10 +1,11 @@
-# _MOTORES_/SAC/sac_conhecimento.py
+# 📁 _MOTORES_/SAC/sac_conhecimento.py
 from datetime import datetime
 import json
 import os
 import shutil
 from pathlib import Path
 from LOG_.log import log
+from .sac_indice import detectar_dependencias_circulares
 TEMPLATE_PROJETO = """\
 # [Nome do Projeto]
 
@@ -662,25 +663,8 @@ class GerenciadorConhecimento:
         return True
 
     def _detectar_circulares(self, indice: dict) -> list[tuple]:
-        """Detecta pares de arquivos com dependência circular."""
-        base_map: dict[str, str] = {}
-        for arq_id in indice:
-            base = Path(arq_id).stem
-            base_map[base] = arq_id
-
-        circulares = set()
-        for arq_id, dados in indice.items():
-            nome_base = Path(arq_id).stem
-            for imp in dados.get("imports", []):
-                imp_id = base_map.get(imp)
-                if not imp_id:
-                    continue
-                imp_dados = indice.get(imp_id, {})
-                if nome_base in imp_dados.get("imports", []):
-                    par = tuple(sorted([Path(arq_id).name, Path(imp_id).name]))
-                    circulares.add(par)
-
-        return list(circulares)
+        """Detecta ciclos usando caminhos de módulos resolvidos pelo indexador."""
+        return detectar_dependencias_circulares(indice)
 
     # ── System prompt ─────────────────────────────────────────────────────────
 

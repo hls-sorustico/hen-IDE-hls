@@ -1,4 +1,4 @@
-# _MOTORES_.EDITORES/Mult_Linguas/YAML/realce.py
+# 📁 _MOTORES_/EDITORES/Mult_Linguas/YAML/realce.py
 """
 Realce de sintaxe YAML — usa as chaves do tema hen.
 Suporta: chaves (key:), valores escalares, âncoras/aliases,

@@ -32,9 +32,9 @@ _ACOES: dict[str, str] = {
     # ── Edição básica ──────────────────────────────────────────────
     "editor::Desfazer":                    "desfazer",
     "editor::Refazer":                     "refazer",
-    "editor::RefazerAlternativo":          "refazer",
     "editor::SalvarArquivo":               "salvar_arquivo",
     "editor::SelecionarTudo":              "selecionar_tudo",
+    "editor::FecharAba":                    "_fechar_aba_atual_com_save",
     "editor::Recortar":                    "recortar",
     "editor::Copiar":                      "copiar",
     "editor::Colar":                       "colar",
@@ -76,12 +76,24 @@ _ACOES: dict[str, str] = {
     "editor::AdicionarCursorAbaixo":       "adicionar_cursor_abaixo",
     "editor::SelecionarTodasOcorrencias":  "selecionar_todas_ocorrencias",
     "editor::SelecionarProximaOcorrencia": "selecionar_proxima_ocorrencia",
+    # ── FileTree ─────────────────────────────────────────────────
+    "filetree::NovoArquivo":               "filetree_novo_arquivo",
+    "filetree::NovaPasta":                 "filetree_nova_pasta",
+    "filetree::Renomear":                  "filetree_renomear",
+    "filetree::Copiar":                    "filetree_copiar",
+    "filetree::Recortar":                  "filetree_recortar",
+    "filetree::Colar":                     "filetree_colar",
+    "filetree::Apagar":                    "filetree_apagar",
+    "filetree::Desfazer":                  "filetree_desfazer",
+    "filetree::Abrir":                     "filetree_abrir",
+    "filetree::AbrirPrevia":               "filetree_abrir_previa",
     # ── Dobramento ─────────────────────────────────────────────────
     "editor::RecolherBloco":               "recolher_bloco",
     "editor::ExpandirBloco":               "expandir_bloco",
     "editor::RecolherTudo":                "recolher_tudo",
     "editor::ExpandirTudo":                "expandir_tudo",
     # ── IDE ────────────────────────────────────────────────────────
+    "ide::JanelaInicial":                  "abrir_janela_inicial",
     "ide::NovoProjeto":                    "abrir_janela_inicial",
     "ide::AbrirProjeto":                   "abrir_projeto",
     "ide::TelaCheia":                      "alternar_tela_cheia",
@@ -92,11 +104,15 @@ _ACOES: dict[str, str] = {
     "ide::AbrirAutoComplete":              "abrir_autocomplete",
     "ide::AbrirEditorConfig":              "abrir_configurar",
     "ide::AbrirPainelErros":               "abrir_painel_erros",
-    "ide::AbrirArquivoNucleo":             "abrir_nucleo_config",
+    # Ação antiga ainda pode existir em atalhos.json personalizados.
+    "ide::AbrirArquivoNucleo":             "abrir_configuracoes_sac",
     "ide::AbrirPromptNucleo":              "abrir_prompt_nucleo",   # IMP-D
     "ide::AbrirExecutores":                "abrir_executores",
     "ide::AbrirArquivoExecutavel":         "abrir_executavel_config",
+    "ide::AbrirConfiguracoesSAC":          "abrir_configuracoes_sac",
     "ide::FormatarCodigo":                 "formatar_codigo_nucleo",
+    "sac::AtualizarCabecalhos":            "sac_atualizar_cabecalhos",
+    "sac::FormatarProjeto":                "sac_formatar_projeto",
     "ide::AbrirNavegador":                 "abrir_navegador",
     "navegador::AbrirNavegador":           "abrir_navegador",
     "outline::AlternarFoco":               "alternar_outline",
@@ -105,6 +121,11 @@ _ACOES: dict[str, str] = {
     "terminal::NovoTerminal":              "novo_terminal",
     "terminal::FecharTerminalAtivo":       "fechar_terminal_ativo",
     "terminal::LimparTerminal":            "limpar_terminal_ativo",
+    "terminal::EnviarParaIA":              "enviar_terminal_para_ia",
+    # ── IA ─────────────────────────────────────────────────────────
+    "ia::FocarInput":                      "focar_input_ia",
+    "ia::AnexarArquivoAtual":              "anexar_arquivo_atual_ia",
+    "ia::GravarVoz":                       "alternar_gravacao_voz_ia",
     # ── Painéis visuais ────────────────────────────────────────────
     "ide::AlternarPainelArquivos":         "alternar_painel_arquivos",
     "ide::AlternarPainelIA":               "alternar_painel_ia",
@@ -115,6 +136,28 @@ _ACOES: dict[str, str] = {
     "tarefa::CriarVenv":                   "tarefa_criar_venv",
     "tarefa::AtivarVenvAtualizarPip":      "tarefa_ativar_venv",
     "tarefa::ConfigurarNovoProjeto":       "abrir_janela_inicial",
+}
+
+_ATALHOS_FIXOS: dict[str, str] = {
+    "ctrl-s": "editor::SalvarArquivo",
+    "ctrl-shift-j": "ide::JanelaInicial",
+    "ctrl-shift-f": "ide::AlternarPainelArquivos",
+    "ctrl-shift-i": "ide::AlternarPainelIA",
+    "ctrl-shift-g": "ide::AlternarPainelGit",
+    "ctrl-shift-t": "terminal::AlternarVisibilidade",
+    "ctrl-shift-e": "ide::AlternarEditor",
+    "ctrl-shift-o": "outline::AlternarFoco",
+    "ctrl-shift-n": "navegador::AbrirNavegador",
+    "ctrl-shift-b": "busca::AbrirBarra",
+    "ctrl-1": "ide::AbrirTarefasDoProjeto",
+    "ctrl-2": "ide::AbrirTarefasGlobais",
+    "ctrl-3": "ide::AbrirArquivoConfiguracoes",
+    "ctrl-4": "ide::AbrirArquivoAtalhos",
+    "ctrl-5": "ide::AbrirEditorConfig",
+    "ctrl-6": "ide::AbrirAutoComplete",
+    "ctrl-7": "ide::AbrirConfiguracoesSAC",
+    "ctrl-8": "ide::AbrirExecutores",
+    "ctrl-9": "ide::AbrirArquivoExecutavel",
 }
 
 
@@ -131,7 +174,12 @@ def _mapear_teclas_por_acao(dados, registrar) -> dict[str, list[str]]:
         for tecla, acao in atalhos.items():
             tecla_formatada = registrar(str(tecla), acao, contexto)
             if tecla_formatada and isinstance(acao, str):
-                lista = teclas_por_acao.setdefault(acao, [])
+                acao_cache = (
+                    "ide::AbrirConfiguracoesSAC"
+                    if acao == "ide::AbrirArquivoNucleo"
+                    else acao
+                )
+                lista = teclas_por_acao.setdefault(acao_cache, [])
                 if tecla_formatada not in lista:
                     lista.append(tecla_formatada)
     return teclas_por_acao
@@ -305,6 +353,12 @@ class GerenciadorAtalhos(QObject):
 
         # Troca o cache de uma vez, somente depois de processar os dados.
         self._teclas_por_acao = _mapear_teclas_por_acao(dados, self._registrar)
+        for tecla, acao in _ATALHOS_FIXOS.items():
+            tecla_formatada = self._registrar(tecla, acao, "Global")
+            if tecla_formatada:
+                lista = self._teclas_por_acao.setdefault(acao, [])
+                if tecla_formatada not in lista:
+                    lista.insert(0, tecla_formatada)
 
         if os.path.isfile(caminho) and caminho not in self._watcher.files():
             if not self._watcher.addPath(caminho):
@@ -382,7 +436,7 @@ class GerenciadorAtalhos(QObject):
             return None
 
         contexto_norm = str(contexto).strip().casefold()
-        contextos_foco = {"editor", "terminal"}
+        contextos_foco = {"editor", "terminal", "filetree"}
         contextos_app = {"global", "workspace", "buscas", "navegador"}
         if contexto_norm not in contextos_foco | contextos_app:
             log.erro(
@@ -466,6 +520,9 @@ class GerenciadorAtalhos(QObject):
             obter_aba = getattr(tabs, "currentWidget", None)
             alvo = obter_aba() if callable(obter_aba) else None
             return self._widget_descendente_de(foco, alvo)
+        if grupo == "filetree":
+            painel = getattr(self._janela, "painel_arquivos", None)
+            return self._widget_descendente_de(foco, painel)
         return True
 
     def _atualizar_contextos(self, *_args) -> None:
@@ -488,7 +545,7 @@ class GerenciadorAtalhos(QObject):
             "tab": "Tab", "del": "Delete", "backspace": "Backspace",
             "space": "Space", "home": "Home", "end": "End",
             "pageup": "PageUp", "pagedown": "PageDown",
-            "+": "Plus", "-": "Minus", "=": "Equal",
+            "+": "+", "-": "-", "=": "=",
             "f1":  "F1",  "f2":  "F2",  "f3":  "F3",  "f4":  "F4",
             "f5":  "F5",  "f6":  "F6",  "f7":  "F7",  "f8":  "F8",
             "f9":  "F9",  "f10": "F10", "f11": "F11", "f12": "F12",

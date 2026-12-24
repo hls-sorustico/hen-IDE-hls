@@ -1,4 +1,4 @@
-# 📁 _MOTORES_.TERMINAIS/Mult_Terminais/executor_explorer.py
+# 📁 _MOTORES_/TERMINAIS/Mult_Terminais/executor_explorer.py
 """
 ExecutorExplorer — painel visual para configurar os executores de linguagem.
 
@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
 
 from COMPARTILHADO_.UTILITARIOS.icones import icone_tema
 from CONFIGURA_.gerenciador_tema import tema_global
+from LOG_.log import log
 # ─────────────────────────────────────────────────────────────────────────────
 _ESTILO_BTN = (
     "QPushButton { background: transparent; color: #555; border: 1px solid #333; "
@@ -175,6 +176,8 @@ class ExecutorExplorer(QWidget):
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self._linhas: dict[str, _LinhaExecutor] = {}
+        self._gerenciador_executores = None
+        self._gerenciador_indisponivel = False
         # Vínculo com a aba do editor — usado por _ao_fechar_aba_terminal
         from CONFIGURA_ import ARQUIVO_EXECUTORES
         self._caminho = ARQUIVO_EXECUTORES
@@ -182,8 +185,10 @@ class ExecutorExplorer(QWidget):
         self._carregar()
 
         # Hot-reload quando gerenciador salva
-        from CONFIGURA_.gerenciador_executores import exec_global
-        exec_global().executores_alterados.connect(self._carregar)
+        if self._gerenciador_executores is not None:
+            self._gerenciador_executores.executores_alterados.connect(
+                self._carregar
+            )
 
     def _build(self) -> None:
         t     = tema_global()
@@ -231,9 +236,36 @@ class ExecutorExplorer(QWidget):
         scroll.setStyleSheet(f"QScrollArea {{ background: {fundo}; border: none; }}")
         raiz.addWidget(scroll)
 
+    def _mostrar_gerenciador_indisponivel(self, erro: ImportError) -> None:
+        log.erro(
+            "executor_explorer.py",
+            "_carregar",
+            f"gerenciador de executores indisponível: {erro}",
+        )
+        aviso = QLabel(
+            "O painel de executores está indisponível porque "
+            "CONFIGURA_.gerenciador_executores não pôde ser carregado. "
+            "O arquivo JSON continua aberto no editor."
+        )
+        aviso.setWordWrap(True)
+        aviso.setStyleSheet(
+            "color: #e0a458; background: transparent; padding: 16px;"
+        )
+        self._vlay.insertWidget(0, aviso)
+
     def _carregar(self) -> None:
-        from CONFIGURA_.gerenciador_executores import exec_global
-        gex = exec_global()
+        if self._gerenciador_indisponivel:
+            return
+        try:
+            from CONFIGURA_.gerenciador_executores import exec_global
+            gex = exec_global()
+        except ImportError as exc:
+            self._gerenciador_executores = None
+            self._gerenciador_indisponivel = True
+            self._mostrar_gerenciador_indisponivel(exc)
+            return
+
+        self._gerenciador_executores = gex
 
         for nome in gex.linguagens():
             cfg = gex.get_config(nome)

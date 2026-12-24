@@ -1,4 +1,4 @@
-# 📁 _MOTORES_.EDITORES/Utilidades/texto_utils.py
+# 📁 _MOTORES_/EDITORES/Ui/Utilidades/texto_utils.py
 # Versão única — usada por _MOTORES_.EDITORES e _MOTORES_
 
 def obter_indentacao(linha: str) -> int:

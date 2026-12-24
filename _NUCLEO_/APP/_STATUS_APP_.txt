@@ -1,8 +1,8 @@
-# 📁 _NUCLEO_.APP/_STATUS_NUCLEO_/app.txt
+# 📁 _NUCLEO_/APP/_STATUS_APP_.txt
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
   _NUCLEO_.APP — STATUS DO MÓDULO
-Última atualização: 2026-11-30 (blindagem noconsole e encerramento cooperativo do indexador)
+Última atualização: 2026-12-18 (tela vazia com rolagem e preview reutilizado)
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 AUDITORIA DO EXECUTÁVEL SEM CONSOLE — 2026-11-30
@@ -29,6 +29,9 @@ IMPLEMENTADO  ✅
 • MainWindow — janela principal frameless, layout 3 colunas com QSplitter
 • TabWidget — gerencia abas de CodeEditor com suporte a modificação não salva,
   reindexação, add_new_tab_com_conteudo e sinal aba_adicionada
+• EditorEmptyState — quando não há abas, organiza atalhos em duas colunas:
+  ações dos painéis e ações de configuração Ctrl+1 a Ctrl+9, lidas do
+  gerenciador de atalhos ativo e atualizadas no hot-reload do JSON
 • TabWidget.open_preview() — abre aba em modo preview (itálico); re-emite
   currentChanged após setar _preview_editor para BarraTitulo reconstruir com
   estado correto (sem esse emit, o itálico nunca aparecia)
@@ -291,3 +294,16 @@ PROBLEMAS CONHECIDOS  ⚠️
 ✅ terminal_tab_widget.py: abrir_aba_prompt_nucleo() adicionado
 ✅ main_window/mixin_layout.py: abrir_prompt_nucleo() + import ATALHO_PROMPTS_NUCLEO
 ✅ main_window/base.py: QShortcut(Ctrl+0) → abrir_prompt_nucleo + item de menu
+
+--- 2026-12-18: Tela vazia com rolagem e preview reutilizado ---
+✅ editor_empty_state.py: conteúdo da EditorEmptyState dentro de QScrollArea
+   transparente (emptyScroll / emptyScrollContent); estilos restritos ao
+   seletor QScrollArea#emptyScroll para não apagar fundo/borda/hover dos botões.
+✅ editor_empty_state.py: EditorArea._MIN_ALTURA_VAZIO = 260 usado em
+   minimumSizeHint()/sizeHint() quando a tela vazia está ativa — o terminal
+   não espreme mais o conteúdo; o restante rola.
+✅ tab_widget.py: _converter_preview_para_permanente() só converte quando
+   editor.is_modified() é True (textChanged por fold/layout não promove a prévia).
+✅ tab_widget.py: open_preview() reaplica realce.rehighlight() ao reutilizar o
+   editor de prévia (o bloqueio de sinais do documento escondia o texto novo
+   do highlighter).

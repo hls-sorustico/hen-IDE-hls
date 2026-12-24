@@ -1,31 +1,110 @@
+# 📁 _MOTORES_/SAC/sac_indice.py
 
 # _MOTORES_/SAC/sac_indice.py
 
 import ast
+import fnmatch
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from PySide6.QtCore import QObject, QThread, QTimer, Signal
+from _MOTORES_.DISTRIBUIR.gitignore import (
+    deve_pular_arquivo_auto,
+    deve_pular_diretorio_auto,
+)
+from COMPARTILHADO_.gitignore import GitIgnore
 from LOG_.log import log
 _ARQ = "sac_indice.py"
 
 PASTAS_EXCLUIDAS = {
-    "_GERENTE_PROJETO_", ".venv", ".idea", ".git", "__pycache__",
-    "venv", "env", ".env", ".nox", ".tox", ".hen", ".hen",
-    "NUCLEO", "_NUCLEO_", "SAC", "_SAC_", "X_CONTEXTOS",
-    ".zed", ".RESUMO",
+    ".git", ".hen", ".venv", "venv", "env", ".env", ".nox", ".tox",
+    "__pycache__", ".mypy_cache", ".pytest_cache", "node_modules",
+    "build", "dist",
 }
 
 
-def _preferencias_ignorar() -> tuple[set[str], set[str]]:
-    try:
-        from .configuracao import sac_config_global
+def _valores_lista(cfg, secao: str, chave: str) -> set[str]:
+    valores = cfg.obter(secao, chave, [])
+    if not isinstance(valores, (list, tuple, set)):
+        log.aviso(
+            _ARQ,
+            "_valores_lista",
+            f"opção {secao}.{chave} inválida; esperado uma lista",
+        )
+        return set()
+    return {valor for valor in valores if isinstance(valor, str) and valor}
 
-        cfg = sac_config_global()
-        pastas = set(cfg.obter("indice", "pastas_ignorar", []))
-        arquivos = set(cfg.obter("formatar", "arquivos_ignorar", []))
-        return pastas, arquivos
-    except Exception:
-        return set(), set()
+
+def _preferencias_ignorar(
+    projeto_path: Path,
+) -> tuple[set[str], set[str], GitIgnore]:
+    from .configuracao import sac_config_global
+
+    cfg = sac_config_global()
+    pastas = (
+        PASTAS_EXCLUIDAS
+        | _valores_lista(cfg, "formatar", "pastas_fixas_ignorar")
+        | _valores_lista(cfg, "formatar", "pastas_ignorar")
+        | _valores_lista(cfg, "indice", "pastas_ignorar")
+    )
+    arquivos = (
+        _valores_lista(cfg, "formatar", "arquivos_ignorar")
+        | _valores_lista(cfg, "indice", "arquivos_ignorar")
+    )
+    return (
+        {pasta.casefold() for pasta in pastas},
+        {arquivo.casefold() for arquivo in arquivos},
+        GitIgnore.from_project(projeto_path),
+    )
+
+
+def _arquivo_de_teste(chave: str) -> bool:
+    caminho = PurePosixPath(chave.replace("\\", "/"))
+    pastas = {parte.casefold() for parte in caminho.parts[:-1]}
+    nome = caminho.stem.casefold()
+    return bool(pastas & {"test", "tests", "teste", "testes"}) or (
+        nome.startswith("test_") or nome.endswith("_test")
+    )
+
+
+def _conteudo_util(relativo: str) -> bool:
+    caminho = PurePosixPath(relativo)
+    partes = {parte.casefold() for parte in caminho.parts}
+    return (
+        caminho.name.casefold() in {"changelog.md", "version"}
+        or "intro" in partes
+    )
+
+
+def _deve_ignorar(
+    caminho: Path,
+    raiz: Path,
+    pastas_ignoradas: set[str],
+    arquivos_ignorados: set[str],
+    gitignore: GitIgnore,
+    *,
+    is_dir: bool = False,
+) -> bool:
+    if (
+        deve_pular_diretorio_auto(caminho, raiz)
+        if is_dir
+        else deve_pular_arquivo_auto(caminho, raiz)
+    ):
+        return True
+    try:
+        relativo = caminho.resolve().relative_to(raiz.resolve()).as_posix()
+    except (OSError, ValueError):
+        return True
+    partes = PurePosixPath(relativo).parts
+    if any(parte.casefold() in pastas_ignoradas for parte in partes):
+        return True
+    if not is_dir and any(
+        fnmatch.fnmatchcase(caminho.name.casefold(), padrao)
+        for padrao in arquivos_ignorados
+    ):
+        return True
+    if _conteudo_util(relativo):
+        return False
+    return gitignore.is_ignored(relativo, is_dir=is_dir)
 
 
 # Fallback para extensões de texto — lido do config em runtime
@@ -39,7 +118,7 @@ _EXT_TEXTO_PADRAO: frozenset = frozenset({
 # Nomes especiais sem extensão — sempre contados como texto (fundamental, não vai pro config)
 _NOMES_TEXTO: frozenset = frozenset({
     ".gitignore", ".gitattributes", ".editorconfig",
-    "Makefile", "Procfile", "Dockerfile",
+    "makefile", "procfile", "dockerfile", "changelog.md", "version",
 })
 
 # ⚠️  função grande (67 linhas)
@@ -58,7 +137,9 @@ def _varrer_arquivo(path: Path) -> dict:
     funcoes: list  = []
     classes: list  = []
     imports: set   = set()
-    chamadas: set  = set()
+    chamadas: set[str] = set()
+    referencias: set[str] = set()
+    especificacoes_import: set[tuple[str, str, int, tuple[str, ...]]] = set()
     linhas: int    = len(codigo.splitlines())
 
     # ── Funções e classes (top-level + métodos de classe) ────────────────────
@@ -69,6 +150,7 @@ def _varrer_arquivo(path: Path) -> dict:
                 "nome":     node.name,
                 "descricao": desc.strip().split("\n")[0],
                 "linhas":   node.end_lineno - node.lineno + 1,
+                "escopo":   "modulo",
             })
         elif isinstance(node, ast.ClassDef):
             desc_cls = ast.get_docstring(node) or "Sem descrição"
@@ -84,23 +166,34 @@ def _varrer_arquivo(path: Path) -> dict:
                         "nome":     f"{node.name}.{membro.name}",
                         "descricao": desc_m.strip().split("\n")[0],
                         "linhas":   membro.end_lineno - membro.lineno + 1,
+                        "escopo":   "classe",
                     })
 
     # ── Imports e chamadas (walk completo) ───────────────────────────────────
     for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and node.module:
-            # Captura TODAS as partes do caminho, não só a primeira.
-            # Importações do próprio pacote são indexadas como módulos locais.
-            for parte in node.module.split("."):
+        if isinstance(node, ast.ImportFrom):
+            modulo = node.module or ""
+            especificacoes_import.add((
+                "from",
+                modulo,
+                node.level,
+                tuple(alias.name for alias in node.names),
+            ))
+            for parte in modulo.split("."):
                 if parte:
                     imports.add(parte)
         elif isinstance(node, ast.Import):
             for alias in node.names:
+                especificacoes_import.add(("import", alias.name, 0, ()))
                 for parte in alias.name.split("."):
                     if parte:
                         imports.add(parte)
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
-            chamadas.add(node.func.id)
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+            referencias.add(node.id)
+            chamadas.add(node.id)
+        elif isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Load):
+            referencias.add(node.attr)
+            chamadas.add(node.attr)
 
     return {
 
@@ -108,17 +201,110 @@ def _varrer_arquivo(path: Path) -> dict:
         "classes":  classes,
         "imports":  sorted(imports),
         "chamadas": sorted(chamadas),
+        "referencias": sorted(referencias),
+        "imports_locais": [
+            {
+                "tipo": tipo,
+                "modulo": modulo,
+                "nivel": nivel,
+                "nomes": list(nomes),
+            }
+            for tipo, modulo, nivel, nomes in sorted(especificacoes_import)
+        ],
         "linhas":   linhas,
     }
+
+
+def _mapa_modulos(indice: dict) -> dict[str, str]:
+    candidatos: dict[str, list[str]] = {}
+    for chave in indice:
+        partes = list(
+            PurePosixPath(chave.replace("\\", "/")).with_suffix("").parts
+        )
+        if partes and partes[-1] == "__init__":
+            partes.pop()
+        modulo = ".".join(partes)
+        if modulo:
+            candidatos.setdefault(modulo, []).append(chave)
+    return {
+        modulo: caminhos[0]
+        for modulo, caminhos in candidatos.items()
+        if len(caminhos) == 1
+    }
+
+
+def _caminhos_importados(chave: str, especificacao: dict) -> set[str]:
+    tipo = especificacao.get("tipo")
+    modulo = especificacao.get("modulo", "")
+    nivel = especificacao.get("nivel", 0)
+    nomes = especificacao.get("nomes", [])
+
+    if tipo == "import":
+        return {modulo} if modulo else set()
+    if not isinstance(nivel, int) or nivel < 0:
+        return set()
+
+    if nivel:
+        partes = list(
+            PurePosixPath(chave.replace("\\", "/")).with_suffix("").parts
+        )
+        if partes and partes[-1] == "__init__":
+            partes.pop()
+        else:
+            partes = partes[:-1]
+        base = partes[:max(0, len(partes) - nivel + 1)]
+        if modulo:
+            base.extend(modulo.split("."))
+        base_modulo = ".".join(base)
+    else:
+        base_modulo = modulo
+
+    caminhos = {base_modulo} if base_modulo else set()
+    if isinstance(nomes, (list, tuple)):
+        for nome in nomes:
+            if isinstance(nome, str) and nome and nome != "*":
+                caminhos.add(f"{base_modulo}.{nome}" if base_modulo else nome)
+    return caminhos
+
+
+def construir_arestas_importacao(indice: dict) -> list[tuple[str, str]]:
+    """Resolve imports para arquivos locais sem confundir módulos homônimos."""
+    mapa = _mapa_modulos(indice)
+    arestas: set[tuple[str, str]] = set()
+    for origem, info in indice.items():
+        for especificacao in info.get("imports_locais", []):
+            if not isinstance(especificacao, dict):
+                continue
+            for modulo in _caminhos_importados(origem, especificacao):
+                destino = mapa.get(modulo)
+                if destino and destino != origem:
+                    arestas.add((origem, destino))
+    return sorted(arestas)
+
+
+def detectar_dependencias_circulares(indice: dict) -> list[tuple[str, str]]:
+    arestas = set(construir_arestas_importacao(indice))
+    return sorted(
+        (origem, destino)
+        for origem, destino in arestas
+        if (destino, origem) in arestas and origem < destino
+    )
 
 class _TrabalhoIndice(QObject):
     concluido = Signal(dict, dict, dict)
 
-    def __init__(self, projeto_path: Path, fila: list, indice_atual: dict):
+    def __init__(
+        self,
+        projeto_path: Path,
+        fila: list,
+        indice_atual: dict,
+        *,
+        reconstruir: bool = False,
+    ):
         super().__init__()
         self._projeto = projeto_path
         self._fila    = fila
-        self._indice  = indice_atual.copy()
+        self._indice  = {} if reconstruir else indice_atual.copy()
 
 
     def _contar_linhas_projeto(self) -> int:
@@ -128,16 +314,20 @@ class _TrabalhoIndice(QObject):
             from .configuracao import sac_config_global
             _cfg      = sac_config_global()
             _ext_raw  = _cfg.obter("indice", "extensoes_texto", [])
-            _extra    = _cfg.obter("indice", "pastas_ignorar", [])
-            arquivos_ignorados = set(
-                _cfg.obter("formatar", "arquivos_ignorar", [])
+            pastas_ignoradas, arquivos_ignorados, gitignore = (
+                _preferencias_ignorar(self._projeto)
             )
             ext_texto = frozenset(_ext_raw) if _ext_raw else _EXT_TEXTO_PADRAO
-            ignorar   = PASTAS_EXCLUIDAS | set(_extra)
-        except Exception:
+        except Exception as exc:
+            log.aviso(
+                _ARQ,
+                "_contar_linhas_projeto",
+                f"configuração de exclusão indisponível; usando padrões seguros: {exc}",
+            )
             ext_texto = _EXT_TEXTO_PADRAO
-            ignorar   = PASTAS_EXCLUIDAS
+            pastas_ignoradas = PASTAS_EXCLUIDAS
             arquivos_ignorados = set()
+            gitignore = GitIgnore()
 
         total     = 0
         pendentes = [self._projeto]
@@ -149,15 +339,29 @@ class _TrabalhoIndice(QObject):
                 continue
             for entry in entradas:
                 if entry.is_dir(follow_symlinks=False):
-                    if entry.name not in ignorar:
-                        pendentes.append(Path(entry.path))
+                    caminho = Path(entry.path)
+                    if not _deve_ignorar(
+                        caminho,
+                        self._projeto,
+                        pastas_ignoradas,
+                        arquivos_ignorados,
+                        gitignore,
+                        is_dir=True,
+                    ):
+                        pendentes.append(caminho)
                 else:
                     p = Path(entry.path)
                     if (
-                        p.name not in arquivos_ignorados
+                        not _deve_ignorar(
+                            p,
+                            self._projeto,
+                            pastas_ignoradas,
+                            arquivos_ignorados,
+                            gitignore,
+                        )
                         and (
                             p.suffix.lower() in ext_texto
-                            or p.name in _NOMES_TEXTO
+                            or p.name.casefold() in _NOMES_TEXTO
                         )
                     ):
                         try:
@@ -189,9 +393,6 @@ class _TrabalhoIndice(QObject):
 
     def _construir_grafo(self) -> dict:
         nos: list    = []
-        arestas: list = []
-        # mapa: stem do arquivo → chave completa
-        mapa: dict[str, str] = {}
 
         for chave, info in self._indice.items():
             path = Path(chave)
@@ -202,16 +403,10 @@ class _TrabalhoIndice(QObject):
                 "linhas": info.get("linhas", 0),
                 "funcoes": len(info.get("funcoes", [])),
             })
-            # stem do arquivo (sem extensão) → chave
-            mapa[path.stem] = chave
-            # NÃO mapeia path.parent.name → chave (causava falsos positivos e
-            # sobrescrevia entradas a cada arquivo da mesma pasta)
-
-        for chave, info in self._indice.items():
-            for imp in info.get("imports", []):
-                destino = mapa.get(imp)
-                if destino and destino != chave:
-                    arestas.append({"origem": chave, "destino": destino})
+        arestas = [
+            {"origem": origem, "destino": destino}
+            for origem, destino in construir_arestas_importacao(self._indice)
+        ]
 
         log.info(
             _ARQ, "_construir_grafo",
@@ -225,8 +420,15 @@ class _TrabalhoIndice(QObject):
         for chave, info in self._indice.items():
             pasta = str(Path(chave).parent)
             if pasta not in pastas:
-                pastas[pasta] = {"arquivos": 0, "funcoes": 0, "classes": 0, "linhas": 0}
+                pastas[pasta] = {
+                    "arquivos": 0,
+                    "arquivos_testes": 0,
+                    "funcoes": 0,
+                    "classes": 0,
+                    "linhas": 0,
+                }
             pastas[pasta]["arquivos"] += 1
+            pastas[pasta]["arquivos_testes"] += _arquivo_de_teste(chave)
             pastas[pasta]["funcoes"]  += len(info.get("funcoes", []))
             pastas[pasta]["classes"]  += len(info.get("classes", []))
             pastas[pasta]["linhas"]   += info.get("linhas", 0)
@@ -249,6 +451,7 @@ class GerenciadorIndice(QObject):
 
         self._thread: QThread | None = None
         self._worker = None
+        self._reconstruir_indice = False
 
     def definir_projeto(self, projeto_path: Path | None):
         # Para a thread anterior antes de redefinir o projeto.
@@ -273,14 +476,25 @@ class GerenciadorIndice(QObject):
             return
 
         path = Path(caminho)
+        if not path.is_absolute():
+            path = self._projeto_path / path
         if path.suffix != ".py":
 
             return
 
-        pastas_ignoradas, arquivos_ignorados = _preferencias_ignorar()
-        if path.name in arquivos_ignorados or any(
-            parte in PASTAS_EXCLUIDAS | pastas_ignoradas
-            for parte in path.parts
+        try:
+            pastas_ignoradas, arquivos_ignorados, gitignore = (
+                _preferencias_ignorar(self._projeto_path)
+            )
+        except Exception as exc:
+            log.erro(_ARQ, "ao_arquivo_salvo", f"falha lendo exclusões: {exc}")
+            return
+        if _deve_ignorar(
+            path,
+            self._projeto_path,
+            pastas_ignoradas,
+            arquivos_ignorados,
+            gitignore,
         ):
 
             return
@@ -297,7 +511,19 @@ class GerenciadorIndice(QObject):
 
         # os.scandir e mais rapido que os.walk: reaproveita descritores
         # de diretorio abertos pelo SO, reduz syscalls em projetos grandes.
-        pastas_ignoradas, arquivos_ignorados = _preferencias_ignorar()
+        try:
+            pastas_ignoradas, arquivos_ignorados, gitignore = (
+                _preferencias_ignorar(self._projeto_path)
+            )
+        except Exception as exc:
+            log.erro(
+                _ARQ,
+                "_indexar_projeto_completo",
+                f"falha lendo exclusões: {exc}",
+            )
+            return
+        self._fila.clear()
+        self._reconstruir_indice = True
         pendentes = [self._projeto_path]
         while pendentes:
             pasta = pendentes.pop()
@@ -307,33 +533,57 @@ class GerenciadorIndice(QObject):
                 continue
             for entry in entradas:
                 if entry.is_dir(follow_symlinks=False):
-                    if entry.name not in PASTAS_EXCLUIDAS | pastas_ignoradas:
-                        pendentes.append(Path(entry.path))
-                elif (
-                    entry.name.endswith(".py")
-                    and entry.name not in arquivos_ignorados
-                ):
+                    caminho = Path(entry.path)
+                    if not _deve_ignorar(
+                        caminho,
+                        self._projeto_path,
+                        pastas_ignoradas,
+                        arquivos_ignorados,
+                        gitignore,
+                        is_dir=True,
+                    ):
+                        pendentes.append(caminho)
+                else:
                     p = Path(entry.path)
-                    if p not in self._fila:
+                    if (
+                        entry.name.endswith(".py")
+                        and not _deve_ignorar(
+                            p,
+                            self._projeto_path,
+                            pastas_ignoradas,
+                            arquivos_ignorados,
+                            gitignore,
+                        )
+                        and p not in self._fila
+                    ):
                         self._fila.append(p)
 
         log.info(_ARQ, "_indexar_projeto_completo", f"{len(self._fila)} arquivos na fila")
         self._timer.start(500)
 
     def _processar_fila(self):
-        if not self._fila or not self._projeto_path:
+        if not self._projeto_path or (
+            not self._fila and not self._reconstruir_indice
+        ):
             log.aviso(_ARQ, "_processar_fila", "fila vazia — nada a processar")
 
             return
 
         fila = self._fila.copy()
         self._fila.clear()
+        reconstruir = self._reconstruir_indice
+        self._reconstruir_indice = False
 
         log.info(_ARQ, "_processar_fila", f"iniciando QThread com {len(fila)} arquivo(s)")
 
         self._cancelar_thread_atual()
         self._thread = QThread()
-        self._worker = _TrabalhoIndice(self._projeto_path, fila, self._indice)
+        self._worker = _TrabalhoIndice(
+            self._projeto_path,
+            fila,
+            self._indice,
+            reconstruir=reconstruir,
+        )
         self._worker.moveToThread(self._thread)
         self._thread.started.connect(self._worker.executar)
         self._worker.concluido.connect(self._ao_concluir)

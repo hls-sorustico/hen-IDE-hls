@@ -1,4 +1,4 @@
-# COMPARTILHADO_/loading_overlay.py
+# 📁 COMPARTILHADO_/UTILITARIOS/loading_overlay.py
 """
 LoadingOverlay — overlay animado por janela para operações demoradas no hen IDE.
 
@@ -66,6 +66,7 @@ from PySide6.QtWidgets import (
     QApplication,
     QGraphicsOpacityEffect,
     QLabel,
+    QPushButton,
     QVBoxLayout,
     QWidget,
 )
@@ -191,6 +192,8 @@ class LoadingOverlay(QWidget):
         cor_texto: str = "#cccccc",
         *,
         anchor: QWidget | None = None,
+        cancelar_callback=None,
+        texto_cancelar: str = "Cancelar",
     ) -> None:
         alvo = anchor or parent
         if alvo is None:
@@ -212,6 +215,7 @@ class LoadingOverlay(QWidget):
         self._cor_backdrop = QColor(0, 0, 0, 175)
         self._fechado    = False
         self._fechando   = False
+        self._cancelar_callback = cancelar_callback
         self._filtro_ativo = False
         self._animacao_opacidade = None
 
@@ -233,7 +237,8 @@ class LoadingOverlay(QWidget):
         self._card = QWidget(self)
         self._card.setObjectName("loadingOverlayCard")
         self._card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self._card.setFixedSize(230, 148)
+        altura_card = 178 if cancelar_callback is not None else 148
+        self._card.setFixedSize(230, altura_card)
         self._card.setStyleSheet(
             "QWidget#loadingOverlayCard {"
             f"background-color: {self._cor_fundo};"
@@ -259,6 +264,29 @@ class LoadingOverlay(QWidget):
             f"color: {cor_texto}; font-size: 12px; background: transparent;"
         )
         card_layout.addWidget(self._label)
+        if cancelar_callback is not None:
+            self._btn_cancelar = QPushButton(texto_cancelar, self._card)
+            self._btn_cancelar.setCursor(Qt.CursorShape.PointingHandCursor)
+            self._btn_cancelar.setFixedHeight(28)
+            self._btn_cancelar.setStyleSheet(
+                "QPushButton {"
+                f"color: {cor_texto};"
+                "background: transparent;"
+                f"border: 1px solid {self._cor_borda};"
+                "border-radius: 5px;"
+                "padding: 0 12px;"
+                "}"
+                "QPushButton:hover {"
+                f"border-color: {cor_spinner};"
+                "}"
+            )
+            self._btn_cancelar.clicked.connect(self._cancelar)
+            card_layout.addWidget(
+                self._btn_cancelar,
+                alignment=Qt.AlignmentFlag.AlignCenter,
+            )
+        else:
+            self._btn_cancelar = None
         layout.addWidget(
             self._card, alignment=Qt.AlignmentFlag.AlignCenter
         )
@@ -269,6 +297,14 @@ class LoadingOverlay(QWidget):
     def set_mensagem(self, texto: str) -> None:
         """Atualiza o texto, despachando com segurança para a thread da UI."""
         self._mensagem_solicitada.emit(str(texto))
+
+    def _cancelar(self) -> None:
+        callback = self._cancelar_callback
+        if callback is None:
+            return
+        if self._btn_cancelar is not None:
+            self._btn_cancelar.setEnabled(False)
+        callback()
 
     def _aplicar_mensagem(self, texto: str) -> None:
         self._label.setText(texto)

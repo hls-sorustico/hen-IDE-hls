@@ -1,4 +1,4 @@
-# 📁 COMPARTILHADO_\APPDATA\_STATUS_APPDATA_.txt
+# 📁 COMPARTILHADO_/APPDATA/_STATUS_APPDATA_.txt
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 hen IDE — Módulo COMPARTILHADO_.APPDATA
 Última atualização: 2026-11-23 (reorganização segura do AppData)
@@ -82,7 +82,7 @@ Esta seção prevalece sobre descrições antigas e datadas mais abaixo.
          AppData/ (corrigido 2026-07-15 — antes lia de AppData/default/,
          uma cópia extraída só uma vez no primeiro uso e nunca mais
          atualizada; ver PROBLEMAS CONHECIDOS/histórico abaixo)
-         suporta: "tema" | "configurar" | "atalhos" | "autocomplete" | "nucleo" | "perfil"
+         suporta: "tema" | "configurar" | "atalhos" | "autocomplete" | "sac" | "perfil"
       ✅ main_window/base.py::restaurar_padroes() agora delega a este
          método por componente — único caminho de código para restore
          (antes eram duas implementações separadas e desalinhadas)

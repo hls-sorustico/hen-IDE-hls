@@ -1,3 +1,4 @@
+# 📁 _MOTORES_/SAC/__init__.py
 """Motor SAC — Sistema de Análise e Conhecimento."""
 
 __all__ = ["PainelSAC", "SACProjeto", "PainelSACTerminal"]

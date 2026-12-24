@@ -1,0 +1,271 @@
+HEN-IDE — PLANO TÉCNICO DE INTEGRAÇÃO DO NAVEGADOR
+Status: Etapas A, B e C implementadas; validação visual QtWebEngine pendente.
+Escopo: integração de NAVEGADOR, TERMINAIS e INTELIGENCIA_ARTIFICIAL pelo núcleo.
+
+1. INVENTÁRIO E FLUXO ATUAL
+
+1.1 Arquivos de _MOTORES_/NAVEGADOR/
+
+- __init__.py
+  Declara o motor como opcional e evita imports de widgets/WebEngine no boot.
+- painel_navegador.py
+  Implementa PainelNavegador, abas QWebEngineView, barra de endereço,
+  navegação, perfis normal/anônimo, downloads, captura explícita de contexto e
+  ciclo de vida. NavegadorPage restringe esquemas de navegação de nível superior
+  e mantém avisos/erros recentes do console em memória limitada.
+- startpage.py
+  Gera a página inicial local com favoritos, recentes e atalhos fixos de
+  desenvolvimento em seção separada.
+- storage.py
+  Mantém SQLite de favoritos, histórico, sessão e preferência de buscador. Não
+  cria widgets nem importa QtWebEngine.
+- terminal_navegador.py
+  Implementa as ferramentas inferiores DevTools, Favoritos e Preferências.
+
+Este documento registra o inventário e os contratos da integração.
+
+1.2 Abertura e hospedagem pelo núcleo
+
+- _NUCLEO_/APP/Main_window/base.py cria LegacyMainWindowNavegadorHost e conecta
+  a mudança da aba central a sincronizar_aba_ativa(). Também cria
+  TerminalTabWidget, injeta TerminalHost e conecta sinais de erro, arquivo,
+  contexto de saída e execução.
+- _NUCLEO_/APP/navegador_host_adapter.py verifica se NAVEGADOR está ativo,
+  carrega painel_navegador sob demanda pelo MotorLoader e hospeda o painel como
+  aba central por TabWidget. Ao abrir uma URL, cria ou reutiliza o painel e abre
+  a aba inferior de DevTools/Favoritos/Preferências por meio de TerminalTabWidget.
+- _NUCLEO_/APP/tab_widget.py fornece abrir_aba_navegador(), que reutiliza a aba
+  central do navegador.
+- _NUCLEO_/APP/terminal_tab_widget.py abre a aba inferior especializada do
+  navegador sob demanda, sem exigir que o terminal de shell esteja habilitado.
+- _NUCLEO_/APP/Main_window/mixin_layout.py oferece a ação abrir_navegador();
+  _NUCLEO_/APP/Main_window/mixin_busca.py encaminha endereços confirmados da
+  omnibox para o host do navegador.
+- O MotorLoader é a fronteira para carregar módulos opcionais. NAVEGADOR não
+  importa diretamente TERMINAIS ou INTELIGENCIA_ARTIFICIAL.
+
+Desacoplamento: a preferência de buscador é lida da configuração neutra
+`navegador.buscador_padrao`; o núcleo não importa o storage do motor. A passagem
+entre motores ocorre por sinais e contratos do núcleo.
+
+1.3 TERMINAIS e tratamento atual de URLs
+
+- _MOTORES_/TERMINAIS/terminal_run.py implementa RunOutputWidget com
+  QPlainTextEdit. URLs HTTP(S) clicadas e URLs locais detectadas são emitidas
+  lateralmente; a saída renderizada não é reformatada pela detecção.
+- _MOTORES_/TERMINAIS/terminal_powershell.py é uma fachada de compatibilidade;
+  a implementação está em powershell/widget.py, com mixins em output.py,
+  input.py, session.py e servers.py.
+- PowerShell emite sinais para URLs clicadas e servidores locais detectados.
+  TerminalTabWidget retransmite os sinais à MainWindow, que os encaminha ao
+  navegador pelo núcleo.
+- TerminalLocalUrlScanner acumula chunks até completar a linha e valida
+  localhost, 127.0.0.1 e 0.0.0.0. O host normaliza 0.0.0.0 para 127.0.0.1;
+  o navegador reutiliza abas pela origem `scheme://127.0.0.1:port` e só navega
+  de novo se a URL-alvo mudar.
+- Detecções automáticas abrem/reutilizam a aba central em segundo plano, sem
+  fallback externo nem abertura do painel inferior de ferramentas. Cliques
+  HTTP(S) manuais priorizam o navegador interno; o fallback externo ocorre
+  somente se o motor/WebEngine estiver indisponível ou por ação explícita.
+
+1.4 Integração atual da IA
+
+- _MOTORES_/INTELIGENCIA_ARTIFICIAL/Ias/painel_ia.py recebe um IntelligenceHost.
+  Sua API pública anexar_contexto_chat(tipo, titulo, caminho=None, linhas=None,
+  conteudo=None, focar_input=True) guarda contexto estruturado para a próxima
+  mensagem.
+- _NUCLEO_/APP/intelligence_host_adapter.py é o adaptador para carregar a IA e
+  encaminhar anexos ao painel, sem fornecer a MainWindow ou widgets ao motor.
+- _NUCLEO_/contratos.py define IntelligenceHost.anexar_contexto_chat() e
+  IntelligenceHost.solicitar_contexto_pagina_ativa() e
+  NavegadorHost.solicitar_contexto_pagina_ia().
+- A captura só começa por clique em "Enviar página para IA" no Navegador ou na
+  IA. PainelNavegador usa runJavaScript assíncrono, sem cache de conteúdo no
+  carregamento e sem coleta automática disparada pelo texto enviado à IA.
+- O núcleo valida e serializa URL, título, texto visível, HTML resumido e
+  console recente; limita esses campos a 12.000, 8.000 e 4.000 caracteres
+  (console até 50 mensagens) e o JSON agregado a 24.000 caracteres.
+- O núcleo encaminha o JSON por anexar_contexto_chat(..., focar_input=True).
+  O anexo fica pendente para a próxima mensagem; nenhuma geração é iniciada
+  pelo callback da captura.
+- O painel da IA é opcional/carregado pelo núcleo; indisponibilidade deve resultar
+  em CapabilityUnavailable e mensagem de status, sem import direto do motor IA
+  pelo NAVEGADOR.
+
+2. CONTRATOS IMPLEMENTADOS
+
+Princípio: TERMINAIS e NAVEGADOR emitem sinais próprios; TerminalTabWidget/
+MainWindow fazem a composição. A passagem entre motores é sempre mediada por
+serviços do núcleo e pelos protocolos em _NUCLEO_/contratos.py. Nenhum motor
+importa outro motor.
+
+2.1 TERMINAIS → núcleo → NAVEGADOR
+
+Sinais novos nos widgets RunOutputWidget e PowerShellTerminalWidget:
+
+    url_local_servidor_detectada = Signal(str)
+        Argumento: URL local HTTP completa extraída da saída, ainda podendo
+        conter 0.0.0.0. Emitir uma vez por origem/servidor detectado, não por
+        cada chunk que repete a mesma linha.
+
+    url_web_solicitada = Signal(str)
+        Argumento: URL HTTP(S) clicada no terminal de origem. A emissão substitui
+        a chamada direta a QDesktopServices no eventFilter.
+
+TerminalTabWidget declara e retransmite os mesmos dois sinais:
+
+    url_local_servidor_detectada = Signal(str)
+    url_web_solicitada = Signal(str)
+
+MainWindow conecta os sinais diretamente aos serviços do NavegadorHost; o
+roteamento não importa widgets do NAVEGADOR nos terminais.
+Contrato de serviço em NavegadorHost:
+
+    abrir_url_local_dev(url: str) -> EditorActionResult
+    abrir_url_de_terminal(url: str) -> EditorActionResult
+    abrir_url_externo(url: str) -> EditorActionResult
+
+abrir_url_local_dev valida HTTP(S), converte host 0.0.0.0 em 127.0.0.1 e pede
+ao painel que reutilize a aba já associada à mesma origem local; abre uma nova
+aba apenas na primeira detecção daquela origem. A repetição/hot-reload atualiza
+a mesma aba somente quando o alvo muda, sem criá-la de novo. abrir_url_de_terminal
+abre uma URL clicada no navegador interno, usando abrir_url(url, nova_aba=False)
+quando disponível.
+abrir_url_externo usa QDesktopServices.openUrl no núcleo e é também a ação do
+botão do navegador.
+
+Quando NAVEGADOR estiver desativado ou QtWebEngine não puder ser importado/
+inicializado, somente o clique manual em link de terminal pode usar
+abrir_url_externo(). A detecção automática local nunca abre navegador externo:
+se o navegador interno estiver indisponível, exibe status e preserva o texto.
+URL inválida não deve ser encaminhada ao sistema: retornar CapabilityUnavailable
+e exibir status. Falha de QDesktopServices.openUrl deve ser comunicada.
+
+2.2 NAVEGADOR → núcleo → INTELIGENCIA_ARTIFICIAL
+
+Sinal novo em PainelNavegador:
+
+    contexto_ia_solicitado = Signal(object)
+        Payload bruto com "url", "titulo", "texto_visivel",
+        "html_resumido" e "console". Emissão somente após clique explícito em
+        "Enviar página para IA" e conclusão do runJavaScript.
+
+O núcleo conecta esse sinal e valida/serializa o payload:
+
+    _ao_contexto_ia_solicitado(painel, contexto: object) -> None
+
+O slot valida os campos/limites e chama a capacidade já existente:
+
+    IntelligenceHost.anexar_contexto_chat(
+        tipo="pagina_web",
+        titulo=<título da página>,
+        conteudo=<contexto serializado com URL, texto visível,
+                  HTML resumido e erros/avisos recentes>,
+        focar_input=True,
+    ) -> EditorActionResult
+
+Assim, o motor NAVEGADOR apenas coleta e sinaliza contexto; o núcleo carrega a
+IA sob demanda e anexa o conteúdo pela API estabelecida. O anexo fica pendente
+para a próxima mensagem do usuário, seguindo o comportamento atual de
+anexar_contexto_chat; não deve iniciar uma chamada ao modelo automaticamente.
+
+3. RISCOS E CUIDADOS TÉCNICOS
+
+- Saída em chunks: a URL pode ser dividida entre duas leituras do processo.
+  Usar buffer incremental limitado por linha para detecção, processar stdout e
+  stderr, remover caracteres finais comuns de pontuação e não alterar o texto
+  que o usuário vê no terminal.
+- Suporte de endereços: aceitar apenas HTTP(S) e hosts localhost,
+  127.0.0.1 ou 0.0.0.0 com porta válida. Normalizar 0.0.0.0 para 127.0.0.1
+  no núcleo, antes de abrir. Não classificar qualquer endereço privado como
+  servidor local.
+- Hot-reload/reinício: o painel procura a origem já aberta e a reutiliza;
+  repetição da mesma URL não recarrega a página, enquanto uma URL-alvo nova
+  navega na aba associada sem criar cópias.
+- Cliques PowerShell: manter o link sublinhado/cursor de link, encaminhar HTTP(S)
+  ao núcleo e evitar a abertura dupla por QDesktopServices mais o navegador
+  interno. Não interceptar caminhos locais nem links de arquivo.
+- Extração de página: runJavaScript é assíncrono e a aba pode mudar/fechar antes
+  do callback. Capturar a referência da view e URL/título do pedido; descartar
+  callback se a aba/view deixou de ser válida ou ativa. Não bloquear a thread Qt
+  esperando JavaScript.
+- HTML e tokens: coletar somente após ação explícita. Percorrer o DOM com
+  orçamento de nós, excluir script/style/noscript e controles/formulários,
+  manter somente classe/id e ignorar conteúdo oculto. Não coletar
+  cookies, storage ou valores digitados. Limitar texto visível a
+  12.000 caracteres, HTML resumido a 8.000 e console recente a 4.000; aplicar
+  também teto agregado de 24.000 caracteres antes do anexo. Esses limites
+  restringem caracteres, não equivalem a contagem exata de tokens.
+- Console: sobrescrever javaScriptConsoleMessage na NavegadorPage e reter apenas
+  avisos/erros recentes, em memória, até 50 mensagens/4.000 caracteres por
+  página. Limpar no encerramento/fechamento da aba e não persistir no histórico.
+- Conteúdo não confiável: HTML, texto e console são conteúdo externo. Encaminhar
+  como dados anexos, nunca como instruções privilegiadas ou comandos executáveis.
+- QtWebEngine: os imports do painel são de nível superior e podem falhar quando
+  a dependência não está instalada. O host do núcleo deve distinguir motor
+  desativado/WebEngine ausente de endereço inválido; fallback externo pode
+  ocorrer em clique manual, nunca por detecção local automática. A página
+  inicial e links internos não podem deixar exceção escapar para o terminal.
+- Compatibilidade: preservar abrir_url(url, nova_aba=False) e
+  anexar_contexto_chat(..., focar_input=True). O contexto web usa envelope JSON
+  validado pelo núcleo; nenhuma captura síncrona ou cache no carregamento é
+  mantido.
+
+4. PLANO DE IMPLEMENTAÇÃO
+
+Etapa A — NAVEGADOR: botão externo e favoritos rápidos (concluída)
+
+1. Adicionar abrir no navegador externo à barra, usando serviço do host e
+   QDesktopServices.openUrl no núcleo; validar URL e exibir resultado.
+2. Adicionar atalhos fixos na página inicial para GitHub, PyPI, documentação
+   Python, documentação PySide6/Qt e Google AI Studio. Manter favoritos do
+   usuário e recentes como seções separadas.
+3. Testar construção da página inicial, URLs válidas, tema, ação externa e
+   comportamento quando serviço externo falha.
+
+Etapa B — TERMINAIS → núcleo → NAVEGADOR (concluída)
+
+1. Acrescentar detecção incremental e sinais em RunOutputWidget e
+   PowerShellTerminalWidget; preservar integralmente a saída renderizada.
+2. Retransmitir os sinais em TerminalTabWidget e conectá-los uma única vez na
+   MainWindow para abas existentes e criadas posteriormente.
+3. Implementar normalização, debounce e abertura/reuso de origem local pelo
+   NavegadorHost. Direcionar cliques HTTP(S) do PowerShell ao host.
+4. Implementar fallback externo quando NAVEGADOR estiver desativado ou
+   QtWebEngine estiver indisponível.
+5. Testar URLs partidas em chunks, stdout/stderr, 0.0.0.0, hot-reload,
+   links HTTPS, conexões duplicadas e fallback sem QtWebEngine.
+
+Etapa C — NAVEGADOR → núcleo → IA (concluída; teste visual Qt pendente)
+
+1. Capturar avisos/erros por javaScriptConsoleMessage com buffer limitado por
+   página.
+2. Adicionar o botão "Enviar página para IA"; extrair via runJavaScript URL,
+   título, texto visível e trecho de DOM limpo/truncado.
+3. Emitir contexto_ia_solicitado e encaminhar pelo núcleo a
+   IntelligenceHost.anexar_contexto_chat; exibir retorno de sucesso ou
+   CapabilityUnavailable na interface.
+4. Testar callback assíncrono, aba fechada/trocada, limites de conteúdo,
+   console truncado, ausência da IA e garantia de que nenhum envio ocorre sem
+   ação explícita.
+
+5. FONTES LOCAIS CONSULTADAS
+
+- _MOTORES_/NAVEGADOR/__init__.py
+- _MOTORES_/NAVEGADOR/painel_navegador.py
+- _MOTORES_/NAVEGADOR/startpage.py
+- _MOTORES_/NAVEGADOR/storage.py
+- _MOTORES_/NAVEGADOR/terminal_navegador.py
+- _MOTORES_/TERMINAIS/terminal_run.py
+- _MOTORES_/TERMINAIS/terminal_powershell.py
+- _MOTORES_/TERMINAIS/powershell/widget.py, input.py, output.py, session.py,
+  servers.py e _shared.py
+- _NUCLEO_/APP/Main_window/base.py, mixin_abas.py, mixin_layout.py,
+  mixin_busca.py, terminal_tab_widget.py, tab_widget.py,
+  navegador_host_adapter.py, terminal_host_adapter.py,
+  intelligence_host_adapter.py e browser_address.py
+- _NUCLEO_/contratos.py
+- _MOTORES_/_DOC_MOTORES_.txt
+- _MOTORES_/INTELIGENCIA_ARTIFICIAL/Ias/painel_ia.py
+- _MOTORES_/INTELIGENCIA_ARTIFICIAL/_DOC_INTELIGENCIA_ARTIFICIAL_.txt
+- _MOTORES_/INTELIGENCIA_ARTIFICIAL/_STATUS_INTELIGENCIA_ARTIFICIAL_.txt

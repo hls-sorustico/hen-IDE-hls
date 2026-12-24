@@ -1,6 +1,7 @@
+# 📁 _MOTORES_/AMBIENTE_python/_STATUS_AMBIENTE_PYTHON_.txt
 # AMBIENTE_python — estado atual
 
-Última atualização: 2026-12-01
+Última atualização: 2026-12-18
 
 ## Implementado
 
@@ -19,7 +20,7 @@
   host informa que a abertura do arquivo não está disponível.
 - O migrador de `.venv` encaminha cada mensagem de progresso, saída pip e
   resultado final pelo adaptador `_MOTORES_.AMBIENTE_python.traducao_saida`.
-  A preferência global `traducao_ativa=True` traduz as mensagens catalogadas;
+  A seleção ativa do motor TRADUTOR traduz as mensagens catalogadas;
   com `False`, a saída original é preservada.
 - A tradução do AMBIENTE_python é executada pelo motor oficial
   `_MOTORES_.TRADUTOR`; a integração não instala nem chama serviços externos.
@@ -34,3 +35,10 @@
   ligado/desligado mantêm o contrato.
 - A suíte desta sessão não consegue executar testes de janela porque PySide6 não
   está instalado; os testes de contrato e lógica sem Qt foram executados.
+
+
+## 2026-12-18 — Imports do hen_migrador_venv
+
+- hen_migrador_venv.py: adicionados imports de FONTE_MONO, COR_CINZA_TEXTO e
+  COR_SINTAXE_VARIAVEL_ESPECIAL (CONFIGURA_). Antes faltavam e o diálogo de
+  migração da .venv falhava com NameError ao montar a janela.

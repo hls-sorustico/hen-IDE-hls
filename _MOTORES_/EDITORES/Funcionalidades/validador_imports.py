@@ -1,4 +1,4 @@
-# _MOTORES_.EDITORES/Funcionalidades/validador_imports.py
+# 📁 _MOTORES_/EDITORES/Funcionalidades/validador_imports.py
 # ── SHIM DE COMPATIBILIDADE ───────────────────────────────────────────────────
 # Este módulo foi movido para:
 #   _MOTORES_.EDITORES/Mult_Linguas/Python/validador.py

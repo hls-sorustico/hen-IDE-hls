@@ -1,4 +1,4 @@
-# 📁 _MOTORES_/Git/c__git_ui_projeto/_paineis_historico.py
+# 📁 _MOTORES_/GITS/c__git_ui_projeto/_paineis_historico.py
 """
 Painéis de Histórico:
   _PainelHistoricoVersoes  — lista de commits do projeto (restaurar / apagar)

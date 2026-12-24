@@ -1,4 +1,4 @@
-# 📁 _MOTORES_/FileTree/_modelo.py
+# 📁 _NUCLEO_/FILE_TREE/_modelo.py
 """
 Modelos Qt para a árvore de arquivos:
   _IconProvider  — QFileSystemModel com ícones qtawesome
@@ -171,9 +171,14 @@ class _ArvoreArquivos(QTreeView):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._caminho_hover = ""
+        self._trilhas_visiveis = True
         self.setMouseTracking(True)
         self.viewport().setMouseTracking(True)
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+
+    def set_trilhas_visiveis(self, visivel: bool) -> None:
+        self._trilhas_visiveis = bool(visivel)
+        self.viewport().update()
 
     def _caminho_indice(self, indice: QModelIndex) -> str:
         modelo = self.model()
@@ -201,14 +206,57 @@ class _ArvoreArquivos(QTreeView):
             self.viewport().update()
         super().leaveEvent(event)
 
-    def _nivel(self, indice: QModelIndex) -> int:
-        nivel = 0
-        pai = indice.parent()
+    def _pais_ate_raiz(self, indice: QModelIndex) -> list[QModelIndex]:
+        """Pais do índice até a raiz visível, sem incluir a raiz.
+
+        Compara também pelo caminho no modelo fonte: com ordenação dinâmica
+        no proxy, o QModelIndex da raiz guardado no tree pode não ser idêntico
+        ao devolvido por parent(), e a comparação só por igualdade somava um
+        nível a mais e desalinhava os itens da raiz.
+        """
         raiz = self.rootIndex()
+        caminho_raiz = self._caminho_indice(raiz) if raiz.isValid() else ""
+        pais: list[QModelIndex] = []
+        pai = indice.parent()
         while pai.isValid() and pai != raiz:
-            nivel += 1
+            if caminho_raiz:
+                caminho_pai = self._caminho_indice(pai)
+                if caminho_pai and caminho_pai == caminho_raiz:
+                    break
+            pais.append(pai)
             pai = pai.parent()
-        return nivel
+        return pais
+
+    def _nivel(self, indice: QModelIndex) -> int:
+        """Nível do item a partir da raiz visível (0 = filho direto da raiz).
+
+        Usa o caminho relativo à raiz no modelo fonte, sem depender do
+        parent() do proxy: com ordenação dinâmica, o pai devolvido podia não
+        bater com o rootIndex() e somar um nível nos arquivos soltos da raiz.
+        """
+        raiz = self.rootIndex()
+        caminho_raiz = self._caminho_indice(raiz) if raiz.isValid() else ""
+        caminho = self._caminho_indice(indice)
+        if caminho and caminho_raiz:
+            try:
+                relativo = os.path.relpath(caminho, caminho_raiz)
+            except ValueError:
+                relativo = ""
+            if (
+                relativo
+                and relativo != os.curdir
+                and relativo != ".."
+                and not relativo.startswith(".." + os.sep)
+                and not relativo.startswith("../")
+            ):
+                partes = [
+                    parte
+                    for parte in relativo.replace("\\", "/").split("/")
+                    if parte
+                ]
+                if partes:
+                    return len(partes) - 1
+        return len(self._pais_ate_raiz(indice))
 
     def _fim_coluna_trilhas(self, indice: QModelIndex) -> float:
         passo = max(1, self.indentation())
@@ -275,59 +323,92 @@ class _ArvoreArquivos(QTreeView):
         cor_sutil.setAlpha(105)
         cor_ativa.setAlpha(220)
 
-        ancestrais = []
-        pai = index.parent()
-        raiz = self.rootIndex()
-        while pai.isValid() and pai != raiz:
-            ancestrais.append(pai)
-            pai = pai.parent()
-        ancestrais.reverse()
-
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        # Trilhas de níveis anteriores continuam apenas quando aquele ramo
-        # ainda tem irmãos abaixo. Não se desenha por cima da seta do pai:
-        # cada segmento fica dentro da linha do item atualmente pintado.
-        for nivel_ancestral, ancestral in enumerate(ancestrais[:-1]):
-            if not self._tem_irmao_abaixo(ancestral):
-                continue
-            cor = cor_ativa if self._trilha_ativa(ancestral, alvos) else cor_sutil
-            caneta = QPen(cor, 1.15, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
-            painter.setPen(caneta)
-            x = x_nivel(nivel_ancestral) + 0.5
-            painter.drawLine(QLineF(x, rect.top(), x, rect.bottom()))
-
-        x_item = x_nivel(nivel)
-        cor_item = cor_ativa if self._trilha_ativa(index, alvos) else cor_sutil
-        caneta_item = QPen(
-            cor_item, 1.15, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap
-        )
-        if nivel >= 1:
-            x_pai = x_nivel(nivel - 1) + 0.5
-            x_conector = x_item - 5
-            tem_proximo_irmao = self._tem_irmao_abaixo(index)
-            painter.setPen(caneta_item)
-            if tem_proximo_irmao:
-                # O segmento de lado a lado forma a haste contínua do T
-                # para os próximos irmãos.
-                painter.drawLine(QLineF(x_pai, rect.top(), x_pai, rect.bottom()))
-                painter.drawLine(QLineF(x_pai, y + 0.5, x_conector, y + 0.5))
-            else:
-                # Último filho: a trilha termina no centro do item com um L
-                # arredondado, sem estender a linha abaixo dele.
-                raio = min(4.0, passo / 4, max(0.0, y - rect.top()))
-                caminho = QPainterPath()
-                caminho.moveTo(x_pai, rect.top())
-                caminho.lineTo(x_pai, y + 0.5 - raio)
-                caminho.quadTo(x_pai, y + 0.5, x_pai + raio, y + 0.5)
-                caminho.lineTo(x_conector, y + 0.5)
-                painter.drawPath(caminho)
 
         modelo = self.model()
         try:
             eh_pasta = bool(modelo.hasChildren(index))
         except (AttributeError, RuntimeError):
             eh_pasta = False
+
+        eh_arquivo_raiz = False
+        if nivel == 0:
+            try:
+                if isinstance(modelo, QSortFilterProxyModel):
+                    modelo_fonte = modelo.sourceModel()
+                    indice_fonte = modelo.mapToSource(index)
+                else:
+                    modelo_fonte = modelo
+                    indice_fonte = index
+                eh_arquivo_raiz = bool(
+                    modelo_fonte is not None
+                    and indice_fonte.isValid()
+                    and not modelo_fonte.isDir(indice_fonte)
+                )
+            except (AttributeError, RuntimeError):
+                eh_arquivo_raiz = False
+
+        if self._trilhas_visiveis:
+            ancestrais = list(reversed(self._pais_ate_raiz(index)))
+            # Trilhas de níveis anteriores continuam apenas quando aquele
+            # ramo ainda tem irmãos abaixo. Não passa por cima da seta do pai.
+            for nivel_ancestral, ancestral in enumerate(ancestrais[:-1]):
+                if not self._tem_irmao_abaixo(ancestral):
+                    continue
+                cor = (
+                    cor_ativa
+                    if self._trilha_ativa(ancestral, alvos)
+                    else cor_sutil
+                )
+                caneta = QPen(
+                    cor, 1.15, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap
+                )
+                painter.setPen(caneta)
+                x = x_nivel(nivel_ancestral) + 0.5
+                painter.drawLine(QLineF(x, rect.top(), x, rect.bottom()))
+
+            x_item = x_nivel(nivel)
+            cor_item = (
+                cor_ativa if self._trilha_ativa(index, alvos) else cor_sutil
+            )
+            caneta_item = QPen(
+                cor_item, 1.15, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap
+            )
+            if nivel >= 1:
+                x_pai = x_nivel(nivel - 1) + 0.5
+                x_conector = x_item - 5
+                tem_proximo_irmao = self._tem_irmao_abaixo(index)
+                painter.setPen(caneta_item)
+                if tem_proximo_irmao:
+                    painter.drawLine(
+                        QLineF(x_pai, rect.top(), x_pai, rect.bottom())
+                    )
+                    painter.drawLine(QLineF(x_pai, y + 0.5, x_conector, y + 0.5))
+                else:
+                    raio = min(4.0, passo / 4, max(0.0, y - rect.top()))
+                    caminho = QPainterPath()
+                    caminho.moveTo(x_pai, rect.top())
+                    caminho.lineTo(x_pai, y + 0.5 - raio)
+                    caminho.quadTo(x_pai, y + 0.5, x_pai + raio, y + 0.5)
+                    caminho.lineTo(x_conector, y + 0.5)
+                    painter.drawPath(caminho)
+
+            if eh_arquivo_raiz:
+                diametro = 1.6
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(cor_item)
+                painter.drawEllipse(
+                    QRectF(
+                        x_item - passo / 3 - diametro / 2,
+                        y - diametro / 2,
+                        diametro,
+                        diametro,
+                    )
+                )
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+
+        x_item = x_nivel(nivel)
         if eh_pasta:
             cor_seta = cor_ativa if self._trilha_ativa(index, alvos) else _cor_tema(
                 ("painel_arquivos.texto_fraco", "interface.texto_fraco"),
@@ -367,6 +448,10 @@ class _DelegateGit(QStyledItemDelegate):
         self._staging_checks = staging_checks if staging_checks is not None else {}
         self._staging_ativo  = False
         self._arvore = parent if isinstance(parent, _ArvoreArquivos) else None
+        self._tooltip_pasta_handler = None
+
+    def set_tooltip_pasta_handler(self, handler) -> None:
+        self._tooltip_pasta_handler = handler
 
     def set_modo_staging(self, ativo: bool) -> None:
         self._staging_ativo = ativo
@@ -419,13 +504,20 @@ class _DelegateGit(QStyledItemDelegate):
         opt = QStyleOptionViewItem(option)
         self.initStyleOption(opt, index)
         rect = QRectF(option.rect)
+        origem = self._proxy.mapToSource(index)
+        eh_pasta = origem.isValid() and self._model.isDir(origem)
+        nivel = self._arvore._nivel(index) if self._arvore is not None else -1
+        recuo_arquivo_raiz = 8 if nivel == 0 and not eh_pasta else 0
         branch_fim = (
             self._arvore._fim_coluna_trilhas(index)
             if self._arvore is not None
             else rect.left()
         )
         caixa_esquerda = min(
-            max(rect.left() + 4, branch_fim + 2),
+            max(
+                rect.left() + 4 - recuo_arquivo_raiz,
+                branch_fim + 2 - recuo_arquivo_raiz,
+            ),
             rect.right() - 4,
         )
         caixa = QRectF(
@@ -476,12 +568,13 @@ class _DelegateGit(QStyledItemDelegate):
             painter.drawRoundedRect(caixa, 6, 6)
 
         fonte = QFont(opt.font)
-        origem = self._proxy.mapToSource(index)
-        eh_pasta = origem.isValid() and self._model.isDir(origem)
         fonte.setWeight(QFont.Weight.DemiBold if eh_pasta else QFont.Weight.Normal)
         painter.setFont(fonte)
 
-        esquerda = max(rect.left() + 8, branch_fim + 6)
+        esquerda = max(
+            rect.left() + 8 - recuo_arquivo_raiz,
+            branch_fim + 6 - recuo_arquivo_raiz,
+        )
         tamanho_icone = 16
         if not opt.icon.isNull():
             icon_rect = QRectF(
@@ -573,6 +666,14 @@ class _DelegateGit(QStyledItemDelegate):
         caminho_real = self._model.filePath(src)
         caminho_key  = caminho_real.replace("\\", "/").lower()
         status       = self._status_git.get(caminho_key)
+
+        if (
+            self._tooltip_pasta_handler is not None
+            and src.isValid()
+            and self._model.isDir(src)
+        ):
+            self._tooltip_pasta_handler(caminho_real, event.globalPos(), view, status)
+            return True
 
         partes = []
         if status:

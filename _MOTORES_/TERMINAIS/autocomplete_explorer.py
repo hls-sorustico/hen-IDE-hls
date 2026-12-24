@@ -1,4 +1,4 @@
-# 📁 _MOTORES_.TERMINAIS/autocomplete_explorer.py
+# 📁 _MOTORES_/TERMINAIS/autocomplete_explorer.py
 """
 AutocompleteExplorer — painel visual para autocomplete.json.
 

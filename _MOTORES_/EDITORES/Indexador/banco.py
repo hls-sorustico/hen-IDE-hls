@@ -1,4 +1,4 @@
-# 📁 _MOTORES_.EDITORES/Indexador/banco.py
+# 📁 _MOTORES_/EDITORES/Indexador/banco.py
 # -*- coding: utf-8 -*-
 """
 Gerencia o banco SQLite do indexador da IDE hen.

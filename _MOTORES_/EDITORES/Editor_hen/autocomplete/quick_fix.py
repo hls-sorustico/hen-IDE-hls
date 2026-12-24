@@ -1,3 +1,4 @@
+# 📁 _MOTORES_/EDITORES/Editor_hen/autocomplete/quick_fix.py
 """Pequenos utilitários usados pelo fluxo de correção rápida."""
 
 from functools import lru_cache

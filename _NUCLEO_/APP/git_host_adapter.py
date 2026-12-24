@@ -1,3 +1,4 @@
+# 📁 _NUCLEO_/APP/git_host_adapter.py
 """Adaptador dos serviços da MainWindow para o contrato GitHost."""
 
 from _NUCLEO_.contratos import CapabilityUnavailable, EditorActionResult

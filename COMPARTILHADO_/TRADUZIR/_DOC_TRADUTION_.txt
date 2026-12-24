@@ -1,4 +1,4 @@
-# 📁 COMPARTILHADO_.TRADUZIR/_DOCCOMPARTILHADO_/traducao.txt
+# 📁 COMPARTILHADO_/TRADUZIR/_DOC_TRADUTION_.txt
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
   COMPARTILHADO_.TRADUZIR — DOCUMENTAÇÃO DO MÓDULO

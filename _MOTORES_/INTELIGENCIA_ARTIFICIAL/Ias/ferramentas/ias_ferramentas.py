@@ -13,10 +13,14 @@ Regras gerais
 """
 
 import datetime
+import difflib
 import os
 import pathlib
+import re
+import shlex
 import subprocess
 import shutil
+import tokenize
 import uuid
 
 from LOG_.log import log
@@ -111,7 +115,8 @@ def criar_arquivo(raiz: pathlib.Path, caminho: str, conteudo: str) -> dict:
     Cria (ou substitui) um arquivo relativo a raiz.
 
     • Cria pastas intermediárias automaticamente (mkdir parents).
-    • Se o arquivo já existir: backup em .hen/backups/ antes de sobrescrever.
+    • Se o arquivo já existir e mudar: backup antes de sobrescrever.
+    • Se o conteúdo já for idêntico: não cria backup nem regrava o arquivo.
 
     Retorna
     -------
@@ -122,6 +127,31 @@ def criar_arquivo(raiz: pathlib.Path, caminho: str, conteudo: str) -> dict:
         destino = _resolver_seguro(raiz, caminho)
 
         if destino.exists():
+            mesmo_conteudo = False
+            if destino.is_file():
+                try:
+                    mesmo_conteudo = (
+                        destino.read_bytes() == conteudo.encode("utf-8")
+                    )
+                except OSError as exc:
+                    log.aviso(
+                        _MOD,
+                        "criar_arquivo",
+                        f"Não foi possível comparar {caminho}; "
+                        f"tentando a gravação normalmente: {exc}",
+                    )
+            if mesmo_conteudo:
+                log.info(
+                    _MOD,
+                    "criar_arquivo",
+                    f"Sem alteração: {caminho} já contém o mesmo conteúdo",
+                )
+                return _resultado(
+                    "CRIAR",
+                    ok=True,
+                    path=caminho,
+                    summary="Arquivo já contém o mesmo conteúdo; nenhuma gravação necessária",
+                )
             _backup(raiz, destino)
 
         destino.parent.mkdir(parents=True, exist_ok=True)
@@ -236,6 +266,149 @@ def executar_comando(raiz: pathlib.Path, comando: str, terminal_widget) -> None:
 
     except Exception as exc:
         log.erro(_MOD, "executar_comando", str(exc))
+
+
+def executar_comando_isolado(
+    raiz: pathlib.Path,
+    comando: str | list[str],
+    *,
+    timeout: float = 120.0,
+    shell: bool = False,
+    ao_criar_processo=None,
+) -> dict:
+    """Executa um comando em subprocesso próprio, sem usar terminal interativo."""
+    erro_sintaxe = validar_sintaxe_comando_python(raiz, comando)
+    if erro_sintaxe:
+        return _resultado(
+            "RUN",
+            ok=False,
+            path=str(comando),
+            summary="Execução bloqueada por erro de sintaxe",
+            detail=erro_sintaxe,
+            error="Corrija o erro de sintaxe antes de executar o arquivo.",
+            comando=str(comando),
+        )
+
+    processo = None
+    try:
+        kwargs = {
+            "cwd": str(raiz),
+            "stdout": subprocess.PIPE,
+            "stderr": subprocess.STDOUT,
+            "text": True,
+            "encoding": "utf-8",
+            "errors": "replace",
+            "shell": shell,
+        }
+        if os.name == "nt":
+            kwargs["creationflags"] = getattr(
+                subprocess, "CREATE_NO_WINDOW", 0
+            )
+        processo = subprocess.Popen(comando, **kwargs)
+        if ao_criar_processo is not None:
+            ao_criar_processo(processo)
+        try:
+            saida, _ = processo.communicate(timeout=max(1.0, float(timeout)))
+        except subprocess.TimeoutExpired:
+            processo.kill()
+            saida, _ = processo.communicate()
+            return _resultado(
+                "RUN",
+                ok=False,
+                path=str(comando),
+                summary="Tempo limite excedido",
+                detail=saida or "",
+                error=f"timeout após {timeout:g}s",
+                comando=str(comando),
+                codigo_saida=processo.returncode,
+            )
+        return _resultado(
+            "RUN",
+            ok=processo.returncode == 0,
+            path=str(comando),
+            summary=(
+                "Comando concluído"
+                if processo.returncode == 0
+                else f"Comando terminou com código {processo.returncode}"
+            ),
+            detail=saida or "",
+            error=(
+                None
+                if processo.returncode == 0
+                else f"Código de saída: {processo.returncode}"
+            ),
+            comando=str(comando),
+            codigo_saida=processo.returncode,
+        )
+    except Exception as exc:
+        log.erro(_MOD, "executar_comando_isolado", str(exc))
+        return _resultado(
+            "RUN",
+            ok=False,
+            path=str(comando),
+            summary="Falha ao executar comando",
+            error=str(exc),
+            comando=str(comando),
+        )
+
+
+def validar_sintaxe_comando_python(
+    raiz: pathlib.Path,
+    comando: str | list[str],
+) -> str | None:
+    """Valida o arquivo Python alvo de comandos diretos antes de executá-los."""
+    try:
+        argumentos = (
+            [str(parte) for parte in comando]
+            if isinstance(comando, list)
+            else shlex.split(str(comando), posix=os.name != "nt")
+        )
+    except ValueError:
+        return None
+    if not argumentos:
+        return None
+
+    executavel = re.split(r"[\\/]", argumentos[0].strip("\"'"))[-1].casefold()
+    if not re.fullmatch(r"(?:python(?:\d+(?:\.\d+)*)?|py)(?:\.exe)?", executavel):
+        return None
+    if any(flag in argumentos[1:] for flag in ("-c", "-m")):
+        return None
+
+    script = next(
+        (
+            argumento
+            for argumento in argumentos[1:]
+            if not argumento.startswith("-")
+            and argumento.strip("\"'").casefold().endswith(".py")
+        ),
+        None,
+    )
+    if not script:
+        return None
+
+    raiz_resolvida = raiz.resolve()
+    alvo = pathlib.Path(script.strip("\"'"))
+    if not alvo.is_absolute():
+        alvo = raiz_resolvida / alvo
+    try:
+        alvo = alvo.resolve()
+        if not alvo.is_relative_to(raiz_resolvida) or not alvo.is_file():
+            return None
+        with tokenize.open(alvo) as arquivo:
+            codigo = arquivo.read()
+        import ast
+
+        ast.parse(codigo, filename=str(alvo))
+    except SyntaxError as exc:
+        linha = exc.lineno or 1
+        coluna = exc.offset or 1
+        return (
+            f"{alvo}: linha {linha}, coluna {coluna}: "
+            f"{exc.msg}. A execução não foi iniciada."
+        )
+    except (OSError, UnicodeError):
+        return None
+    return None
 
 
 def checar_imports_faltando(conteudo: str, raiz: pathlib.Path) -> list:
@@ -369,9 +542,195 @@ def listar_diretorio(raiz: pathlib.Path, caminho: str) -> dict:
                           summary="Falha ao listar diretório", error=str(exc))
 
 
+def buscar_texto(
+    raiz: pathlib.Path,
+    consulta: str,
+    *,
+    extensoes: set[str] | None = None,
+    limite: int = 200,
+) -> dict:
+    """Busca texto literal nos arquivos de texto do projeto.
+
+    Retorna caminho relativo, número da linha e trecho correspondente.
+    Caminhos, binários e diretórios pesados são ignorados.
+    """
+    try:
+        consulta = str(consulta or "").strip()
+        if not consulta:
+            return _resultado(
+                "BUSCAR",
+                ok=False,
+                summary="Consulta vazia",
+                error="Informe o texto a procurar em HEN-BUSCAR.",
+            )
+
+        ignorar = {
+            ".git", ".venv", "__pycache__", "node_modules", ".hen",
+            "dist", "build",
+        }
+        extensoes_ignoradas = {
+            ".pyc", ".pyo", ".so", ".dll", ".exe", ".jpg", ".jpeg",
+            ".png", ".gif", ".bmp", ".ico", ".webp", ".zip", ".tar",
+            ".gz", ".sqlite", ".db",
+        }
+        limite = max(1, min(int(limite), 500))
+        encontrados: list[str] = []
+        arquivos_examinados = 0
+
+        for alvo in sorted(raiz.rglob("*")):
+            if len(encontrados) >= limite:
+                break
+            if not alvo.is_file():
+                continue
+            partes = {parte.casefold() for parte in alvo.parts}
+            if partes.intersection(ignorar):
+                continue
+            if alvo.suffix.casefold() in extensoes_ignoradas:
+                continue
+            if extensoes and alvo.suffix.casefold() not in {
+                ext.casefold() if ext.startswith(".") else f".{ext.casefold()}"
+                for ext in extensoes
+            }:
+                continue
+            try:
+                texto = alvo.read_text(encoding="utf-8")
+            except (UnicodeDecodeError, OSError):
+                continue
+            arquivos_examinados += 1
+            for numero, linha in enumerate(texto.splitlines(), start=1):
+                if consulta.casefold() in linha.casefold():
+                    relativo = alvo.resolve().relative_to(raiz.resolve()).as_posix()
+                    encontrados.append(
+                        f"{relativo}:{numero}: {linha.strip()[:500]}"
+                    )
+                    if len(encontrados) >= limite:
+                        break
+
+        if not encontrados:
+            detalhe = f"Nenhuma ocorrência de {consulta!r} encontrada."
+        else:
+            detalhe = "\n".join(encontrados)
+            if len(encontrados) >= limite:
+                detalhe += f"\nLimite de {limite} ocorrência(s) atingido."
+
+        log.info(
+            _MOD,
+            "buscar_texto",
+            f"Consulta={consulta!r} | arquivos={arquivos_examinados} "
+            f"| resultados={len(encontrados)}",
+        )
+        return _resultado(
+            "BUSCAR",
+            ok=True,
+            path=consulta,
+            summary=f"{len(encontrados)} ocorrência(s) encontrada(s)",
+            detail=detalhe,
+            result_count=len(encontrados),
+            files_examined=arquivos_examinados,
+            listagem=detalhe,
+        )
+    except Exception as exc:
+        log.erro(_MOD, "buscar_texto", str(exc))
+        return _resultado(
+            "BUSCAR",
+            ok=False,
+            summary="Falha ao buscar no projeto",
+            error=str(exc),
+        )
+
+
+def _indentacao(linha: str) -> str:
+    """Devolve os espaços e tabulações iniciais de uma linha."""
+    return linha[: len(linha) - len(linha.lstrip())]
+
+
+def _localizar_trecho(conteudo: str, de: str) -> "tuple[int, int, str] | None":
+    """Acha o bloco `de` no conteúdo e devolve (início, fim, texto_real).
+
+    A primeira tentativa é a comparação exata. Se ela falhar, aceita duas
+    diferenças comuns nas respostas do modelo: espaço no fim da linha e
+    indentação diferente. Só aceita quando existe uma única ocorrência —
+    editar no lugar errado é pior do que não editar.
+    """
+    indice = conteudo.find(de)
+    if indice >= 0:
+        return indice, indice + len(de), de
+
+    linhas = [linha.rstrip() for linha in de.replace("\r\n", "\n").split("\n")]
+    while linhas and not linhas[0].strip():
+        linhas.pop(0)
+    while linhas and not linhas[-1].strip():
+        linhas.pop()
+    if not linhas:
+        return None
+
+    candidatos = (
+        # Mesma indentação, espaço à direita ou fim de linha diferente.
+        "(?m)^" + r"[ \t]*\r?\n[ \t]*".join(re.escape(l) for l in linhas),
+        # Indentação diferente: compara só o texto de cada linha.
+        "(?m)^[ \t]*" + r"[ \t]*\r?\n[ \t]*".join(
+            re.escape(l.strip()) for l in linhas
+        ),
+    )
+    for padrao in candidatos:
+        try:
+            achados = list(re.finditer(padrao, conteudo))
+        except re.error:
+            continue
+        if len(achados) == 1:
+            achado = achados[0]
+            return achado.start(), achado.end(), achado.group(0)
+    return None
+
+
+def _reindentar(para: str, de_indent: str, alvo_indent: str) -> str:
+    """Ajusta a indentação do bloco novo quando o bloco antigo não batia."""
+    if de_indent == alvo_indent:
+        return para
+    novas = []
+    for linha in para.split("\n"):
+        if not linha.strip():
+            novas.append(linha)
+        elif de_indent and linha.startswith(de_indent):
+            novas.append(alvo_indent + linha[len(de_indent):])
+        elif not de_indent:
+            novas.append(alvo_indent + linha)
+        else:
+            novas.append(linha)
+    return "\n".join(novas)
+
+
+def _trecho_mais_proximo(conteudo: str, de: str) -> str:
+    """Devolve o trecho real do arquivo mais parecido com o bloco pedido.
+
+    Serve de dica no erro: o modelo vê o texto verdadeiro e tenta de novo com
+    o bloco exato, em vez de repetir o mesmo bloco errado.
+    """
+    primeira = next((l.strip() for l in de.splitlines() if l.strip()), "")
+    if not primeira:
+        return ""
+    linhas = conteudo.replace("\r\n", "\n").split("\n")
+    melhor_indice, melhor_nota = -1, 0.0
+    for indice, linha in enumerate(linhas):
+        nota = difflib.SequenceMatcher(None, primeira, linha.strip()).ratio()
+        if nota > melhor_nota:
+            melhor_indice, melhor_nota = indice, nota
+    if melhor_indice < 0 or melhor_nota < 0.5:
+        return ""
+    total = max(1, len([l for l in de.splitlines() if l.strip()]))
+    trecho = "\n".join(
+        linhas[melhor_indice: melhor_indice + total + 1]
+    ).rstrip()[:800]
+    return (
+        f"linha {melhor_indice + 1} (semelhança {melhor_nota:.0%}):\n{trecho}"
+    )
+
+
 def editar_arquivo(raiz: pathlib.Path, caminho: str, de: str, para: str) -> dict:
     """
-    Substitui a primeira ocorrência exata de `de` por `para` no arquivo.
+    Substitui a primeira ocorrência de `de` por `para` no arquivo.
+    A comparação é exata; se falhar, aceita diferença só de espaço no fim da
+    linha ou de indentação, desde que o bloco seja único no arquivo.
     Retorna
     -------
     {"ok": True}               — sucesso
@@ -387,12 +746,28 @@ def editar_arquivo(raiz: pathlib.Path, caminho: str, de: str, para: str) -> dict
             conteudo = alvo.read_text(encoding="utf-8")
         except UnicodeDecodeError:
             conteudo = alvo.read_text(encoding="latin-1")
-        if de not in conteudo:
+        local = _localizar_trecho(conteudo, de)
+        if local is None:
+            dica = _trecho_mais_proximo(conteudo, de)
+            erro = "trecho DE não encontrado no arquivo"
+            if dica:
+                erro += (
+                    ". Trecho real mais próximo — "
+                    f"{dica}. Use este texto exato no HEN-EDITAR."
+                )
+            else:
+                erro += ". Leia o arquivo com HEN-LER e use o texto exato."
             return _resultado("EDITAR", ok=False, path=caminho,
                               summary="Trecho não encontrado",
-                              error="trecho DE não encontrado no arquivo")
+                              error=erro)
+        inicio, fim, real = local
+        texto_para = _reindentar(
+            para,
+            _indentacao(de.strip("\n").split("\n")[0]) if de.strip("\n") else "",
+            _indentacao(real.split("\n")[0]),
+        )
         _backup(raiz, alvo)
-        novo = conteudo.replace(de, para, 1)
+        novo = conteudo[:inicio] + texto_para + conteudo[fim:]
         alvo.write_text(novo, encoding="utf-8")
         log.info(_MOD, "editar_arquivo", f"Editado: {caminho}")
         return _resultado("EDITAR", ok=True, path=caminho,
@@ -429,10 +804,16 @@ def validar_script_escopo(script: str, raiz: pathlib.Path) -> "str | None":
     _CALLS_PROIBIDAS   = {"eval", "exec", "compile", "__import__"}
     _ATTRS_PROIBIDOS   = {"system", "popen"}   # os.system / os.popen
 
+    if not script or not script.strip():
+        return "HEN-EXEC vazio: nenhum código foi informado."
+
     try:
         tree = _ast.parse(script)
     except SyntaxError as exc:
         return f"SyntaxError no script: {exc}"
+
+    if not tree.body:
+        return "HEN-EXEC vazio: nenhum código foi informado."
 
     for node in _ast.walk(tree):
         # Imports

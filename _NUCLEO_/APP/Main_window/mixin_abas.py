@@ -1,3 +1,4 @@
+# 📁 _NUCLEO_/APP/Main_window/mixin_abas.py
 """MixinAbas — abas de editor, árvore de arquivos, split de painéis.
 
 Parte do pacote main_window/ — ver main_window/__init__.py.
@@ -432,6 +433,7 @@ class MixinAbas:
             ("TERMINAIS", "atalho_explorer", "AtalhoExplorer"),
             ("TERMINAIS", "thema_explorer", "ThemaExplorer"),
             ("TERMINAIS", "autocomplete_explorer", "AutocompleteExplorer"),
+            ("TERMINAIS", "Mult_Terminais.executor_explorer", "ExecutorExplorer"),
             ("TERMINAIS", "json_explorer", "JsonExplorer"),
         ]
 
@@ -455,6 +457,26 @@ class MixinAbas:
                         self.terminal_tabs.fechar_aba(i)
 
                         break
+
+        from CONFIGURA_ import ARQUIVO_SAC_CONFIG
+        if os.path.normcase(os.path.abspath(caminho)) == os.path.normcase(
+            os.path.abspath(ARQUIVO_SAC_CONFIG)
+        ):
+            PainelConfiguracoesSAC = self._carregar_tipo_motor(
+                "SAC", "painel_configuracoes", "PainelConfiguracoesSAC"
+            )
+            if PainelConfiguracoesSAC is None:
+                return
+            for i in range(self.terminal_tabs.count() - 1, -1, -1):
+                w = self.terminal_tabs.widget(i)
+                if (
+                    isinstance(w, PainelConfiguracoesSAC)
+                    and os.path.normcase(os.path.abspath(
+                        getattr(w, "_arquivo", "")
+                    )) == os.path.normcase(os.path.abspath(caminho))
+                ):
+                    self.terminal_tabs.fechar_aba(i)
+                    break
 
 
     def _ao_fechar_aba_terminal(self, widget):
@@ -549,7 +571,7 @@ class MixinAbas:
 
         # ── configurar.json → ConfigurarExplorer ──────────────────────────────
 
-        from CONFIGURA_ import ARQUIVO_CONFIG, ARQUIVO_ATALHOS, ARQUIVO_NUCLEO
+        from CONFIGURA_ import ARQUIVO_CONFIG, ARQUIVO_ATALHOS
         if os.path.normpath(caminho) == os.path.normpath(ARQUIVO_CONFIG):
             ConfigurarExplorer = self._carregar_tipo_motor(
                 "TERMINAIS", "configurar_explorer", "ConfigurarExplorer"
@@ -686,17 +708,37 @@ class MixinAbas:
             )
             if ExecutorExplorer is None:
                 return
+            caminho_normalizado = os.path.normcase(os.path.abspath(caminho))
             for i in range(self.terminal_tabs.count()):
                 w = self.terminal_tabs.widget(i)
 
-                if isinstance(w, ExecutorExplorer):
+                caminho_explorer = getattr(w, "_caminho", None)
+                if (
+                    isinstance(w, ExecutorExplorer)
+                    and caminho_explorer
+                    and os.path.normcase(os.path.abspath(caminho_explorer))
+                    == caminho_normalizado
+                ):
                     self.terminal_tabs.setCurrentIndex(i)
 
+                    self.terminal_tabs.setVisible(True)
                     w._recarregar_se_necessario()
 
                     return
 
-            explorer = ExecutorExplorer()
+            try:
+                explorer = ExecutorExplorer()
+            except ImportError as exc:
+                from LOG_.log import log
+                log.erro(
+                    "mixin_abas.py",
+                    "_ao_trocar_aba_editor_json",
+                    f"ExecutorExplorer indisponível: {exc}",
+                )
+                self.statusBar().showMessage(
+                    f"Painel de executores indisponível: {exc}", 8000
+                )
+                return
 
             idx = self.terminal_tabs.addTab(
 
@@ -706,6 +748,42 @@ class MixinAbas:
 
             self.terminal_tabs.setCurrentIndex(idx)
 
+            self.terminal_tabs.setVisible(True)
+
+            return
+
+        # ── sac.json global → painel visual de configurações do SAC ──────
+
+        from CONFIGURA_ import ARQUIVO_SAC_CONFIG
+        if os.path.normcase(os.path.abspath(caminho)) == os.path.normcase(
+            os.path.abspath(ARQUIVO_SAC_CONFIG)
+        ):
+            PainelConfiguracoesSAC = self._carregar_tipo_motor(
+                "SAC", "painel_configuracoes", "PainelConfiguracoesSAC"
+            )
+            if PainelConfiguracoesSAC is None:
+                return
+            for i in range(self.terminal_tabs.count()):
+                w = self.terminal_tabs.widget(i)
+                if (
+                    isinstance(w, PainelConfiguracoesSAC)
+                    and os.path.normcase(os.path.abspath(
+                        getattr(w, "_arquivo", "")
+                    )) == os.path.normcase(os.path.abspath(caminho))
+                ):
+                    self.terminal_tabs.setCurrentIndex(i)
+                    self.terminal_tabs.setVisible(True)
+                    return
+
+            explorer = PainelConfiguracoesSAC()
+            explorer.configuracao_salva.connect(
+                self._sincronizar_editor_configuracoes_sac
+            )
+            idx = self.terminal_tabs.addTab(
+                explorer, icone_tema("mdi.tune-vertical"), "Configurações SAC"
+            )
+            self.terminal_tabs.setCurrentIndex(idx)
+            self.terminal_tabs.setVisible(True)
             return
 
         # ── tarefas.json (projeto ou global) → TarefasExplorer ───────────
@@ -763,30 +841,49 @@ class MixinAbas:
 
             return
 
-        # ── executavel.json → ExecutavelExplorer ─────────────────────
+        # ── Configurações de build e Release ─────────────────────────
 
         _nome_exec = os.path.basename(caminho).lower()
         _pai_exec  = os.path.basename(os.path.dirname(caminho)).lower()
         _avo_exec  = os.path.basename(os.path.dirname(os.path.dirname(caminho))).lower()
-        if _nome_exec == "executavel.json" and _pai_exec == "executavel" and _avo_exec == ".hen":
-            ExecutavelExplorer = self._carregar_tipo_motor(
-                "EXECUTAVEL", "executavel_explorer", "ExecutavelExplorer"
-            )
-            if ExecutavelExplorer is None:
+        _eh_release = (
+            _nome_exec == "release.json"
+            and _pai_exec == "release"
+            and _avo_exec == ".hen"
+        )
+        _eh_executavel = (
+            _nome_exec == "executavel.json"
+            and _pai_exec == "executavel"
+            and _avo_exec == ".hen"
+        )
+        if _eh_release or _eh_executavel:
+            if _eh_release:
+                Explorer = self._carregar_tipo_motor(
+                    "DISTRIBUIR", "release_explorer", "ReleaseExplorer"
+                )
+                nome_aba = "Release"
+                icone = "mdi.github"
+            else:
+                Explorer = self._carregar_tipo_motor(
+                    "DISTRIBUIR", "executavel_explorer", "ExecutavelExplorer"
+                )
+                nome_aba = "Executável"
+                icone = "mdi.package-variant-closed"
+            if Explorer is None:
                 return
             for i in range(self.terminal_tabs.count()):
                 w = self.terminal_tabs.widget(i)
-                if isinstance(w, ExecutavelExplorer) and os.path.normpath(getattr(w, "_caminho", "")) == os.path.normpath(caminho):
+                if isinstance(w, Explorer) and os.path.normpath(getattr(w, "_caminho", "")) == os.path.normpath(caminho):
                     self.terminal_tabs.setCurrentIndex(i)
                     self.terminal_tabs.setVisible(True)
                     w._recarregar_se_necessario()
                     return
-            explorer = ExecutavelExplorer(
+            explorer = Explorer(
                 caminho=caminho,
                 host=self._executable_host,
             )
             idx = self.terminal_tabs.addTab(
-                explorer, icone_tema("mdi.file-cog-outline"), "executavel.json"
+                explorer, icone_tema(icone), nome_aba
             )
             self.terminal_tabs.setCurrentIndex(idx)
             self.terminal_tabs.setVisible(True)
@@ -815,6 +912,42 @@ class MixinAbas:
         self.terminal_tabs.setCurrentIndex(idx)
 
         explorer.carregar_arquivo(caminho)
+
+    def _sincronizar_editor_configuracoes_sac(self, caminho: str) -> None:
+        """Atualiza a aba JSON quando as preferências são salvas no Explorer."""
+        caminho_normalizado = os.path.normcase(os.path.abspath(caminho))
+        for editor in self.tabs.editores.values():
+            editor_caminho = getattr(editor, "file_path", None)
+            if not editor_caminho or os.path.normcase(
+                os.path.abspath(editor_caminho)
+            ) != caminho_normalizado:
+                continue
+
+            if editor.is_modified():
+                from PySide6.QtWidgets import QMessageBox
+
+                resposta = QMessageBox.question(
+                    self,
+                    "Atualizar sac.json no editor",
+                    "O editor tem alterações não salvas. Recarregar agora "
+                    "descartará essas alterações.",
+                    QMessageBox.Yes | QMessageBox.No,
+                    QMessageBox.No,
+                )
+                if resposta != QMessageBox.Yes:
+                    self.statusBar().showMessage(
+                        "O Explorer salvou sac.json; o editor mantém "
+                        "alterações não salvas.",
+                        6000,
+                    )
+                    return
+
+            if editor.load_file(caminho):
+                self.statusBar().showMessage(
+                    "sac.json sincronizado com o Explorer.",
+                    4000,
+                )
+            return
 
     # DEPOIS
 

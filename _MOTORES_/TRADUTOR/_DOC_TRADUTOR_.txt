@@ -1,3 +1,4 @@
+# 📁 _MOTORES_/TRADUTOR/_DOC_TRADUTOR_.txt
 # _MOTORES_/TRADUTOR — documentação oficial
 
 Atualizado em 2026-12-01.
@@ -29,24 +30,22 @@ duplicadas.
 A lista completa de quantidades por categoria, bem como as lacunas observadas
 por motor, está em `RESPOSTA_GEMINI.txt`.
 
-## Preferência do usuário
+## Ativação da sessão
 
 `traducao_ativa()` e `definir_traducao_ativa(bool)` controlam o estado em
-memória. `CONFIGURA_.gerenciador_configurar.GerenciadorConfigurar` persiste
-`traducao_ativa` em `configurar.json`, notifica componentes registrados e usa
-`True` como padrão para configurações antigas.
-
-O botão `PT-BR` / `EN` na barra de status alterna essa preferência. Desativada,
-a API retorna a string original sem aplicar as camadas.
+memória. Na inicialização, `MainWindow` aplica o estado resolvido por
+`MotorLoader.motor_ativo("TRADUTOR")`, que reflete o perfil ou a seleção da
+JanelaPicker. A seleção desativada mantém as mensagens originais; a configuração
+`traducao_ativa` antiga em `configurar.json` é ignorada.
 
 ## Integrações
 
 - GITS: mensagens apresentadas pelo terminal Git, incluindo status de arquivos,
   rejeições `non-fast-forward`/`stale info`, mensagens de merge, progresso de
   objetos e configuração de branch.
-- EXECUTAVEL: saída visível do build local e do release, além de cabeçalhos.
+- DISTRIBUIR: saída visível do build local e do release, além de cabeçalhos.
 - AMBIENTE_python: progresso da migração da `.venv` e linhas de saída do pip
-  passam pelo adaptador, respeitando a preferência global.
+  passam pelo adaptador, respeitando o estado do motor selecionado na sessão.
 - TERMINAIS: Run, pydoc e saída recebida do PowerShell; comandos digitados não
   recebem tradução.
 - EDITORES: mensagens do Outline, lint, tooltips e régua de erros.

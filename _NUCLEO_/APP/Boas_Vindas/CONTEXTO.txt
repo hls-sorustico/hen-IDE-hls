@@ -1,3 +1,4 @@
+# 📁 _NUCLEO_/APP/Boas_Vindas/CONTEXTO.txt
 Contexto completo do que estamos fazendo no hen-IDE (você tem acesso ao repo agora, mas segue o histórico pra entender o raciocínio por trás do código):
 
 ═══════════════════════════════════

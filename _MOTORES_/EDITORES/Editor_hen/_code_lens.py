@@ -1,4 +1,4 @@
-# 📁 _EDITOR_/Editor_Hen/_code_lens.py
+# 📁 _MOTORES_/EDITORES/Editor_hen/_code_lens.py
 """
 Gerenciador de Paint do viewport + overlay de pautas sobre o gutter.
 

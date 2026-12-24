@@ -1,4 +1,4 @@
-# _MOTORES_.EDITORES/Funcionalidades/realce_sintaxe.py
+# 📁 _MOTORES_/EDITORES/Funcionalidades/realce_sintaxe.py
 # ── SHIM DE COMPATIBILIDADE ───────────────────────────────────────────────────
 # Este módulo foi movido para:
 #   _MOTORES_.EDITORES/Mult_Linguas/Python/realce.py

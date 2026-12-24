@@ -1,0 +1,194 @@
+HEN-IDE - HISTORICO DE ALTERACOES DO MOTOR DISTRIBUIR
+Atualizacao: 2026-12-22
+
+Este arquivo registra as modificacoes recentes no motor DISTRIBUIR para
+separar o executavel local do Release GitHub, reduzir varreduras e bundles
+desnecessarios e manter a interface responsiva durante a sincronizacao.
+
+ATUALIZACAO DE 2026-12-24 - LICENCA OPCIONAL NO RELEASE EXTERNO
+
+- Adicionado `license` ao `release.json` e um seletor na configuracao de
+  Release externo: Nenhuma, MIT, Apache-2.0 e GPL-3.0.
+- O preparador cria LICENSE a partir dos textos SPDX fixados na versao 3.27.0,
+  preenchendo ano e owner quando aplicavel; LICENSE existente e preservado e
+  a decisao e registrada no log.
+- Testes cobrem persistencia, as tres licencas, nenhuma licenca e preservacao
+  de LICENSE preexistente.
+
+ATUALIZACAO DE 2026-12-23 - BUILD RELEASE VIA SPEC E METADADOS YAML
+
+- O `build_ci.py` passa a gerar um `.spec` no projeto e iniciar PyInstaller com
+  apenas as opcoes de saida e o caminho do spec, sem transportar a lista longa
+  de dados/imports na linha de comando do Windows.
+- Corrigida a chamada do `pyinstaller-versionfile` no Release e no Local para
+  usar `--source-format yaml`, caminho YAML posicional e `--outfile`.
+- Testes cobrem uma lista extensa de imports no spec e os argumentos do
+  versionfile nos dois fluxos.
+
+ATUALIZACAO DE 2026-12-23 - COLETA GENERICA DE EXTENSOES NATIVAS
+
+- Criado detector compartilhado que usa metadados de distribuicao e
+  `EXTENSION_SUFFIXES` para mapear extensoes nativas aos pacotes importaveis,
+  sem assumir igualdade entre nome da distribuicao e nome do modulo.
+- O `.spec` Local e o `build_ci.py` do Release incorporam o mesmo detector,
+  registram as deteccoes; extensoes em pacotes usam `collect_all`, e modulos
+  de extensao top-level entram como imports ocultos.
+- O relatorio deduplica as dependencias configuradas por nome de pacote,
+  mantendo a primeira ocorrencia.
+- Testes cobrem nomes de distribuicao/import diferentes, coleta nos dois
+  fluxos e deduplicacao da secao de dependencias no Release.
+
+ATUALIZACAO DE 2026-12-23 - IMPORTS LOCAIS DOS RECURSOS SELECIONADOS
+
+- Adicionado helper generico para descobrir modulos Python pontilhados nos
+  diretorios selecionados em `itens_projeto`, sem nomes de pasta especificos.
+- O `.spec` local e o `build_ci.py` gerado recebem esses modulos em
+  `hiddenimports`, sem adicionar dependencias locais aos requirements.
+- A descoberta ignora testes, caches, ambientes virtuais, `.git`, `.hen`,
+  arquivos com nomes invalidos, itens excluidos e diretorios nao selecionados.
+- Adicionados testes para o helper, o `.spec` local e o comando PyInstaller do
+  Release.
+
+ATUALIZACAO DE 2026-12-22 - POLITICA GENERICA E PROGRESSO
+
+Esta atualizacao substitui as antigas exclusoes por nome da secao 2 abaixo.
+A varredura agora percorre a raiz do projeto, aplica o .gitignore e exclui
+somente as pastas de controle .git/.hen e ambientes virtuais identificados
+por pyvenv.cfg. A configuracao e o build_ci.py usam a mesma politica; nomes
+de pastas, arquivos e modulos do projeto nao sao reservados pelo DISTRIBUIR.
+
+O build Local apresenta progresso estimado por marcos do PyInstaller, fase,
+tempo decorrido e tempo sem novas linhas. O Release informa validacao,
+workflow, verificacao de tag/README, commit/tag e push. 100% significa que a
+publicacao foi enviada ao GitHub Actions, nao que o build remoto terminou.
+
+Fechamento de 2026-12-22: a arvore visual filtra .git, .hen e ambientes
+virtuais mesmo ao ler um arquivo arvore.txt antigo. A normalizacao de
+collect_submodules remove pacotes que correspondem a codigo da raiz do projeto
+e preserva somente modulos externos configurados explicitamente.
+
+Fechamento adicional: removida a referencia indefinida _btn_copiar_local da
+bloqueio da auto-detecao. O metodo agora usa somente controles existentes.
+
+Fechamento de controle visual: a arvore passou a usar QTreeWidget hierarquico
+com estados Incluido, Excluido e Herda; inclusoes, exclusoes e confirmacoes
+sao persistidas no JSON e consumidas pelo .spec e pelo build_ci.py gerado.
+
+Fechamento de diagnostico: adicionado o botao Relatorio TXT nas abas Local e
+Release, com configuracao ativa sanitizada, requirements, imports estaticos,
+arvore e dados resolvidos, log da sessao e arquivos de build gerados. O relatorio
+explicita que nao captura execucao externa do executavel nem logs remotos do
+GitHub Actions. Corrigida tambem a flag Qt6 da arvore: ItemIsAutoTristate na
+raiz e ItemIsUserTristate nos nos editaveis, mantendo a escolha Incluido/
+Excluido/Herda. Ajustada a resolucao compartilhada para bloquear no Release
+dados ignorados pelo .gitignore, mesmo quando confirmados para o Local.
+Suite focada: 86 testes, 82 aprovados e 4 ignorados porque QtWidgets nao
+carrega no ambiente atual (libGL.so.1 ausente).
+
+Validacao: suite focada executou 90 testes, com 85 aprovados e 5 ignorados
+por dependencias de interface ou criptografia ausentes no ambiente.
+
+Validacao focada: 75 testes executados, 72 aprovados e 3 ignorados porque
+PySide6 nao esta instalado. A suite completa sera reavaliada apos a integracao.
+
+Revalidacao do relatorio: 83 testes passaram, 4 foram ignorados por
+indisponibilidade de libGL.so.1 e 4 foram excluidos da rodada limpa: uma falha
+dependente do ambiente no teste do adaptador (Git instalado) e tres falhas em
+testes independentes de Terminal/GITS. Nenhum desses testes foi alterado.
+Compileall e git diff --check passaram.
+
+1. ARQUITETURA LOCAL E RELEASE
+
+- O modo Executavel continua usando exclusivamente .hen/executavel/, com sua
+  propria configuracao, requirements e arquivos de build.
+- O modo Release continua usando exclusivamente .hen/release/, com
+  release.json, requirements.txt, build_ci.py e o workflow GitHub Actions.
+- A criacao inicial do Release copia somente metadados leves. Nao copia
+  requirements, imports ocultos, add_data ou listas de coleta do modo Local.
+- Ao copiar metadados do Local por acao explicita, as configuracoes que ja
+  pertencem ao Release sao preservadas; listas locais nao sao importadas.
+- A validacao da configuracao de build do Release nao reanalisa o Local nem
+  faz uma nova varredura antes de publicar.
+
+2. EXCLUSAO DE DADOS LOCAIS E SENSIVEIS
+
+- A auto-deteccao da arvore e dos imports ignora .git, .hen, ambientes
+  virtuais (incluindo .venv), site-packages, caches, pastas build/dist e
+  diretorios de ferramentas internas da hen-IDE.
+- Arquivos locais nao sao excluidos por nome. Apenas .git, .hen e ambientes
+  virtuais reconhecidos sao protegidos independentemente do .gitignore.
+- A validacao do Release remove entradas antigas de add_data que apontem para
+  ambientes virtuais, estado local, caches, pastas de build ou historico.
+- O build_ci.py gerado repete as exclusoes enquanto expande pastas de dados,
+  inclusive quando uma pasta abrangente e selecionada manualmente. A
+  varredura poda diretorios excluidos antes de percorrer seu conteudo.
+- O ponto de entrada nao usa fallback por nome de arquivo; ele deve ser
+  informado explicitamente no JSON ativo.
+
+3. REQUIREMENTS E IMPORTS OCULTOS
+
+- Os requirements gerados deixam de incluir ferramentas do ambiente de build:
+  pip, PyInstaller, pyinstaller-versionfile, setuptools e wheel.
+- A analise do codigo nao percorre a .venv nem site-packages para encontrar
+  imports. O site-packages do projeto ainda pode ser consultado para mapear
+  distribuicoes instaladas aos respectivos modulos importaveis.
+- O nome de distribuicao PyNaCl e normalizado para o modulo Python nacl quando
+  usado como import oculto ou pacote explicitamente coletado.
+- Imports ocultos deixam de ampliar automaticamente para --collect-all.
+  collect_submodules e collect_all permanecem configuracoes explicitas.
+- A arvore e a deteccao de dados seguem dinamicamente a raiz do projeto.
+  Nenhuma raiz interna ou modulo especifico do projeto e reservado.
+
+4. BUILD DE RELEASE NO GITHUB ACTIONS
+
+- O gerador do workflow produz um build_ci.py autonomo que le a configuracao
+  exclusiva do Release.
+- O script nao infere --collect-all a partir dos imports ocultos e aplica
+  exclusoes de estado local e arquivos privados durante a inclusao de dados.
+- A configuracao Local, a .venv e as ferramentas instaladas nela nao sao
+  usadas como listas de arquivos do Release.
+- Os testes do workflow executam o script gerado com um PyInstaller simulado;
+  nao foi feita publicacao em repositorio GitHub real nem build Windows real.
+
+5. SINCRONIZACAO E INTERFACE
+
+- Sincronizar projeto executa a deteccao em worker para nao bloquear a janela.
+- A interface mostra uma barra indeterminada e a etapa atual da analise.
+- Durante a operacao, os controles de edicao, salvamento, build e sincronizacao
+  ficam desabilitados; tentativas de trocar projeto/modo ou iniciar outra
+  operacao sao recusadas.
+- Ao concluir ou falhar, os controles recuperam o estado anterior e a barra
+  de progresso e ocultada.
+
+6. TESTES E VALIDACAO
+
+- Foram adicionados ou ajustados testes para isolamento Local/Release,
+  remocao de caminhos de dados locais, exclusao de ambientes virtuais e
+  diretorios internos, filtragem de ferramentas de build em requirements,
+  normalizacao PyNaCl/nacl, comando do CI sem collect-all automatico e
+  feedback/bloqueio de acoes durante a sincronizacao.
+- python -m compileall -q _NUCLEO_ _MOTORES_ COMPARTILHADO_ CONFIGURA_ LOG_
+  tests: concluido sem erros.
+- Os testes focados nos arquivos alterados: 64 executados, 63 aprovados e
+  1 ignorado por falta de PySide6.
+- A suite completa executou 729 testes: 46 falhas, 37 erros e 84 ignorados.
+  Entre as limitacoes observadas estao a ausencia de PySide6 e falhas em
+  modulos fora do escopo de DISTRIBUIR.
+- A interface nao foi aberta visualmente neste ambiente. Os testes de UI
+  disponiveis foram executados; um deles foi ignorado por falta de PySide6.
+- Auditoria final em 2026-12-22: 102 testes do DISTRIBUIR executados,
+  81 aprovados e 21 ignorados por falta de PySide6/PyNaCl na sessao.
+
+7. ARQUIVOS PRINCIPAIS ALTERADOS
+
+- config.py: isolamento e validacao da configuracao do Release.
+- gitignore.py e arvore.py: exclusoes locais aplicadas a auto-deteccao.
+- requirements.py e exec_local/analise.py: filtragem de ferramentas e analise.
+- build_safety.py e exec_local/gerador_spec.py: normalizacao de imports e
+  remocao da coleta automatica de pacotes completos.
+- release/gerador_workflow.py: politicas de dados no build_ci.py gerado.
+- release_explorer.py: progresso, worker e bloqueio das acoes concorrentes.
+- tests/: regressao de configuracao, analise, workflow e interface.
+- _DOC_DISTRIBUIR_.txt e _STATUS_DISTRIBUIR_.txt: contrato e estado atualizados.
+
+Nao foi criado commit durante estas alteracoes.

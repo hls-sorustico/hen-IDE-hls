@@ -1,4 +1,4 @@
-# 📁 _MOTORES_.EDITORES/Ui/diff_git_gutter.py
+# 📁 _MOTORES_/EDITORES/Ui/diff_git_gutter.py
 # -*- coding: utf-8 -*-
 """
 ThreadDiffGutter — executa 'git diff HEAD -- <arquivo>' em background

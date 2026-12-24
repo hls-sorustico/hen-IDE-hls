@@ -1,4 +1,4 @@
-# 📁 _MOTORES_.EDITORES/Funcionalidades/auto_indentacao.py
+# 📁 _MOTORES_/EDITORES/Funcionalidades/auto_indentacao.py
 _DEDENT_PALAVRAS = ('return', 'pass', 'break', 'continue', 'raise')  # ← nível de módulo
 
 class AutoIndentacao:

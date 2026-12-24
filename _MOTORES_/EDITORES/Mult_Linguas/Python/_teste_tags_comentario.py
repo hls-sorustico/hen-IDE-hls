@@ -1,3 +1,4 @@
+# 📁 _MOTORES_/EDITORES/Mult_Linguas/Python/_teste_tags_comentario.py
 #al: bloco de autenticação -- fundo azul (título), "al" fica ativo em modo FUNDO
 def autenticar(usuario, senha):
     #: continua fundo azul (herda fundo do #al: acima)

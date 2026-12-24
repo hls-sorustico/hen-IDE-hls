@@ -59,7 +59,7 @@
 import json
 import os
 import re
-import weakref
+import tempfile
 from PySide6.QtCore import QFileSystemWatcher, QTimer
 from PySide6.QtGui import QFont, QFontMetrics, QTextBlockFormat, QTextCursor
 from PySide6.QtWidgets import QPlainTextEdit
@@ -92,7 +92,6 @@ class GerenciadorConfigurar:
         self._janela = None
         self._ultimo_mtime: float = 0.0
         self._arquivo_config = ARQUIVO_CONFIG
-        self._ouvintes_traducao = []
 
         self._watcher = QFileSystemWatcher()
         self._watcher.fileChanged.connect(self._ao_arquivo_alterado)
@@ -129,7 +128,6 @@ class GerenciadorConfigurar:
         try:
             self._dados = normalizar_config_logs(_ler_json(caminho))
             self._aplicar_preferencia_logs()
-            self._sincronizar_preferencia_traducao()
             self._erro_json = ""
             self._ultimo_mtime = os.path.getmtime(caminho)
             if caminho not in self._watcher.files():
@@ -153,7 +151,6 @@ class GerenciadorConfigurar:
             try:
                 self._dados = normalizar_config_logs(_ler_json(caminho_bak))
                 self._aplicar_preferencia_logs()
-                self._sincronizar_preferencia_traducao()
                 self._ultimo_mtime = os.path.getmtime(caminho_bak)
                 if caminho not in self._watcher.files():
                     self._watcher.addPath(caminho)
@@ -167,7 +164,6 @@ class GerenciadorConfigurar:
         # ── Tentativa 3: dados vazios — obter() usa fallback hardcoded ────────
         self._dados = {}
         self._aplicar_preferencia_logs()
-        self._sincronizar_preferencia_traducao()
         log.aviso(_ARQ, "carregar", "usando fallbacks hardcoded — modo degradado")
         if caminho not in self._watcher.files():
             self._watcher.addPath(caminho)
@@ -194,76 +190,71 @@ class GerenciadorConfigurar:
 
             return padrao
 
+    def atualizar_preferencia(self, secao: str, chave: str, valor) -> bool:
+        """Atualiza uma preferência do JSON sem substituir mudanças externas."""
+        temporario = None
+        caminho = os.fspath(self._arquivo_config)
+        try:
+            dados = _ler_json(caminho)
+            if not isinstance(dados, dict):
+                raise ValueError("A configuração não contém um objeto JSON.")
+            valores = dados.setdefault(secao, {})
+            if not isinstance(valores, dict):
+                raise ValueError(f"A seção {secao!r} não é um objeto JSON.")
+            valores[chave] = valor
+
+            pasta = os.path.dirname(os.path.abspath(caminho))
+            with tempfile.NamedTemporaryFile(
+                "w",
+                encoding="utf-8",
+                dir=pasta,
+                prefix=".configurar-",
+                suffix=".tmp",
+                delete=False,
+            ) as arquivo:
+                temporario = arquivo.name
+                json.dump(dados, arquivo, ensure_ascii=False, indent=2)
+                arquivo.write("\n")
+                arquivo.flush()
+                os.fsync(arquivo.fileno())
+
+            os.replace(temporario, caminho)
+            temporario = None
+            self._dados = normalizar_config_logs(dados)
+            self._ultimo_mtime = os.path.getmtime(caminho)
+            if caminho not in self._watcher.files():
+                self._watcher.addPath(caminho)
+            self._timer_debounce.start()
+            log.ok(
+                _ARQ,
+                "atualizar_preferencia",
+                f"preferência atualizada: {secao}.{chave}",
+            )
+            return True
+        except (OSError, TypeError, ValueError) as exc:
+            if temporario is not None:
+                try:
+                    os.unlink(temporario)
+                except FileNotFoundError:
+                    pass
+                except OSError as cleanup_error:
+                    log.aviso(
+                        _ARQ,
+                        "atualizar_preferencia",
+                        f"não foi possível remover temporário: {cleanup_error}",
+                    )
+            log.erro(
+                _ARQ,
+                "atualizar_preferencia",
+                f"não foi possível salvar {secao}.{chave}",
+                str(exc),
+            )
+            return False
+
     def _aplicar_preferencia_logs(self) -> None:
         logs = self._dados.get("logs", {})
         ativo = logs.get("arquivos_ativos", True) if isinstance(logs, dict) else True
         log.configurar_arquivos_ativos(ativo if isinstance(ativo, bool) else True)
-
-    def traducao_ativa(self) -> bool:
-        """Retorna a preferência salva; configurações antigas ficam ativadas."""
-        ativo = self._dados.get("traducao_ativa", True)
-        return ativo if isinstance(ativo, bool) else True
-
-    def registrar_ouvinte_traducao(self, callback):
-        """Registra uma atualização de UI para mudanças da preferência."""
-        if not callable(callback):
-            raise TypeError("callback precisa ser chamável.")
-        try:
-            referencia = weakref.WeakMethod(callback)
-        except TypeError:
-            referencia = weakref.ref(callback)
-        self._ouvintes_traducao.append(referencia)
-
-        def cancelar() -> None:
-            self._ouvintes_traducao[:] = [
-                item for item in self._ouvintes_traducao if item is not referencia
-            ]
-
-        return cancelar
-
-    def _notificar_ouvintes_traducao(self, ativo: bool) -> None:
-        referencias_vivas = []
-        for referencia in self._ouvintes_traducao:
-            callback = referencia()
-            if callback is None:
-                continue
-            referencias_vivas.append(referencia)
-            try:
-                callback(ativo)
-            except Exception as erro:
-                log.aviso(
-                    _ARQ,
-                    "_notificar_ouvintes_traducao",
-                    f"ouvinte de tradução falhou: {erro}",
-                )
-        self._ouvintes_traducao[:] = referencias_vivas
-
-    def _sincronizar_preferencia_traducao(self) -> None:
-        from _MOTORES_.TRADUTOR import (
-            definir_traducao_ativa as definir_estado_motor,
-            traducao_ativa as estado_motor,
-        )
-
-        ativo = self.traducao_ativa()
-        anterior = estado_motor()
-        definir_estado_motor(ativo)
-        if anterior != ativo:
-            self._notificar_ouvintes_traducao(ativo)
-
-    def definir_traducao_ativa(self, ativo: bool) -> None:
-        """Persiste a preferência e atualiza o tradutor sem reiniciar a IDE."""
-        from CONFIGURA_.preferencia_traducao import salvar_preferencia_traducao
-        caminho = self._arquivo_config or ARQUIVO_CONFIG
-        self._dados = salvar_preferencia_traducao(
-            caminho,
-            self._dados,
-            ativo,
-        )
-        self._ultimo_mtime = os.path.getmtime(caminho)
-        if caminho not in self._watcher.files():
-            self._watcher.addPath(caminho)
-        self._salvar_backup(caminho, caminho + ".bak")
-        self._sincronizar_preferencia_traducao()
 
     # ─────────────────────────────────────────────────────────────────
     # Hot-reload
@@ -734,12 +725,15 @@ class GerenciadorConfigurar:
         log.ok(_ARQ, "aplicar_no_git", f"{total} widget(s) do painel Git configurados")
 
     def aplicar_no_executavel(self, janela):
-        """Aplica tema e fonte ao painel lateral do motor EXECUTAVEL."""
+        """Aplica tema e fonte ao painel lateral do motor DISTRIBUIR."""
         try:
             from PySide6.QtWidgets import QWidget
 
             for widget in janela.findChildren(QWidget):
-                if type(widget).__name__ != "ExecutavelExplorer":
+                if type(widget).__name__ not in {
+                    "ExecutavelExplorer",
+                    "ReleaseExplorer",
+                }:
                     continue
                 atualizar_explorer = getattr(widget, "atualizar_tema", None)
                 if callable(atualizar_explorer):
@@ -754,38 +748,58 @@ class GerenciadorConfigurar:
                 f"não foi possível atualizar o Explorer aberto: {exc}",
             )
 
-        painel = None
+        paineis = []
         if callable(getattr(janela, "obter_configuracao", None)):
-            painel = janela
+            paineis.append(janela)
         else:
-            painel = getattr(janela, "painel_executavel", None)
-            if painel is None:
-                abas_inferiores = getattr(janela, "painel_git", None)
-                painel = getattr(abas_inferiores, "executavel", None)
-        if not painel or not callable(getattr(painel, "obter_configuracao", None)):
+            painel_executavel = getattr(janela, "painel_executavel", None)
+            painel_release = getattr(janela, "painel_release", None)
+            abas_inferiores = getattr(janela, "painel_git", None)
+            paineis.extend(
+                painel
+                for painel in (
+                    (
+                        painel_executavel
+                        if painel_executavel is not None
+                        else getattr(abas_inferiores, "executavel", None)
+                    ),
+                    (
+                        painel_release
+                        if painel_release is not None
+                        else getattr(abas_inferiores, "release", None)
+                    ),
+                )
+                if painel is not None
+            )
+        paineis = [
+            painel
+            for painel in paineis
+            if callable(getattr(painel, "obter_configuracao", None))
+        ]
+        if not paineis:
             return
-
-        atualizar = getattr(painel, "atualizar_tema", None)
-        if callable(atualizar):
-            try:
-                atualizar(tema_global().dados())
-            except TypeError:
-                atualizar()
 
         fonte_nome = self.obter("git", "fonte", FONTE_GIT)
         tamanho = int(self.obter("git", "tamanho_fonte", TAMANHO_FONTE_GIT))
         from PySide6.QtWidgets import QCheckBox, QLabel, QLineEdit, QPushButton
 
         total = 0
-        for cls in (QLabel, QLineEdit, QCheckBox, QPushButton):
-            for widget in painel.findChildren(cls):
-                self._aplicar_fonte_widget(widget, fonte_nome, tamanho)
-                total += 1
-        self._aplicar_fonte_widget(painel, fonte_nome, tamanho)
+        for painel in paineis:
+            atualizar = getattr(painel, "atualizar_tema", None)
+            if callable(atualizar):
+                try:
+                    atualizar(tema_global().dados())
+                except TypeError:
+                    atualizar()
+            for cls in (QLabel, QLineEdit, QCheckBox, QPushButton):
+                for widget in painel.findChildren(cls):
+                    self._aplicar_fonte_widget(widget, fonte_nome, tamanho)
+                    total += 1
+            self._aplicar_fonte_widget(painel, fonte_nome, tamanho)
         log.ok(
             _ARQ,
             "aplicar_no_executavel",
-            f"{total} widget(s) do painel EXECUTAVEL configurados",
+            f"{total} widget(s) do painel DISTRIBUIR configurados",
         )
 
     def aplicar_margem_paineis(self, janela) -> None:

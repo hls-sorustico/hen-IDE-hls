@@ -1,4 +1,4 @@
-# 📁 _MOTORES_/Git/_DOC_GIT.txt
+# 📁 _MOTORES_/GITS/_DOC_GIT.txt
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 hen IDE — Módulo _MOTORES_/Git
@@ -165,6 +165,11 @@ o usuário entenda sem conhecer o jargão do Git.
                            ConfiguracaoGitHub. Singleton config_github().
                            Salvo em PASTA_SEGURANCA/github_config.json; a conta
                            ativa fornece o token para Git, API e Release.
+                           A validação de GET /user persiste o status e o
+                           cabeçalho X-OAuth-Scopes no perfil ativo. Tokens
+                           fine-grained sem esse cabeçalho ficam marcados como
+                           validados, porém com permissões não inferíveis por
+                           escopo OAuth; o GitHub decide o acesso por ação.
 
   git_gerente.py           Comandos git locais via subprocess.
                            GerenciadorGit. Operações: init, add, commit,
@@ -172,12 +177,14 @@ o usuário entenda sem conhecer o jargão do Git.
                            status, rm --cached. encoding='utf-8',
                            errors='replace' em _executar — necessário
                            no Windows (cp1252).
-                            Operações GitHub HTTPS autenticadas limpam os
-                            credential helpers herdados e usam somente o helper
-                            temporário da operação; o token não é colocado na
-                            URL, argumentos, .git/config ou logs. Remotos SSH
-                            GitHub são convertidos para HTTPS apenas na chamada
-                            do Git, sem alterar o remoto persistido. O token é
+                            Operações GitHub HTTPS autenticadas desativam os
+                            credential helpers herdados e enviam Basic Auth
+                            via GIT_CONFIG_* no ambiente do subprocesso; nenhum
+                            helper ou arquivo temporário é criado, e o token
+                            não é colocado na URL, argumentos, .git/config ou
+                            logs. Remotos SSH GitHub são convertidos para HTTPS
+                            apenas na chamada do Git, sem alterar o remoto
+                            persistido. O token é
                             resolvido da conta ativa central no início de cada
                             operação; tokens capturados antes de uma troca ou
                             logout não são reutilizados.
@@ -202,6 +209,12 @@ o usuário entenda sem conhecer o jargão do Git.
                             por commit e usa data/hora local DD/MM/AAAA HH:MM.
                            O comando usa -c com -i e foi validado em repositório
                            Git temporário.
+                           push, pull, fetch e clone recebem --progress;
+                           comandos canceláveis transmitem stdout/stderr em
+                           tempo real para a UI. As linhas de objetos preservam
+                           percentuais reais. O lock por projeto registra a
+                           duração ativa e é liberado em finally; subprocessos
+                           têm timeout e encerramento da árvore no cancelamento.
 
   git_ignore_global.py    IgnoreGlobalGit. Persiste as regras em
                            PASTA_APPDATA/git_ignore_global.txt, cria os padrões
@@ -223,7 +236,10 @@ o usuário entenda sem conhecer o jargão do Git.
                            log() branco, erro() vermelho, ok() verde.
                            Mostra Cancelar enquanto uma operação compatível
                            estiver em execução e destaca avisos de arquivos
-                            bloqueados/maiores que 100 MB.
+                            bloqueados/maiores que 100 MB. Durante uma operação,
+                            exibe a etapa, marco estimado, tempo total e tempo
+                            sem novas linhas; atualizações de progresso chegam
+                            do worker por Signal na thread Qt.
 
   git_ui_utils.py          Utilitários compartilhados de UI.
                            _Ponte / _em_thread: executa tarefa em
@@ -312,7 +328,7 @@ AUTENTICAÇÃO (Device Flow):
   repo autoriza repositórios privados e Actions Secrets; workflow permite
   publicar/atualizar arquivos de workflow. Alterar os escopos exige reconectar.
 
-RELEASE EXTERNO DO MOTOR EXECUTAVEL:
+RELEASE EXTERNO DO MOTOR DISTRIBUIR:
   1. ExecutavelHostAdapter valida a sessão OAuth sem expor o token ao motor.
   2. GitHubAPI.garantir_repositorio_publico() verifica ou cria o destino
      público na conta conectada; o código permanece no origin privado.
@@ -380,12 +396,14 @@ ENVIOS PENDENTES E CANCELAMENTO:
     representa exatamente o tráfego comprimido da rede.
   • "Enviar até esta versão" executa
     git push origin <hash>:<branch_atual>, validando os commits anteriores.
-  • Arquivos acima de 100 MB e caminhos ignorados bloqueiam o envio. O painel
-    mostra um card com os caminhos e "Limpar histórico preso e destravar envio".
-    Após confirmação, a limpeza afeta somente o histórico local e mantém os
-    arquivos do projeto no disco. Com base remota, usa reset --soft até a base
-    e remove os caminhos do índice. Sem commit remoto, reconstrói um commit
-    inicial limpo por índice temporário. O GitHub não é alterado.
+  • Arquivos individuais com pelo menos 100 MiB bloqueiam o envio, com nome e
+    tamanho exato em bytes. Arquivos listados no `.gitignore` ou Ignore Global
+    geram aviso com caminhos, mas não bloqueiam o push se estiverem abaixo do
+    limite. O card mantém a ação opcional "Limpar histórico preso e destravar
+    envio". Após confirmação, a limpeza afeta somente o histórico local e
+    mantém os arquivos do projeto no disco. Com base remota, usa reset --soft
+    até a base e remove os caminhos do índice. Sem commit remoto, reconstrói
+    um commit inicial limpo por índice temporário. O GitHub não é alterado.
   • Os cards de Enviar e do histórico local mostram o tamanho estimado dos
     blobs; avisos resumidos identificam arquivos grandes ou ignorados.
   • "Ignore Global" agrupa as regras, a limpeza do índice e a lista de arquivos
@@ -535,8 +553,8 @@ FONTES CONSULTADAS (documentação oficial do Git):
     git_ui.set_arquivo_ativo(caminho: str)  — atualiza aba Arquivo
       (chamado em mixin_abas ao trocar aba no editor)
     GerenciadorGit.executar_autenticado(args, pasta, token)
-      — operação Git adicional autenticada; o token permanece no credential
-        helper temporário e é removido dos resultados, sem alterar origin.
+      — operação Git adicional autenticada; Basic Auth é injetado no ambiente
+        do subprocesso e removido dos resultados, sem alterar origin.
 
   SINAL USADO EXTERNAMENTE:
     GitUIProjeto.abrir_painel_git  — emitido ao clicar botão "Main"
@@ -637,12 +655,13 @@ FONTES CONSULTADAS (documentação oficial do Git):
   Release exige `repo` e `workflow`.
 - A exclusão remota deve sempre ser identificada como "Apagar repositório no
   GitHub" e exigir confirmação; nunca confundir com apagar a pasta local.
-- Credenciais para Git HTTPS devem existir somente durante a operação e ser
-  removidas ao final.
-- Em chamadas ao GitHub, `credential.helper=` limpa a cadeia de credenciais
-  herdada do sistema antes de instalar o helper temporário (quando há token);
-  sem sessão, o Git falha sem recorrer a `.git-credentials` ou ao Credential
-  Manager. Headers HTTP de autenticação globais também são limpos na chamada.
+- Credenciais para Git HTTPS são injetadas no ambiente do subprocesso somente
+  durante a operação; não são persistidas.
+- Em chamadas ao GitHub, `GIT_CONFIG_COUNT` acrescenta `credential.helper=`
+  para desativar helpers herdados e `http.https://github.com/.extraheader`
+  com Basic Auth. `GCM_INTERACTIVE=never` e `GIT_TERMINAL_PROMPT=0` impedem
+  prompts ou fallback ao Credential Manager. Sem sessão, a operação falha
+  explicitamente antes de executar Git.
 - Sem strings de fonte hardcoded — ficam em CONFIGURA_/__init__.py
 - Se o script não tiver LOG_/log.py → adicionar
 - subprocess em _executar usa encoding='utf-8', errors='replace'
@@ -739,6 +758,7 @@ FONTES CONSULTADAS (documentação oficial do Git):
 - A cobertura inclui mensagens recorrentes de status, resumo de arquivos,
   fim de envio e configuração de branch. Nomes entre aspas e caminhos ficam
   preservados pelo Cofre.
-- A preferência global pode ser alternada na barra de status da IDE.
+- A tradução segue a ativação do motor TRADUTOR definida pelo perfil/seleção de
+  motores no boot da sessão.
 - Saídas novas do Git ou respostas específicas do provedor podem continuar
   parcialmente em inglês; consulte `RESPOSTA_GEMINI.txt`.

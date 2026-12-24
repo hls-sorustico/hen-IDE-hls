@@ -1,4 +1,4 @@
-# 📁 _MOTORES_.TERMINAIS/json_explorer.py
+# 📁 _MOTORES_/TERMINAIS/json_explorer.py
 """
 JSON Explorer — visualiza estrutura de dicts/JSON e gera código pronto.
 Ativado automaticamente pelo RunOutputWidget quando detecta JSON no output.

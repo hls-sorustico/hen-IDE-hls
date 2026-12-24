@@ -1,4 +1,4 @@
-# _MOTORES_.EDITORES/Mult_Linguas/C_CPP/outline.py
+# 📁 _MOTORES_/EDITORES/Mult_Linguas/C_CPP/outline.py
 """
 Outline para C/C++ — regex-based (sem compilador).
 Detecta: funções, ponteiros de retorno, structs, classes, enums, namespaces.

@@ -1,4 +1,4 @@
-# _MOTORES_.EDITORES/Mult_Linguas/SQL/outline.py
+# 📁 _MOTORES_/EDITORES/Mult_Linguas/SQL/outline.py
 """
 Outline para SQL — regex-based.
 Detecta: CREATE TABLE, CREATE VIEW, CREATE INDEX, CREATE PROCEDURE/FUNCTION/TRIGGER,

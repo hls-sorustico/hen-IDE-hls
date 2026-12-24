@@ -18,6 +18,9 @@ from typing import TYPE_CHECKING
 from langchain_core.messages import AIMessage, SystemMessage
 from langchain_core.runnables import RunnableConfig
 from LOG_.log import log
+from ...cadeia_provedores import executar_cadeia
+from ...ias_Config import provedores_priorizados_com_fallback
+from ..provedor import ProvedorHen
 if TYPE_CHECKING:
     from ..estado import EstadoHen
 _SYSTEM_BASE = """\
@@ -30,7 +33,10 @@ REGRAS OBRIGATÓRIAS:
 - Marque com [INFORMAÇÃO NÃO CONFIRMADA] qualquer suposição.
 - Nunca antecipe implementações sem instrução explícita.
 - Nunca use print() — use log.info() / log.erro() / log.ok().
-- Todo processamento pesado em QThread — nunca na thread principal."""
+- Todo processamento pesado em QThread — nunca na thread principal.
+- Operação autônoma: agir com HEN-* → receber resultado real → continuar.
+- Máximo de 8 passos por tarefa.
+- Nunca diga que criou/editou antes de o resultado confirmar."""
 
 _TEMPLATE_SYSTEM = """\
 {base}
@@ -70,19 +76,66 @@ def respondedor(state: "EstadoHen", config: RunnableConfig = None) -> dict:
         resumo=state.get("resumo", "") or "",
     )
 
-    msgs_para_ia = [SystemMessage(content=system_content)] + list(state["messages"])
+    mensagens = list(state["messages"])
+    prompt_panel = "\n\n".join(
+        str(getattr(msg, "content", "") or "")
+        for msg in mensagens
+        if isinstance(msg, SystemMessage)
+        and str(getattr(msg, "content", "") or "").strip()
+    )
+    if prompt_panel:
+        system_content = (
+            prompt_panel
+            + "\n\n"
+            + system_content
+        )
+    msgs_para_ia = [SystemMessage(content=system_content)] + [
+        msg for msg in mensagens if not isinstance(msg, SystemMessage)
+    ]
 
     log.info("memoria/nos/respondedor.py", "respondedor",
              f"Enviando {len(msgs_para_ia)} msgs para IA principal...")
 
-    provedor = _pegar_provedor("principal")
+    candidatos = provedores_priorizados_com_fallback("principal")
 
-    # stream() repassa config (com callbacks) ao _stream() do ProvedorHen,
-    # que chama run_manager.on_llm_new_token(delta) → _EmissorChunk → Signal.
-    conteudo = ""
-    stream_kwargs = {"config": config} if config is not None else {}
-    for chunk in provedor.stream(msgs_para_ia, **stream_kwargs):
-        conteudo += chunk.content or ""
+    def executar_stream(cfg: dict, mensagens: list):
+        provedor = ProvedorHen.de_provedor_hen(cfg)
+        if len(candidatos) == 1:
+            stream_config = config
+        else:
+            stream_config = {"callbacks": []} if config is not None else None
+        stream_kwargs = (
+            {"config": stream_config}
+            if stream_config is not None
+            else {}
+        )
+        return list(provedor.stream(mensagens, **stream_kwargs))
+
+    def texto_chunks(chunks: list) -> str:
+        return "".join(str(chunk.content or "") for chunk in chunks)
+
+    chunks = executar_cadeia(
+        "principal",
+        candidatos,
+        msgs_para_ia,
+        executar_stream,
+        extrair_conteudo=texto_chunks,
+    )
+    conteudo = texto_chunks(chunks)
+
+    if len(candidatos) > 1 and config is not None:
+        callbacks = (
+            config.get("callbacks", [])
+            if isinstance(config, dict)
+            else []
+        )
+        if not isinstance(callbacks, (list, tuple)):
+            callbacks = getattr(callbacks, "handlers", [callbacks])
+        for chunk in chunks:
+            token = str(chunk.content or "")
+            if token:
+                for callback in callbacks:
+                    callback.on_llm_new_token(token)
 
     log.ok("memoria/nos/respondedor.py", "respondedor",
            f"Resposta recebida ({len(conteudo)} chars)")
@@ -92,20 +145,3 @@ def respondedor(state: "EstadoHen", config: RunnableConfig = None) -> dict:
         "fase": "respondendo",
         "messages": [AIMessage(content=conteudo, name="respondedor")],
     }
-
-def _pegar_provedor(papel: str):
-    """Retorna ProvedorHen configurado para o papel; fallback para 'principal'."""
-    from ...ias_Config import provedor_para_papel
-    from ..provedor import ProvedorHen
-    cfgs = provedor_para_papel(papel)
-    if not cfgs:
-        cfgs = provedor_para_papel("principal")
-    if not cfgs:
-
-        raise RuntimeError(
-
-            f"Nenhum provedor configurado para papel '{papel}'. "
-            "Configure um provedor em Configurações → Provedores."
-        )
-
-    return ProvedorHen.de_provedor_hen(cfgs[0])

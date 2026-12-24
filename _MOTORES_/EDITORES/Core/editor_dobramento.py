@@ -1,4 +1,4 @@
-# 📁 _MOTORES_.EDITORES/Core/EDITORES_dobramento.py
+# 📁 _MOTORES_/EDITORES/Core/editor_dobramento.py
 """
 _EDITORESDobramentoMixin — dobramento de blocos e integração projeto/CodeLens.
 Parte 2 de 3 do split do Editor.

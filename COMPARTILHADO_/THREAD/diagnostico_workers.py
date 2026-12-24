@@ -1,3 +1,4 @@
+# 📁 COMPARTILHADO_/THREAD/diagnostico_workers.py
 """Instrumentação de diagnóstico do ciclo de vida de workers da IDE.
 
 Este módulo é deliberadamente passivo: não altera o ciclo de vida, sinais,

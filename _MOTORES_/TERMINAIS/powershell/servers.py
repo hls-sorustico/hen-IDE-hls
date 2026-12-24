@@ -1,6 +1,8 @@
+# 📁 _MOTORES_/TERMINAIS/powershell/servers.py
 """Responsabilidades de servers do terminal PowerShell."""
 
 from ._shared import *
+from _NUCLEO_.APP.terminal_local_url_scanner import TerminalLocalUrlScanner
 
 
 class ServersMixin:
@@ -46,6 +48,15 @@ class ServersMixin:
         registra {porta, terminal_id, comando, quando} no JSON.
         Ignora portas ja rastreadas por este terminal.
         """
+        scanner = getattr(self, "_scanner_url_local", None)
+        if scanner is None:
+            scanner = TerminalLocalUrlScanner()
+            self._scanner_url_local = scanner
+        emitir_url = getattr(self, "url_local_servidor_detectada", None)
+        if callable(getattr(emitir_url, "emit", None)):
+            for url in scanner.feed(text):
+                emitir_url.emit(url)
+
         for m in _RE_SERVIDOR.finditer(text):
             porta = int(m.group(1))
             todos = self._carregar_servidores()

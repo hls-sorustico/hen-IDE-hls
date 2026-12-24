@@ -1,4 +1,4 @@
-# 📁 _MOTORES_.EDITORES/Funcionalidades/realce_sintaxe.py
+# 📁 _MOTORES_/EDITORES/Mult_Linguas/Python/realce.py
 """
 📁 _MOTORES_.EDITORES/Funcionalidades/realce_sintaxe.py
 Realce de sintaxe Python integrado ao sistema de temas hen.
@@ -38,6 +38,7 @@ _N_TAGS_COMENTARIO = len(_CODIGOS_TAGS_COMENTARIO)
 # N+1..2N = cor ativa em modo FONTE (veio de #cod;). #: herda o que
 # estiver mais proximo acima, seja fundo ou fonte.
 _INDICE_TAGS_COMENTARIO = {c: i + 1 for i, c in enumerate(_CODIGOS_TAGS_COMENTARIO)}
+_RE_ABERTURA_TRIPLICE = QRegularExpression(r'("""|\'\'\')')
 
 class RealceSintaxePython(QSyntaxHighlighter):
     """
@@ -55,6 +56,7 @@ class RealceSintaxePython(QSyntaxHighlighter):
         self._bloco_selecao_inicio = -1
         self._bloco_selecao_fim = -1
         self._selecao_lotes_ativo = SELECAO_LOTES_ATIVO
+        self._imports_nao_usados = {}
         self._fila_rehighlight_selecao = deque()
         self._timer_rehighlight_selecao = QTimer(self)
         self._timer_rehighlight_selecao.setSingleShot(True)
@@ -66,7 +68,8 @@ class RealceSintaxePython(QSyntaxHighlighter):
             documento.contentsChange.connect(
                 self._cancelar_lote_rehighlight_selecao_obsoleto
             )
-        self.aplicar_tema(tema or {})
+        # O QSyntaxHighlighter já realça o documento ao ser instalado.
+        self.aplicar_tema(tema or {}, rehighlight=False)
 
     def definir_linha_cursor_tag(self, numero_bloco: int):
         """Chamado pelo editor (cursorPositionChanged) -- linha onde os
@@ -248,7 +251,7 @@ class RealceSintaxePython(QSyntaxHighlighter):
     # ------------------------------------------------------------------
 
     # ⚠️  função grande (153 linhas)
-    def aplicar_tema(self, tema: dict):
+    def aplicar_tema(self, tema: dict, rehighlight: bool = True):
         """Reconstrói todas as regras com as cores do tema recebido."""
         sintaxe = tema.get("editor", {}).get("sintaxe", {})
 
@@ -272,9 +275,11 @@ class RealceSintaxePython(QSyntaxHighlighter):
             "import", "in", "is", "lambda", "nonlocal", "not", "or",
             "pass", "raise", "return", "try", "while", "with", "yield",
         ]
-        for palavra in palavras_chave:
-            padrao = QRegularExpression(rf"\b{palavra}\b")
-            self._regras.append((padrao, fmt_kw))
+        # Uma única regex para todas as palavras-chave (evita ~35 buscas por linha).
+        padrao_kw = QRegularExpression(
+            r"\b(?:" + "|".join(palavras_chave) + r")\b"
+        )
+        self._regras.append((padrao_kw, fmt_kw))
 
         # --- Funções embutidas ---
         fmt_fn = self._criar_formato(cor("funcao"))
@@ -291,9 +296,11 @@ class RealceSintaxePython(QSyntaxHighlighter):
             "staticmethod", "str", "sum", "super", "tuple", "type", "vars",
             "zip",
         ]
-        for fn in builtins:
-            padrao = QRegularExpression(rf"\b{fn}\b(?=\s*\()")
-            self._regras.append((padrao, fmt_fn))
+        # Uma única regex para todas as funções embutidas (evita ~65 buscas por linha).
+        padrao_fn = QRegularExpression(
+            r"\b(?:" + "|".join(builtins) + r")\b(?=\s*\()"
+        )
+        self._regras.append((padrao_fn, fmt_fn))
 
         # --- Definição de funções e classes (nome após def/class) ---
         fmt_def = self._criar_formato(cor("funcao"), negrito=True)
@@ -343,12 +350,26 @@ class RealceSintaxePython(QSyntaxHighlighter):
             italico=("italic" in estilo)
         )
         self._regras.append((QRegularExpression(r"#[^\n]*"), fmt_com))
+        cor_texto_import = cor("variavel")
+        luminancia_import = round(
+            0.2126 * cor_texto_import.red()
+            + 0.7152 * cor_texto_import.green()
+            + 0.0722 * cor_texto_import.blue()
+        )
+        cor_import_nao_usado = QColor(
+            luminancia_import, luminancia_import, luminancia_import
+        )
+        cor_import_nao_usado.setAlpha(150)
+        self._formato_import_nao_usado = self._criar_formato(
+            cor_import_nao_usado
+        )
 
         # --- Tags de Comentário hen (#cod: fundo / #cod; fonte / #: atalho) ---
         _alternativas = "|".join(_CODIGOS_TAGS_COMENTARIO)
         self._re_tag_fundo = QRegularExpression(rf"#({_alternativas}):")
         self._re_tag_fonte = QRegularExpression(rf"#({_alternativas});")
         self._re_tag_atalho = QRegularExpression(r"#:")
+        self._re_tag_fim = QRegularExpression(r"^\s*#fim:")
 
         self._formatos_tag_fundo = {}
         self._formatos_tag_fonte = {}
@@ -437,8 +458,25 @@ class RealceSintaxePython(QSyntaxHighlighter):
         self._formato_triple_string = self._criar_formato(
             cor("string", "#05962B")
         )
-        # Força re-highlight de todo documento
-        self.rehighlight()
+        # Força re-highlight de todo documento (dispensável logo após instalar)
+        if rehighlight:
+            self.rehighlight()
+
+    def definir_imports_nao_usados(
+        self, intervalos: list[tuple[int, int, int]]
+    ) -> None:
+        """Atualiza os trechos de imports que devem aparecer esmaecidos."""
+        anteriores = set(self._imports_nao_usados)
+        novos: dict[int, list[tuple[int, int]]] = {}
+        for bloco, inicio, tamanho in intervalos:
+            novos.setdefault(bloco, []).append((inicio, tamanho))
+        self._imports_nao_usados = novos
+
+        documento = self.document()
+        for numero in anteriores | set(novos):
+            bloco = documento.findBlockByNumber(numero)
+            if bloco.isValid():
+                self.rehighlightBlock(bloco)
 
     # ------------------------------------------------------------------
     # Interno
@@ -491,7 +529,7 @@ class RealceSintaxePython(QSyntaxHighlighter):
 
         estado_triplice_final = 0
         inicio_busca = 0
-        abertura = QRegularExpression(r'("""|\'\'\')')
+        abertura = _RE_ABERTURA_TRIPLICE
         _rangos_ml: list[tuple[int, int, object]] = []  # (inicio, fim, formato)
 
         if estado_triplice_anterior in (1, 2):
@@ -522,9 +560,9 @@ class RealceSintaxePython(QSyntaxHighlighter):
             fmt_ml = self._formato_triple_string if texto_antes else self._formato_string_multilinhas
             novo_estado = 2 if texto_antes else 1  # 2=string em expressão, 1=docstring
 
-            match_fim = QRegularExpression(_re.escape(delim)).match(texto, inicio_ab + 3)
-            if match_fim.hasMatch():
-                fim = match_fim.capturedStart() + 3
+            pos_fim = texto.find(delim, inicio_ab + 3)
+            if pos_fim != -1:
+                fim = pos_fim + 3
                 _rangos_ml.append((inicio_ab, fim, fmt_ml))
                 inicio_busca = fim
             else:
@@ -573,8 +611,14 @@ class RealceSintaxePython(QSyntaxHighlighter):
         )
         marcador_span = None  # (inicio, tamanho) do texto "#al:"/"#al;"/"#:" em si
 
-        m_fundo = self._re_tag_fundo.match(texto)
-        if m_fundo.hasMatch():
+        m_fim = self._re_tag_fim.match(texto)
+        if m_fim.hasMatch():
+            # #fim: encerra a cadeia para os #: seguintes (ex.: cabeçalho)
+            tag_ativa = 0
+            marcador_span = (m_fim.capturedStart(), m_fim.capturedLength())
+
+        m_fundo = None if m_fim.hasMatch() else self._re_tag_fundo.match(texto)
+        if m_fundo is not None and m_fundo.hasMatch():
             codigo = m_fundo.captured(1)
             inicio = m_fundo.capturedStart()
             fmt = self._formatos_tag_fundo.get(codigo)
@@ -583,7 +627,7 @@ class RealceSintaxePython(QSyntaxHighlighter):
             if codigo in _INDICE_TAGS_COMENTARIO:
                 tag_ativa = _INDICE_TAGS_COMENTARIO[codigo]  # modo FUNDO
             marcador_span = (inicio, m_fundo.capturedLength())
-        else:
+        elif m_fundo is not None:
             m_fonte = self._re_tag_fonte.match(texto)
             if m_fonte.hasMatch():
                 codigo = m_fonte.captured(1)
@@ -608,6 +652,14 @@ class RealceSintaxePython(QSyntaxHighlighter):
                         self.setFormat(inicio, len(texto) - inicio, fmt)
                     # #: so repete o que estiver ativo -- nao redefine nem encerra a cadeia
                     marcador_span = (inicio, m_atalho.capturedLength())
+            else:
+                m_atalho = self._re_tag_atalho.match(texto)
+                if m_atalho.hasMatch():
+                    inicio = m_atalho.capturedStart()
+                    fmt = self._formatos_tag_fundo.get("al")
+                    if fmt is not None:
+                        self.setFormat(inicio, len(texto) - inicio, fmt)
+                    marcador_span = (inicio, m_atalho.capturedLength())
 
         # Minimiza o codigo da tag (ex.: "#al:") quando a linha nao esta
         # em foco -- some pro tamanho normal na linha do cursor/selecao.
@@ -622,5 +674,11 @@ class RealceSintaxePython(QSyntaxHighlighter):
             fmt_hex = self._formato_cor_hex(m_hex.captured())
             if fmt_hex is not None:
                 self.setFormat(m_hex.capturedStart(), m_hex.capturedLength(), fmt_hex)
+
+        for inicio, tamanho in self._imports_nao_usados.get(bloco_atual, ()):
+            if inicio >= 0 and inicio + tamanho <= len(texto):
+                self.setFormat(
+                    inicio, tamanho, self._formato_import_nao_usado
+                )
 
         self.setCurrentBlockState(estado_triplice_final + tag_ativa * 10)

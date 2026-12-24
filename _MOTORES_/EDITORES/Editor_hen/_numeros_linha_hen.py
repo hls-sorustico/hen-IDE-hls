@@ -1,4 +1,4 @@
-# 📁 _EDITOR_/Editor_Hen/_numeros_linha_Hen.py
+# 📁 _MOTORES_/EDITORES/Editor_hen/_numeros_linha_hen.py
 """
 AreaNumerosLinhaHen — subclasse de AreaNumerosLinha adaptada ao Editor Caderno.
 

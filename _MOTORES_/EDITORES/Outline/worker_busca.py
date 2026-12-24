@@ -1,4 +1,4 @@
-# 📁 _MOTORES_.EDITORES/Outline/worker_busca.py
+# 📁 _MOTORES_/EDITORES/Outline/worker_busca.py
 # -*- coding: utf-8 -*-
 import os
 from PySide6.QtCore import Signal, QObject

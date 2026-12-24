@@ -1,3 +1,4 @@
+# 📁 COMPARTILHADO_/ajuda/conteudos/outline.py
 """Ajuda da árvore de símbolos e tarefas do Outline."""
 
 from CONFIGURA_.gerenciador_tema import tema_global

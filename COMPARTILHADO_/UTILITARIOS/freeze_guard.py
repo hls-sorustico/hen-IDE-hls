@@ -1,4 +1,4 @@
-# COMPARTILHADO_/freeze_guard.py
+# 📁 COMPARTILHADO_/UTILITARIOS/freeze_guard.py
 """
 FreezeGuard — proteção global contra freeze de UI no hen IDE.
 

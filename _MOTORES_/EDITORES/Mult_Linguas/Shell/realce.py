@@ -1,4 +1,4 @@
-# _MOTORES_.EDITORES/Mult_Linguas/Shell/realce.py
+# 📁 _MOTORES_/EDITORES/Mult_Linguas/Shell/realce.py
 """
 Realce de sintaxe Shell (Bash/Zsh/PowerShell/Batch) — usa chaves do tema hen.
 Suporta: shebang, palavras-chave, builtins, variáveis $VAR/${VAR},

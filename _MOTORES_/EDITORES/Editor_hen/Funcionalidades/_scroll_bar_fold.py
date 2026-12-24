@@ -1,4 +1,4 @@
-# 📁 _EDITOR_/Editor_Hen/Funcionalidades/_scroll_bar_fold.py
+# 📁 _MOTORES_/EDITORES/Editor_hen/Funcionalidades/_scroll_bar_fold.py
 """_ScrollBarFold — overlay transparente no scrollbar vertical com marcas de fold."""
 from PySide6.QtWidgets import QWidget
 from PySide6.QtGui     import QPainter, QColor

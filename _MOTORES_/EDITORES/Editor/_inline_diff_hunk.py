@@ -1,4 +1,4 @@
-# 📁 _MOTORES_.EDITORES/EDITORES/_inline_diff_hunk.py
+# 📁 _MOTORES_/EDITORES/Editor/_inline_diff_hunk.py
 """
 _InlineDiffHunk — diff git embutido DENTRO do EDITORES, estilo Zed/VS Code.
 

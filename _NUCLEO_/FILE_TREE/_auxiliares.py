@@ -1,4 +1,4 @@
-# 📁 _MOTORES_/FileTree/_auxiliares.py
+# 📁 _NUCLEO_/FILE_TREE/_auxiliares.py
 """
 Helpers de estilo, cache de ícones e widget MenuRecenteProjeto.
 """
@@ -118,8 +118,10 @@ class MenuRecenteProjeto(QWidget):
             "background: transparent;"
         )
 
-    def set_projeto(self, nome: str):
+    def set_projeto(self, nome: str, caminho: str | None = None):
         self._lbl_projeto.setText(nome)
+        if caminho is not None:
+            self._lbl_projeto.setToolTip(caminho)
 
     def atualizar_tema(self):
         self.setStyleSheet(f"BarraEsquerda {{ {_estilo_barra()} }}")

@@ -1,4 +1,4 @@
-# 📁 COMPARTILHADO_/hen_pou_pap.py
+# 📁 COMPARTILHADO_/UTILITARIOS/hen_pou_pap.py
 """
 henPopup — popup estilizado universal da hen IDE.
 
@@ -247,6 +247,9 @@ class henPopup(QDialog):
             btn = QPushButton(label)
             if i == 0:
                 btn.setObjectName("btn_primario")
+            btn.setAutoDefault(False)
+            btn.setDefault(False)
+            btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             self._mapa_btns[btn] = valor
             btn.clicked.connect(lambda checked=False, b=btn: self._ao_clicar(b))
             btn_lay.addWidget(btn)
@@ -254,6 +257,12 @@ class henPopup(QDialog):
         raiz.addLayout(btn_lay)
 
     # ── Interação ─────────────────────────────────────────────────────────────
+
+    def keyPressEvent(self, evento):
+        if evento.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            evento.ignore()
+            return
+        super().keyPressEvent(evento)
 
     def _ao_clicar(self, btn: QPushButton):
         self.resultado = self._mapa_btns.get(btn)

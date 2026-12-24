@@ -1,3 +1,4 @@
+# 📁 COMPARTILHADO_/UTILITARIOS/guia_token_github.py
 """Guia temático para criar e atualizar um token pessoal do GitHub."""
 from __future__ import annotations
 

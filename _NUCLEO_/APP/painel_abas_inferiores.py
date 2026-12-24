@@ -1,3 +1,4 @@
+# 📁 _NUCLEO_/APP/painel_abas_inferiores.py
 """Container do núcleo para os painéis inferiores opcionais da IDE."""
 
 from __future__ import annotations
@@ -19,6 +20,16 @@ from CONFIGURA_.gerenciador_tema import tema_global
 from _NUCLEO_.contratos import CapabilityUnavailable, GitHost
 
 
+_DESCRICOES_ABAS = {
+    "Git": "Alterações, histórico, branches e operações Git do projeto.",
+    "Dist": "Geração do executável, publicação de Release e futuro APK Android.",
+    "Executável": "Configurações e ações para gerar o executável do projeto.",
+    "Release": "Configuração e publicação do executável no GitHub.",
+    "HenTree": "Navegação e contexto dos dados internos da pasta .hen.",
+    "SAC": "Análise, documentação e preferências do projeto no SAC.",
+}
+
+
 class _BotaoAbaInferior(QPushButton):
     """Botão de navegação de um painel inferior."""
 
@@ -38,6 +49,7 @@ class _BotaoAbaInferior(QPushButton):
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setIcon(icone_tema(icone))
         self.setText(titulo_exibicao)
+        self.setToolTip(_DESCRICOES_ABAS.get(titulo, titulo))
         self.setIconSize(QSize(16, 16))
         self.atualizar_tema()
 
@@ -82,7 +94,9 @@ class PainelAbasInferiores(QWidget):
 
     push_realizado = Signal()
     commit_realizado = Signal()
+    saida_terminal_para_ia = Signal(str, str)
     abrir_executavel_config = Signal(str)
+    abrir_release_config = Signal(str)
 
     def __init__(
         self,
@@ -90,6 +104,8 @@ class PainelAbasInferiores(QWidget):
         *,
         painel_git: QWidget | None = None,
         painel_executavel: QWidget | None = None,
+        painel_release: QWidget | None = None,
+        painel_dist: QWidget | None = None,
         host_git: GitHost | None = None,
         rotulos_exibicao: dict[str, str] | None = None,
         parent=None,
@@ -98,6 +114,8 @@ class PainelAbasInferiores(QWidget):
         self._paineis = list(paineis)
         self._painel_git = painel_git
         self._painel_executavel = painel_executavel
+        self._painel_release = painel_release
+        self._painel_dist = painel_dist
         self._host_git = host_git
         self._rotulos_exibicao = dict(rotulos_exibicao or {})
         self._projeto: str | None = None
@@ -196,7 +214,25 @@ class PainelAbasInferiores(QWidget):
 
     @property
     def executavel(self):
+        if self._painel_dist is not None:
+            return getattr(self._painel_dist, "executavel", None)
         return self._painel_executavel
+
+    @property
+    def release(self):
+        if self._painel_dist is not None:
+            return getattr(self._painel_dist, "release", None)
+        return self._painel_release
+
+    @property
+    def dist(self):
+        return self._painel_dist
+
+    @property
+    def apk(self):
+        if self._painel_dist is not None:
+            return getattr(self._painel_dist, "apk", None)
+        return None
 
     @property
     def git(self):
@@ -234,6 +270,10 @@ class PainelAbasInferiores(QWidget):
             for nome_sinal, destino in (
                 ("commit_realizado", self.commit_realizado),
                 ("push_realizado", self.push_realizado),
+                (
+                    "contexto_terminal_solicitado",
+                    self.saida_terminal_para_ia,
+                ),
             ):
                 sinal = getattr(widget, nome_sinal, None)
                 if sinal is not None and callable(getattr(sinal, "connect", None)):
@@ -242,6 +282,20 @@ class PainelAbasInferiores(QWidget):
             sinal = getattr(widget, "abrir_executavel_config", None)
             if sinal is not None and callable(getattr(sinal, "connect", None)):
                 sinal.connect(self.abrir_executavel_config)
+        elif titulo == "Release":
+            sinal = getattr(widget, "abrir_release_config", None)
+            if sinal is not None and callable(getattr(sinal, "connect", None)):
+                sinal.connect(self.abrir_release_config)
+        elif titulo == "Dist":
+            for nome_sinal, destino in (
+                ("abrir_executavel_config", self.abrir_executavel_config),
+                ("abrir_release_config", self.abrir_release_config),
+            ):
+                sinal = getattr(widget, nome_sinal, None)
+                if sinal is not None and callable(
+                    getattr(sinal, "connect", None)
+                ):
+                    sinal.connect(destino)
 
     def substituir_painel(self, titulo: str, widget: QWidget) -> None:
         """Troca um placeholder por seu widget real sem mudar a ordem das abas."""
@@ -262,6 +316,10 @@ class PainelAbasInferiores(QWidget):
             self._painel_git = widget
         elif titulo == "Executável":
             self._painel_executavel = widget
+        elif titulo == "Release":
+            self._painel_release = widget
+        elif titulo == "Dist":
+            self._painel_dist = widget
         self._conectar_sinais_painel(titulo, widget)
 
         if titulo != "HenTree":
@@ -327,25 +385,77 @@ class PainelAbasInferiores(QWidget):
         )
 
     def mostrar_executavel(self):
+        if "Dist" in self._indices:
+            return self._mostrar_aba_dist("executavel")
         indice = self._indices.get("Executável")
         if indice is None:
             return CapabilityUnavailable(
-                "EXECUTAVEL", "A aba do executável não foi registrada."
+                "DISTRIBUIR", "A aba do executável não foi registrada."
             )
         if self._painel_executavel is None and "Executável" not in self._fabricas_lazy:
             return CapabilityUnavailable(
-                "EXECUTAVEL",
-                "O motor EXECUTAVEL está desativado ou indisponível no perfil ativo.",
+                "DISTRIBUIR",
+                "O motor DISTRIBUIR está desativado ou indisponível no perfil ativo.",
             )
         if not self._carregar_painel_lazy(indice):
             return CapabilityUnavailable(
-                "EXECUTAVEL", "O painel EXECUTAVEL não pôde ser carregado."
+                "DISTRIBUIR", "O painel Dist não pôde ser carregado."
             )
         self._trocar(indice, carregar=False)
         if self._painel_executavel is None:
             return CapabilityUnavailable(
-                "EXECUTAVEL", "O painel EXECUTAVEL não está disponível."
+                "DISTRIBUIR", "O painel Executável não está disponível."
             )
+        return None
+
+    def mostrar_release(self):
+        if "Dist" in self._indices:
+            return self._mostrar_aba_dist("release")
+        indice = self._indices.get("Release")
+        if indice is None:
+            return CapabilityUnavailable(
+                "DISTRIBUIR", "A aba Release não foi registrada."
+            )
+        if self._painel_release is None and "Release" not in self._fabricas_lazy:
+            return CapabilityUnavailable(
+                "DISTRIBUIR",
+                "O painel Release está indisponível no perfil ativo.",
+            )
+        if not self._carregar_painel_lazy(indice):
+            return CapabilityUnavailable(
+                "DISTRIBUIR", "O painel Release não pôde ser carregado."
+            )
+        self._trocar(indice, carregar=False)
+        if self._painel_release is None:
+            return CapabilityUnavailable(
+                "DISTRIBUIR", "O painel Release não está disponível."
+            )
+        return None
+
+    def mostrar_apk(self):
+        if "Dist" not in self._indices:
+            return CapabilityUnavailable(
+                "APK", "A aba Dist não foi registrada."
+            )
+        return self._mostrar_aba_dist("apk")
+
+    def _mostrar_aba_dist(self, nome: str):
+        indice = self._indices["Dist"]
+        if self._painel_dist is None and "Dist" not in self._fabricas_lazy:
+            return CapabilityUnavailable(
+                "DISTRIBUIR", "O painel Dist está indisponível no perfil ativo."
+            )
+        if not self._carregar_painel_lazy(indice):
+            return CapabilityUnavailable(
+                "DISTRIBUIR", "O painel Dist não pôde ser carregado."
+            )
+        metodo = getattr(self._painel_dist, f"mostrar_{nome}", None)
+        if not callable(metodo):
+            return CapabilityUnavailable(
+                "DISTRIBUIR", f"A opção {nome} não está disponível no painel Dist."
+            )
+        self._trocar(indice, carregar=False)
+        metodo()
         return None
 
     def mostrar_git(self):
@@ -357,6 +467,24 @@ class PainelAbasInferiores(QWidget):
         if indice is None:
             return CapabilityUnavailable("GITS", "A aba Git não foi registrada.")
         self._trocar(indice)
+        return None
+
+    def mostrar_sac(self):
+        indice = self._indices.get("SAC")
+        if indice is None:
+            return CapabilityUnavailable(
+                "SAC", "A aba SAC não foi registrada."
+            )
+        if not self._carregar_painel_lazy(indice):
+            return CapabilityUnavailable(
+                "SAC", "O painel SAC não pôde ser carregado."
+            )
+        painel = self._pilha.widget(indice)
+        if getattr(painel, "_projeto", None) is None:
+            return CapabilityUnavailable(
+                "SAC", "O motor SAC está desativado ou indisponível."
+            )
+        self._trocar(indice, carregar=False)
         return None
 
     def abrir_conta_token(self):

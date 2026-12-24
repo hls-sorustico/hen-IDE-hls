@@ -27,7 +27,18 @@ Ias — interface e configuração:
 - painel_ia.py: orquestra o estado do painel, projeto, contexto, histórico,
   workers, provedores, ferramentas e preparação do fluxo de IA.
 - ias.py: widgets do chat, histórico visual, streaming, Markdown/código,
-  anexos, perguntas rápidas e captura/transcrição de voz.
+  anexos, perguntas rápidas e captura/transcrição de voz. O visual do chat
+  segue a paleta da Árvore de Arquivos (painel_arquivos.* em
+  CONFIGURA_/defaults/temas): fundo em gradiente, bordas em
+  item_selecionado, hover em item_hover e barra de rolagem de 6px.
+  _cores() lê painel_arquivos primeiro e usa painel_ia como fallback.
+  Respostas e painéis colapsáveis não usam mais linha de acento
+  (border-left); abrem/fecham com a seta da FileTree (SetaArvore, de
+  COMPARTILHADO_/UTILITARIOS/arvore_visual.py): "V" aberta, ">" fechada.
+  As bolhas do histórico permanecem independentes, sem uma raiz que as una.
+  Cada resposta da IA tem sua própria raiz local em NoArvore, ligando o
+  cabeçalho ao corpo expansível. Setas de expansão ficam à esquerda; não há
+  seta expansora à direita das linhas de operação HEN-*.
 - painel_config_ia.py: configuração embutível em aba, com provedores, papéis,
   system prompt, perguntas e módulos opcionais.
 - ias_dialogs.py: diálogos de provedores e componentes de configuração,
@@ -57,8 +68,15 @@ Ias/ferramentas:
 - ias_leitor.py: varredura de projeto, filtros, conteúdo e contexto para IA.
 - ias_ast_scanner.py: extração de estrutura e dependências; AST Python e
   análise heurística para JS/TS.
+- ias_tool_calling.py: declara ferramentas estruturadas OpenAI/Ollama e
+  converte chamadas do modelo em tarefas locais; o protocolo HEN textual é
+  fallback para provedores sem suporte a chamadas estruturadas.
 - ias_ferramentas.py: leitura/criação/edição/remoção/listagem, backups e
   execução relacionada ao protocolo de ferramentas.
+- ias_ferramentas_worker.py: executa as tarefas em worker dedicado, com
+  resultados enviados de volta ao fluxo da conversa.
+- HEN-BUSCAR: busca texto literal em arquivos de texto do projeto, retorna
+  caminho relativo, linha e trecho e ignora diretórios pesados ou binários.
 - ias_autonomia.py: instruções de autonomia incorporadas ao prompt.
 - ias_hen.py: memória, histórico, dados de projeto e operações auxiliares HEN.
 - ias_hein.py: implementação paralela com responsabilidades sobrepostas.

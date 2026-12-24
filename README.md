@@ -353,3 +353,12 @@ Os arquivos de licença oficial ainda não estavam definidos na documentação d
 <p align="center">
   Desenvolvida por <strong>HenriqLs</strong> com Python e PySide6.
 </p>
+
+<!-- HEN-RELEASE-LINKS:START -->
+### Downloads
+
+- [Página de Releases (Última Versão)](https://github.com/hen-riqls/henIDE/releases/latest)
+- [Baixar Executável (`hen-IDE-1.3.exe` — `v0.1.38`)](https://github.com/hen-riqls/henIDE/releases/download/v0.1.38/hen-IDE-1.3.exe)
+- [Código-fonte (`.zip` — `v0.1.38`)](https://github.com/hen-riqls/henIDE/archive/refs/tags/v0.1.38.zip)
+- [Código-fonte (`.tar.gz` — `v0.1.38`)](https://github.com/hen-riqls/henIDE/archive/refs/tags/v0.1.38.tar.gz)
+<!-- HEN-RELEASE-LINKS:END -->

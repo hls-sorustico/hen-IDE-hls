@@ -1,3 +1,4 @@
+# 📁 COMPARTILHADO_/processos/venv_projeto.py
 """Criação e resolução segura da virtualenv de cada projeto."""
 from __future__ import annotations
 

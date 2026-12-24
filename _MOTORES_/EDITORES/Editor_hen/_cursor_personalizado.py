@@ -1,4 +1,4 @@
-# 📁 _EDITOR_/Editor/_cursor_personalizado.py
+# 📁 _MOTORES_/EDITORES/Editor_hen/_cursor_personalizado.py
 """_GerenciadorCursorPersonalizado — forma, piscar e animação do cursor."""
 from PySide6.QtCore import QObject, QTimer, Qt
 from PySide6.QtGui  import QPainter

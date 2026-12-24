@@ -1,4 +1,4 @@
-# 📁 _MOTORES_.EDITORES/EDITORES/_code_lens.py
+# 📁 _MOTORES_/EDITORES/Editor/_code_lens.py
 """_CodeLensOverlay — desenha "· N usos" inline após def/class no viewport."""
 import re as _re
 from PySide6.QtWidgets import QPlainTextEdit

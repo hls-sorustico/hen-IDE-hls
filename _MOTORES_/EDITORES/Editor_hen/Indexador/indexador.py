@@ -1,4 +1,4 @@
-# 📁 _EDITOR_/Editor_Hen/Indexador/indexador.py
+# 📁 _MOTORES_/EDITORES/Editor_hen/Indexador/indexador.py
 # -*- coding: utf-8 -*-
 """
 Indexador AST da IDE hen.

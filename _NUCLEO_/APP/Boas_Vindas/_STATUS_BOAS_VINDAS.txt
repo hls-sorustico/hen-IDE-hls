@@ -1,4 +1,4 @@
-# 📁 _NUCLEO_.APP/Boas_Vindas/_STATUS_BOAS_VINDAS.txt
+# 📁 _NUCLEO_/APP/Boas_Vindas/_STATUS_BOAS_VINDAS.txt
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
   BOAS_VINDAS — STATUS DO MÓDULO
   Última atualização: 2026-11-11 (metadados do projeto e sugestão do diretório)

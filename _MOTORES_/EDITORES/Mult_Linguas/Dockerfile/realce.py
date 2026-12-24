@@ -1,4 +1,4 @@
-# _MOTORES_.EDITORES/Mult_Linguas/Dockerfile/realce.py
+# 📁 _MOTORES_/EDITORES/Mult_Linguas/Dockerfile/realce.py
 """
 Realce de sintaxe Dockerfile — usa chaves do tema hen.
 Suporta: instruções FROM/RUN/COPY/..., nomes de estágio (AS nome),

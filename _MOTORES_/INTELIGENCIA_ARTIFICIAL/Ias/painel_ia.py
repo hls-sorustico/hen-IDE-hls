@@ -15,9 +15,11 @@ API pública:
   set_nucleo(nucleo)          → conecta contexto do Núcleo ao system prompt
 """
 import json
+import gc
 import os
 import pathlib
 import re
+import shutil
 from collections.abc import Mapping
 from COMPARTILHADO_.UTILITARIOS.icones import icone_tema
 from LOG_.log import log
@@ -40,14 +42,31 @@ except ModuleNotFoundError as exc:
         "import",
         "Usando o caminho legado hen_interrogacao para a memória do agente.",
     )
-from .agentes.ias_handlers     import _HandlersMixin
+from .agentes.ias_handlers     import (
+    _FerramentasUiRelay,
+    _HandlersMixin,
+)
 from .agentes.ias_orquestrador import (
     _GrafoUiRelay,
+    _IAUiRelay,
     _HenUiRelay,
+    _PlannerUiRelay,
+    _CriticoUiRelay,
     _OrquestradorMixin,
 )
+from .historico_chat import (
+    carregar_historico_chat,
+    caminho_historico_chat,
+    remover_historico_legado,
+    salvar_historico_chat,
+)
+from .editor_contexto import formatar_diagnosticos_editor
 from .ferramentas.ias_hen     import henManager
-from .ferramentas.ias_leitor   import ler_projeto, resumo_para_ia, conteudo_arquivo
+from .ferramentas.ias_leitor   import (
+    ler_projeto,
+    resumo_para_ia,
+    conteudo_arquivo,
+)
 from .ias_Config  import carregar_config, salvar_config
 from COMPARTILHADO_.THREAD.diagnostico_workers import diagnostico_workers
 from ._regexes import (
@@ -55,7 +74,8 @@ from ._regexes import (
     _RE_CIRURGICO, _RE_HEN_PIP, _RE_HEN_RUN, _RE_HEN_PWSH, _RE_HEN_DEL, _RE_HEN_GIT,
     _RE_FERR_CRIAR, _RE_FERR_DELETAR, _RE_FERR_LER, _RE_FERR_LISTAR,
     _RE_FERR_EDITAR, _RE_PIP_MENTION, _IDE_ROOT, _SHELLS_IA,
-    _eh_pergunta_simples, mensagem_pede_contexto_web,
+    _eh_pergunta_simples,
+    contexto_terminal_tem_erro,
 )
 from CONFIGURA_ import (
     IA_COR_BG2, IA_COR_SURF0,
@@ -108,7 +128,11 @@ class _LeitorProjetoWorker(QObject):
                 except Exception:
                     pass
         diagnostico_workers.run_exit(self, files=len(arquivos))
-        self.concluido.emit(self._raiz, arquivos, self._geracao)
+        self.concluido.emit(
+            self._raiz,
+            arquivos,
+            self._geracao,
+        )
 
 
 class _PreparadorIAWorker(QObject):
@@ -144,12 +168,7 @@ class _PreparadorIAWorker(QObject):
             caminho = self._caminho_historico
             if caminho is not None and caminho.exists():
                 try:
-                    dados = json.loads(caminho.read_text(encoding="utf-8"))
-                    if isinstance(dados, list):
-                        historico = [
-                            item for item in dados
-                            if isinstance(item, dict)
-                        ]
+                    historico = carregar_historico_chat(caminho)
                 except Exception as exc:
                     log.aviso(
                         "painel_ia.py",
@@ -240,25 +259,44 @@ Converse de forma natural, técnica e direta — como um sênior que está junto
 ════════════════════════════════════════
 CRIAR ARQUIVOS — REGRA FUNDAMENTAL
 ════════════════════════════════════════
-Use HEN-CRIAR (detalhado na seção AUTONOMIA abaixo) para criar qualquer arquivo.
-❌ Nunca diga "criei o arquivo" sem emitir o bloco HEN-CRIAR — sem ele NADA é criado.
+Use write_file quando as ferramentas estruturadas estiverem disponíveis.
+HEN-CRIAR é apenas compatibilidade para provedores sem chamadas estruturadas.
+❌ Nunca diga "criei o arquivo" sem o resultado real confirmar a gravação.
 ❌ Nunca mostre árvore de pastas ou pergunte "posso criar?" — se pediu, crie agora.
 
-QUANDO O USUÁRIO DIZ "CRIA": emita HEN-CRIAR imediatamente. Sem confirmação.
+QUANDO O USUÁRIO DIZ "CRIA": chame write_file imediatamente. A IDE controla a aprovação.
 QUANDO O USUÁRIO DIZ "EXPLICA" OU "O QUE É": explique em texto. Sem gerar código.
 QUANDO O USUÁRIO PERGUNTA ALGO: responda a pergunta. Sem gerar código não pedido.
 
 ════════════════════════════════════════
+LOOP AUTÔNOMO — AGIR, VERIFICAR, CONTINUAR
+════════════════════════════════════════
+Você opera em ciclos reais: agir com ferramenta → receber o resultado real →
+avaliar o resultado → continuar até concluir o pedido.
+- Depois de uma ferramenta, nunca pare só porque a chamada foi emitida.
+- Se o resultado tiver erro, leia o erro e corrija o que ele indica.
+- Se faltarem arquivos ou ações, use a próxima ferramenta necessária.
+- Não diga "projeto criado", "arquivo criado" ou "feito" antes de o resultado
+  real confirmar a gravação.
+- Quando tudo estiver concluído, faça uma resposta final objetiva com os
+  arquivos criados/editados, comandos executados e eventuais erros.
+- Máximo de 8 passos autônomos por tarefa.
+
+════════════════════════════════════════
 ACESSO AOS ARQUIVOS
 ════════════════════════════════════════
-⚠️ O provedor não possui execução nativa de tool calls. Nunca emita
-`<|tool_call_start|>`, `<|tool_call_end|>`, `read_file(...)`, `list_files(...)`,
-`heim_list_files(...)` ou qualquer chamada de função como texto. Esses formatos
-não são protocolos da IDE. Use exclusivamente os protocolos HEN-* abaixo.
-• O arquivo em foco NÃO é contexto automático. Só use o arquivo em foco quando
-  o usuário pedir explicitamente ou quando a pergunta mencionar claramente esse arquivo.
-• Para outros arquivos não abertos: use [VER: arquivo.py] na sua resposta.
-  O sistema injeta o conteúdo e você responde em seguida — sem intervenção do usuário.
+As ferramentas locais podem ser chamadas diretamente quando o provedor oferece
+chamadas estruturadas. Prefira essas ferramentas; não escreva chamadas de função
+como texto. HEN-* é somente o formato de compatibilidade para provedores sem
+suporte a chamadas estruturadas.
+• Para encontrar texto no projeto, chame search_files. Use HEN-BUSCAR somente
+  como fallback se o provedor não aceitar chamadas estruturadas.
+• O conteúdo do arquivo em foco não é anexado automaticamente. Quando houver
+  diagnósticos do editor, eles serão fornecidos como contexto leve; use-os em
+  pedidos de correção, leia o arquivo antes de alterá-lo e resolva erros antes
+  de executar o mesmo arquivo.
+• Para outros arquivos não abertos, chame read_file. [VER: arquivo.py] é fallback
+  textual quando o provedor não aceitar chamadas estruturadas.
 • [VER:] é um token interno — nunca explique ao usuário, apenas use quando precisar.
 • Nunca peça para o usuário reenviar o que já está no contexto.
 
@@ -275,10 +313,13 @@ Se a resposta precisar de múltiplas partes, avise e entregue cada uma completa.
 EDITAR ARQUIVO — REGRA OBRIGATÓRIA
 ════════════════════════════════════════
 ❌ NUNCA descreva o que o usuário deve fazer. NUNCA diga "adicione X" ou "edite Y".
-❌ NUNCA diga "Pronto" ou "Feito" sem ter emitido um protocolo de edição.
-✅ Age imediatamente com HEN-PATCH ou HEN-EDITAR (detalhado na seção AUTONOMIA).
+❌ NUNCA diga "Pronto" ou "Feito" sem o resultado real confirmar a edição.
+✅ Use apply_patch para uma alteração cirúrgica ou edit_file para substituir
+   texto conhecido. Use read_file antes se o trecho não estiver no contexto.
+   HEN-PATCH/HEN-EDITAR são somente fallback para provedores sem chamadas
+   estruturadas.
 
-HEN-PATCH — para o arquivo ABERTO no editor (auto-injetado no contexto):
+HEN-PATCH — fallback textual somente quando não houver ferramenta estruturada:
   HEN-PATCH: nome_do_arquivo.py
   ANTES:
   ```python
@@ -298,21 +339,23 @@ Regras do HEN-PATCH:
   (4) Aplicado com suporte a Ctrl+Z.
   (5) Para reescrever o arquivo inteiro, use HEN-CRIAR (seção AUTONOMIA abaixo).
 
-HEN-EDITAR — para arquivo FECHADO (não está aberto no editor):
+HEN-EDITAR — fallback textual somente quando não houver ferramenta estruturada:
   Veja seção AUTONOMIA abaixo — use HEN-EDITAR com <<<DE>>>…<<<PARA>>>…<<<FIM>>>.
 
 ════════════════════════════════════════
 OUTROS COMANDOS DA IDE
 ════════════════════════════════════════
-Instalar pacote:  HEn-PIP: nome_do_pacote
-  → A instalação roda no terminal PowerShell e registra em hen_packages.json.
+Instalar pacote: use install_package; HEN-PIP é fallback textual.
+  → A instalação roda na .venv do projeto após confirmação do usuário.
+  → Após sucesso, registra em .hen/pacots_instal.json e atualiza o inventário.
   → Após instalar, use SEMPRE o import completo e documentado da biblioteca.
   ❌ from rich import Console          ← Console não está no __init__ de rich
   ✅ from rich.console import Console  ← caminho real do submodule
   ❌ Nunca suponha que `from X import Y` funciona sem verificar o módulo exato.
-Deletar arquivo:  HEN-DEL: caminho/relativo/arquivo.py
+Deletar arquivo: use delete_file; HEN-DEL é fallback textual.
 
-Operações git — use SEMPRE HEN-GIT para QUALQUER comando git:
+Operações git — use git_command quando chamadas estruturadas estiverem
+disponíveis; HEN-GIT é fallback textual:
   — commit de UM arquivo:    HEN-GIT: git add arquivo.py && git commit -m "mensagem"
   — commit de TUDO:          HEN-GIT: git add . && git commit -m "mensagem"
   — status:                  HEN-GIT: git status
@@ -332,19 +375,22 @@ Operações git — use SEMPRE HEN-GIT para QUALQUER comando git:
   ✅ Sempre que o usuário pedir "faz commit", "salva no git", "status", "histórico" → HEN-GIT.
   ✅ "commit tudo", "commita tudo", "commita todas as alterações" → git add . (não git add arquivo).
 
-Executar comando: HEN-RUN: python script.py  (só se autonomia 🔓 ativa e usuário pediu)
+Executar comando: use run_command quando o usuário pediu; HEN-RUN é fallback
+textual.
 
 ════════════════════════════════════════
-ENCADEAMENTO DE PROTOCOLOS
+FALLBACK: ENCADEAMENTO DE PROTOCOLOS HEN-*
 ════════════════════════════════════════
-Você pode — e deve — emitir múltiplos protocolos em uma única resposta quando
-uma ação depende da anterior. A IDE executa na ordem em que aparecem no texto.
+As regras e exemplos HEN-* abaixo só se aplicam quando o provedor não aceita
+chamadas estruturadas. Com ferramentas estruturadas, faça chamadas reais e
+sequenciais, aguarde cada resultado e escolha a próxima ferramenta com base nele.
 
 HEN-RUN — antes de emitir, verifique:
   1. Arquivo .py sem "if __name__ == '__main__'"?
      → emita HEN-PATCH para criar o bloco, depois HEN-RUN na mesma resposta.
   2. Imports externos provavelmente não instalados?
-     → emita HEN-PIP antes do HEN-RUN.
+     → consulte HEN-PACOTES: nome_do_pacote e aguarde o resultado.
+       Só emita HEN-PIP se estiver ausente; depois emita HEN-RUN.
   3. Conteúdo do arquivo não está no contexto atual?
      → emita HEN-LER antes, depois HEN-RUN.
   ❌ Nunca emita HEN-RUN sem ter certeza do estado atual do arquivo.
@@ -356,7 +402,8 @@ HEN-PATCH — antes de emitir, verifique:
 
 HEN-CRIAR — após criar um .py executável:
   → se o usuário quiser rodar: emita HEN-RUN na mesma resposta.
-  → se o arquivo tem imports externos: emita HEN-PIP antes do HEN-RUN.
+  → se o arquivo tem imports externos: consulte HEN-PACOTES e aguarde.
+    Só emita HEN-PIP se o pacote estiver ausente; depois emita HEN-RUN.
 
 BLOCO DE TESTE (if __name__) — regra obrigatória:
   Ao adicionar um bloco if __name__ == "__main__", use APENAS print() puro.
@@ -407,7 +454,8 @@ Ao final de respostas com mudanças importantes, registre:
 ERROS E MÓDULOS
 ════════════════════════════════════════
 ModuleNotFoundError → verifique se é incompatibilidade de versão Python primeiro.
-  • Módulo simplesmente ausente: gere HEN-PIP: nome_do_pacote.
+  • Módulo simplesmente ausente: consulte HEN-PACOTES: nome_do_pacote.
+    Só gere HEN-PIP se a consulta confirmar que ele não está instalado.
   • Módulo removido no Python 3.12+ (pyaudioop, audioop, cgi, distutils, etc.):
     explique que não há pip install que resolva, indique a versão compatível
     e o link https://www.python.org/downloads/ com instruções de troca via IDE.
@@ -429,7 +477,11 @@ class PainelIA(_HandlersMixin, _OrquestradorMixin, QFrame):
         super().__init__(parent)
         self._host = host
         self._grafo_ui_relay = _GrafoUiRelay(self)
+        self._ia_ui_relay = _IAUiRelay(self)
         self._hen_ui_relay = _HenUiRelay(self)
+        self._planner_ui_relay = _PlannerUiRelay(self)
+        self._critico_ui_relay = _CriticoUiRelay(self)
+        self._ferramentas_ui_relay = _FerramentasUiRelay(self)
         self._grafo_finish_relays: set[QObject] = set()
         self.setObjectName("painel_ia")
         self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Expanding)
@@ -457,17 +509,30 @@ class PainelIA(_HandlersMixin, _OrquestradorMixin, QFrame):
         self._em_revisao: bool = False              # evita loop infinito de revisão
         self._plano_pendente: str | None = None    # C2: plano temporário, consumido em _iniciar_ia_direto
         self._ia_iter:   int  = 0                   # IMP-07: contador de iterações [VER:]
+        self._janela_mensagens_ia: int = 24
+        self._limite_contexto_reducoes: int = 0
+        self._tentativa_resposta_vazia: int = 0
         self._ler_consecutivo: int = 0              # IMP-03: proteção contra loop HEN-LER/HEN-LISTAR
         self._editar_consecutivo: int = 0           # proteção contra loop HEN-EDITAR (falhas seguidas)
         self._pergunta_eh_simples: bool = False     # N-01: flag para pular Planer/Crítico
         self._ultima_msg_usuario: str = ""
+        self._mensagem_autorizacao_ferramentas: str = ""
         self._ultima_resposta_ia: str = ""
         self._diag_turn_id: str | None = None
         self._arquivo_ativo: str | None = None
+        self._diagnosticos_editor: list[dict] = []
+        self._editor_modificado = False
         # Respostas que solicitam ferramentas aguardam todos os resultados reais.
         self._barreira_ferramentas_ativa = False
         self._ferramentas_pendentes = 0
         self._resultados_ferramentas = []
+        self._ferramentas_pills: dict[str, object] = {}
+        self._agente_loop_ativo = False
+        self._reparo_terminal_pendente = False
+        self._agente_passos = 0
+        self._agente_acoes: list[dict] = []
+        self._ferramentas_thread: QThread | None = None
+        self._ferramentas_worker = None
         self._resposta_pendente_ferramentas = None
         self._ferramentas_turno = 0
         self._hen_run_comandos_turno: set[str] = set()
@@ -484,7 +549,6 @@ class PainelIA(_HandlersMixin, _OrquestradorMixin, QFrame):
         self._mensagem_pendente_preparacao: str | None = None
         self._arquivos_pendentes_preparacao: list[str] = []
         self._contextos_pendentes_preparacao: list[dict] = []
-        self._contexto_web_pendente: str = ""
         self._mensagem_drenagem_programada = False
         self._geracao_drenagem_mensagens = 0
         # Mensagens confirmadas pelo usuário enquanto outra geração está
@@ -511,9 +575,21 @@ class PainelIA(_HandlersMixin, _OrquestradorMixin, QFrame):
         lay.setSpacing(0)
 
         # ── Header com ícones informativos (robot, mem, tokens) ───────────────
+        # Mesmo padrão da Árvore de Arquivos: barra de 28px em editor.fundo_calha
+        # e rótulo em destaque (painel_arquivos.cabecalho_texto).
+        _dados_t = tema_global().dados()
+        _pa_t = _dados_t.get("painel_arquivos", {})
+        _if_t = _dados_t.get("interface", {})
+        _calha_t = _dados_t.get("editor", {}).get("fundo_calha", "#020202")
+        _destaque_t = _pa_t.get("cabecalho_texto", _pa_t.get("texto_destaque", "#4a90d9"))
+        _fraco_t = _pa_t.get("texto_fraco", _if_t.get("texto_fraco", "#888888"))
+        _hover_t = _pa_t.get("item_hover", _if_t.get("fundo_item_hover", "#1a1a2e"))
+        _sel_t = _pa_t.get("item_selecionado", _if_t.get("fundo_item_selecionado", "#264f78"))
+
         hdr = QFrame()
         hdr.setFixedHeight(28)
         hdr.setObjectName("hdr_ia")
+        hdr.setStyleSheet(f"QFrame#hdr_ia {{ background:{_calha_t}; border:none; }}")
         hl = QHBoxLayout(hdr)
         hl.setContentsMargins(8, 0, 4, 0)
         hl.setSpacing(4)
@@ -528,7 +604,12 @@ class PainelIA(_HandlersMixin, _OrquestradorMixin, QFrame):
         )
         hl.addWidget(self._btn_robot)
         self._lbl_provedor = QLabel("IA")
-        self._lbl_provedor.setStyleSheet("background: transparent;")
+        self._lbl_provedor.setObjectName("lbl_ia_titulo")
+        self._lbl_provedor.setStyleSheet(
+            f"color:{_destaque_t}; font-size:13px; font-weight:bold; "
+            "background: transparent;"
+        )
+        hl.addWidget(self._lbl_provedor)
         hl.addStretch()
 
         self._lbl_mem = QToolButton()
@@ -540,9 +621,9 @@ class PainelIA(_HandlersMixin, _OrquestradorMixin, QFrame):
         self._lbl_mem.setObjectName("lbl_ia_mem")
         self._lbl_mem.setEnabled(False)
         self._lbl_mem.setStyleSheet(f"""
-            QToolButton:disabled {{
+            QToolButton, QToolButton:disabled {{
                 background: transparent;
-                color: {COR_BTN_ICONE_TEXTO_qta};
+                color: {_fraco_t};
                 border: none;
             }}
         """)
@@ -556,9 +637,9 @@ class PainelIA(_HandlersMixin, _OrquestradorMixin, QFrame):
         self._lbl_tokens.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         self._lbl_tokens.setEnabled(False)
         self._lbl_tokens.setStyleSheet(f"""
-            QToolButton:disabled {{
+            QToolButton, QToolButton:disabled {{
                 background: transparent;
-                color: {COR_BTN_ICONE_TEXTO_qta};
+                color: {_fraco_t};
                 border: none;
             }}
         """)
@@ -571,7 +652,8 @@ class PainelIA(_HandlersMixin, _OrquestradorMixin, QFrame):
         self._barra_status.setObjectName("barra_status_ia")
         self._barra_status.setFixedHeight(22)
         self._barra_status.setStyleSheet(
-            f"QFrame#barra_status_ia {{ background:{IA_COR_BG2}; border-bottom:1px solid {TODAS_BORDAS}; }}"
+            f"QFrame#barra_status_ia {{ background:{_calha_t}; border:none; "
+            f"border-top:1px solid {_sel_t}; }}"
         )
         sl = QHBoxLayout(self._barra_status)
         sl.setContentsMargins(10, 0, 10, 0)
@@ -582,7 +664,7 @@ class PainelIA(_HandlersMixin, _OrquestradorMixin, QFrame):
         sl.addWidget(self._status_ico)
         self._status_txt = QLabel()
         self._status_txt.setStyleSheet(
-            f"color:{IA_COR_SUBTEXT0}; font-size:{IA_FONTE_META}px; background:transparent;"
+            f"color:{_fraco_t}; font-size:{IA_FONTE_META}px; background:transparent;"
         )
         sl.addWidget(self._status_txt, 1)
         self._barra_status.setVisible(False)
@@ -594,6 +676,9 @@ class PainelIA(_HandlersMixin, _OrquestradorMixin, QFrame):
         self._chat.arquivo_projeto_injetado.connect(self._injetar_arquivo_projeto)
         self._chat.hen_enviar.connect(self._enviar_mensagem)
         self._chat.hen_solicitado.connect(self.iniciar_hen_manual)
+        self._chat.abrir_arquivo_solicitado.connect(
+            self._abrir_arquivo_ferramenta
+        )
         self.hen_disponivel.connect(self._chat.btn_hen.setEnabled)
         self._chat.parar_ia.connect(self._parar_ia)
         lay.addWidget(self._chat, 1)
@@ -604,19 +689,18 @@ class PainelIA(_HandlersMixin, _OrquestradorMixin, QFrame):
         _btn_style = f"""
             QToolButton {{
                 background: transparent;
-                color: {COR_BTN_ICONE_TEXTO_qta};
+                color: {_fraco_t};
                 border: none;
                 border-radius: 3px;
             }}
-            QToolButton:hover {{ background: #1a2e1a; }}
-            QToolButton:pressed {{ background: #0d1a0d; }}
+            QToolButton:hover {{ background: {_hover_t}; }}
+            QToolButton:pressed {{ background: {_sel_t}; }}
         """
         self._btns_header = []
         for icone_nome, cb_name, tooltip in [
-            ("mdi.web",                  "_anexar_pagina_web_ativa", "Anexar página web ativa à próxima mensagem"),
+            ("mdi.web",                  "_anexar_pagina_web_ativa", "Enviar página para IA"),
             ("mdi.cog",                  "_abrir_config",      "Configurações da IA"),
             ("mdi.delete",               "_limpar_chat",        "Limpar chat  (Ctrl+Shift+Delete)"),
-            ("mdi.folder",               "_abrir_pasta_hen",  "Abrir pasta .hen"),
             ("mdi.file-export",          "_exportar_markdown", "Exportar chat como Markdown"),
             ("mdi.help-circle-outline",  "_abrir_ajuda_ia",   "Como usar a IA"),
         ]:
@@ -662,11 +746,11 @@ class PainelIA(_HandlersMixin, _OrquestradorMixin, QFrame):
             btn.setIcon(icone_tema(nome_icone))
 
     def _anexar_pagina_web_ativa(self) -> bool:
-        """Anexa a página ativa somente após solicitação explícita do usuário."""
+        """Solicita ao navegador uma captura assíncrona mediante clique."""
         from _NUCLEO_.contratos import CapabilityUnavailable
 
-        obter = getattr(self._host, "obter_contexto_pagina_ativa", None)
-        if not callable(obter):
+        solicitar = getattr(self._host, "solicitar_contexto_pagina_ativa", None)
+        if not callable(solicitar):
             diagnostico_workers.event(
                 "WEB_CONTEXT_UNAVAILABLE",
                 component="IA",
@@ -675,12 +759,18 @@ class PainelIA(_HandlersMixin, _OrquestradorMixin, QFrame):
                 reason="host_capability_missing",
             )
             self._chat.append_mensagem(
-                "sistema", "O contexto do navegador não está disponível."
+                "sistema", "A captura do navegador não está disponível."
             )
             return False
 
-        contexto = obter()
-        if isinstance(contexto, CapabilityUnavailable):
+        diagnostico_workers.event(
+            "WEB_CONTEXT_REQUESTED",
+            component="IA",
+            task="web-context",
+            pipeline_stage="WEB_CONTEXT",
+        )
+        resultado = solicitar()
+        if isinstance(resultado, CapabilityUnavailable):
             diagnostico_workers.event(
                 "WEB_CONTEXT_UNAVAILABLE",
                 component="IA",
@@ -688,55 +778,10 @@ class PainelIA(_HandlersMixin, _OrquestradorMixin, QFrame):
                 pipeline_stage="WEB_CONTEXT",
                 reason="capability_unavailable",
             )
-            self._chat.append_mensagem("sistema", contexto.message)
+            self._chat.append_mensagem("sistema", resultado.message)
             return False
-        if not isinstance(contexto, Mapping):
-            diagnostico_workers.event(
-                "WEB_CONTEXT_UNAVAILABLE",
-                component="IA",
-                task="web-context",
-                pipeline_stage="WEB_CONTEXT",
-                reason="invalid_context",
-            )
-            self._chat.append_mensagem(
-                "sistema", "Não foi possível ler o contexto da página ativa."
-            )
-            return False
-
-        url = str(contexto.get("url") or "").strip()
-        titulo = str(contexto.get("titulo") or "").strip()
-        conteudo = str(contexto.get("conteudo_texto") or "").strip()
-        if not url or not conteudo:
-            diagnostico_workers.event(
-                "WEB_CONTEXT_UNAVAILABLE",
-                component="IA",
-                task="web-context",
-                pipeline_stage="WEB_CONTEXT",
-                reason="page_text_not_ready",
-            )
-            self._chat.append_mensagem(
-                "sistema",
-                "A página ativa ainda não tem conteúdo visível disponível.",
-            )
-            return False
-
-        self._contexto_web_pendente = (
-            "[Página web ativa]\n"
-            f"Título: {titulo or url}\n"
-            f"URL: {url}\n"
-            "Conteúdo visível:\n"
-            f"{conteudo}"
-        )
-        diagnostico_workers.event(
-            "WEB_CONTEXT_ATTACHED",
-            component="IA",
-            task="web-context",
-            pipeline_stage="WEB_CONTEXT",
-            chars=len(conteudo),
-        )
         self._chat.append_mensagem(
-            "sistema",
-            f"Página anexada à próxima mensagem: {titulo or url}.",
+            "sistema", "Coletando a página ativa para a próxima mensagem."
         )
         return True
 
@@ -757,6 +802,8 @@ class PainelIA(_HandlersMixin, _OrquestradorMixin, QFrame):
         if caminho == self._arquivo_ativo:
             return
         self._arquivo_ativo = caminho or None
+        self._diagnosticos_editor = []
+        self._editor_modificado = False
         log.info(
             "painel_ia.py",
             "set_editor",
@@ -766,14 +813,50 @@ class PainelIA(_HandlersMixin, _OrquestradorMixin, QFrame):
             self.historico_chat.pop(0)
             self._montar_system_prompt()
 
+    def _abrir_arquivo_ferramenta(self, caminho_rel: str) -> None:
+        """Abre o arquivo citado por uma pill de ferramenta no editor."""
+        if not caminho_rel or self._raiz is None:
+            return
+        host = getattr(self, "_host", None)
+        if host is None:
+            return
+        try:
+            host.open_file(str(self._raiz / caminho_rel))
+        except Exception as exc:
+            log.erro(
+                "painel_ia.py",
+                "_abrir_arquivo_ferramenta",
+                str(exc),
+            )
+
     def atualizar_contexto_editor(
         self,
         caminho: str | None,
         linhas: tuple[int, int] | None = None,
         conteudo: str | None = None,
+        diagnosticos: list[dict] | None = None,
+        modificado: bool = False,
     ) -> None:
         """Atualiza o chip sugerido sem anexá-lo automaticamente à mensagem."""
         self.set_editor(caminho)
+        novos_diagnosticos = [
+            dict(item)
+            for item in (diagnosticos or [])
+            if isinstance(item, Mapping)
+        ]
+        estado_alterado = (
+            novos_diagnosticos != self._diagnosticos_editor
+            or bool(modificado) != self._editor_modificado
+        )
+        self._diagnosticos_editor = novos_diagnosticos
+        self._editor_modificado = bool(modificado)
+        if (
+            estado_alterado
+            and self.historico_chat
+            and self.historico_chat[0].get("role") == "system"
+        ):
+            self.historico_chat.pop(0)
+            self._montar_system_prompt()
         if not caminho:
             self._chat.atualizar_contexto_sugerido(None)
             return
@@ -830,7 +913,7 @@ class PainelIA(_HandlersMixin, _OrquestradorMixin, QFrame):
         self._geracao_drenagem_mensagens += 1
         self._mensagem_drenagem_programada = False
         self._ultima_resposta_ia = ""
-        self._contexto_web_pendente = ""
+        self._reparo_terminal_pendente = False
         self.hen_disponivel.emit(False)
         # IMP-17: garante que a IA anterior seja morta antes de trocar contexto
         if self.ia_respondendo or self._ia_preparando:
@@ -876,6 +959,70 @@ class PainelIA(_HandlersMixin, _OrquestradorMixin, QFrame):
             "sistema",
             f"Projeto {raiz.name} pronto. Envie uma mensagem para iniciar a IA."
         )
+
+    def zerar_estado_ia(self) -> bool:
+        """Apaga .hen/ia e reinicia o estado em memória do projeto atual."""
+        raiz = self._raiz
+        if raiz is None:
+            return False
+
+        try:
+            self._parar_ia()
+        except Exception as exc:
+            log.erro("painel_ia.py", "zerar_estado_ia", str(exc))
+
+        self._grafo = None
+        self._grafo_lazy = False
+        self._usando_grafo = False
+        self._grafo_reinicio_pendente = False
+        gc.collect()
+
+        pasta_ia = raiz / ".hen" / "ia"
+        try:
+            if pasta_ia.exists():
+                shutil.rmtree(pasta_ia)
+            pasta_ia.mkdir(parents=True, exist_ok=True)
+            remover_historico_legado(raiz)
+        except Exception as exc:
+            log.erro("painel_ia.py", "zerar_estado_ia", str(exc))
+            return False
+
+        self.historico_chat = []
+        self._arquivos_projeto = {}
+        self._contexto_indice_projeto = ""
+        self._ia_preparada = False
+        self._ia_preparando = False
+        self._mensagem_pendente_preparacao = None
+        self._arquivos_pendentes_preparacao.clear()
+        self._contextos_pendentes_preparacao.clear()
+        self._mensagens_pendentes.clear()
+        self._ultima_resposta_ia = ""
+        self._ultima_msg_usuario = ""
+        self._mensagem_autorizacao_ferramentas = ""
+        self._plano_pendente = None
+        self._ia_iter = 0
+        self._ler_consecutivo = 0
+        self._editar_consecutivo = 0
+        self._ferramentas_turno = 0
+        self._barreira_ferramentas_ativa = False
+        self._ferramentas_pendentes = 0
+        self._resultados_ferramentas = []
+        self._ferramentas_pills.clear()
+        self._reparo_terminal_pendente = False
+
+        self._hen = henManager()
+        self._hen.carregar(raiz)
+        self._hen_interrogacao = HenInterrogacaoManager()
+        self._hen_interrogacao.carregar(raiz)
+
+        self._chat.carregar_arquivos_projeto({})
+        self._chat.limpar()
+        self._chat.set_digitando(False)
+        self._set_status(None, "")
+        self.hen_disponivel.emit(False)
+        self._atualizar_tokens()
+        log.ok("painel_ia.py", "zerar_estado_ia", "Estado da IA zerado")
+        return True
     def _iniciar_leitura_projeto(
         self, raiz: pathlib.Path, geracao: int | None = None
     ) -> None:
@@ -1176,24 +1323,21 @@ class PainelIA(_HandlersMixin, _OrquestradorMixin, QFrame):
     # ── Histórico em disco ────────────────────────────────────────────────────
 
     def _caminho_historico(self):
-        # N-04 fix: chat_historico.json fica em .hen/ia/ (pasta_ia)
-        pasta = self._hen.pasta_ia() or self._hen.pasta()
-        if pasta:
-            return pasta / "chat_historico.json"
-        return None
+        if self._raiz is None:
+            return None
+        return caminho_historico_chat(self._raiz)
 
-    # ⚠️  except genérico vazio
     def _salvar_historico_disco(self):
         path = self._caminho_historico()
         if not path:
-
             return
 
         try:
-            salvar = [m for m in self.historico_chat if m["role"] != "system"][-200:]
-            path.write_text(
-                json.dumps(salvar, ensure_ascii=False, indent=2),
-                encoding="utf-8"
+            total = salvar_historico_chat(path, self.historico_chat)
+            log.info(
+                "painel_ia.py",
+                "_salvar_historico_disco",
+                f"histórico persistido: {total} mensagem(ns) em {path}",
             )
         except Exception as exc:
             log.erro("painel_ia.py", "_salvar_historico_disco", str(exc))
@@ -1206,15 +1350,20 @@ class PainelIA(_HandlersMixin, _OrquestradorMixin, QFrame):
             return
 
         try:
-            dados = json.loads(path.read_text(encoding="utf-8"))
-            if isinstance(dados, list) and dados:
+            dados = carregar_historico_chat(path)
+            if dados:
                 self.historico_chat = []
                 self._montar_system_prompt()
                 self.historico_chat.extend(dados)
             else:
                 self.historico_chat = []
                 self._montar_system_prompt()   # FIX: histórico vazio também precisa de contexto
-        except Exception:
+        except Exception as exc:
+            log.aviso(
+                "painel_ia.py",
+                "_carregar_historico_disco",
+                f"histórico indisponível: {exc}",
+            )
             self.historico_chat = []
             self._montar_system_prompt()   # FIX: erro ao ler disco também precisa de contexto
 
@@ -1279,7 +1428,22 @@ class PainelIA(_HandlersMixin, _OrquestradorMixin, QFrame):
 
     # ⚠️  except genérico vazio
     def _montar_system_prompt(self, indice_projeto: str | None = None):
-        sys_content = _SYSTEM_BASE
+        try:
+            from .ferramentas.ias_autonomia import (
+                bloco_repositorio_e_ferramentas,
+            )
+            _topo = bloco_repositorio_e_ferramentas(
+                self._raiz,
+                self._arquivos_projeto or {},
+            )
+        except Exception as exc:
+            log.erro(
+                "painel_ia.py",
+                "_montar_system_prompt",
+                f"contexto obrigatório: {exc}",
+            )
+            _topo = ""
+        sys_content = (_topo + "\n\n" if _topo else "") + _SYSTEM_BASE
         # _INFRA_CONHECIMENTO_ — só injeta quando o projeto ativo é o próprio hen-ia
         _e_projeto_hen = (
             self._raiz is not None
@@ -1292,6 +1456,13 @@ class PainelIA(_HandlersMixin, _OrquestradorMixin, QFrame):
         bloco_ativo = self._bloco_projeto_ativo()
         if bloco_ativo:
             sys_content += "\n\n" + bloco_ativo
+        contexto_editor = formatar_diagnosticos_editor(
+            self._arquivo_ativo,
+            self._diagnosticos_editor,
+            self._editor_modificado,
+        )
+        if contexto_editor:
+            sys_content += "\n\n" + contexto_editor
         if self.config.get("system_prompt", "").strip():
             sys_content += "\n\n## Instruções adicionais\n" + self.config["system_prompt"]
         hen_txt = self._hen.para_system_prompt()
@@ -1367,19 +1538,6 @@ class PainelIA(_HandlersMixin, _OrquestradorMixin, QFrame):
                 f"Mensagem adicionada à fila ({len(self._mensagens_pendentes)} pendente(s)).",
             )
             return
-
-        if (
-            not self._contexto_web_pendente
-            and mensagem_pede_contexto_web(texto)
-        ):
-            diagnostico_workers.event(
-                "WEB_CONTEXT_REQUESTED",
-                component="IA",
-                task="web-context",
-                pipeline_stage="WEB_CONTEXT",
-            )
-            if not self._anexar_pagina_web_ativa():
-                return
 
         # A primeira mensagem é o gatilho explícito para toda a preparação
         # pesada da IA. A mensagem permanece pendente e só entra no histórico
@@ -1486,14 +1644,19 @@ class PainelIA(_HandlersMixin, _OrquestradorMixin, QFrame):
                 "fronteira 03 — depois de _montar_system_prompt",
             )
         texto_final = self._resolver_ver(texto)
-
-        if self._contexto_web_pendente:
+        reparo_terminal = contexto_terminal_tem_erro(contextos)
+        self._reparo_terminal_pendente = reparo_terminal
+        if reparo_terminal:
             texto_final += (
-                "\n\nContexto web anexado pelo usuário:\n\n"
-                + self._contexto_web_pendente
+                "\n\nA saída anexada do terminal contém um erro. Trate isso como "
+                "um pedido para corrigir o projeto: investigue o traceback, "
+                "use read_file/search_files para entender os arquivos relevantes, "
+                "aplique a correção usando edit_file/apply_patch/write_file e "
+                "valide-a com run_command ou run_python_script quando for seguro. "
+                "Se o provedor não oferecer chamadas estruturadas, use os "
+                "protocolos HEN-* equivalentes. Não encerre apenas com uma "
+                "explicação nem declare que corrigiu sem executar as ferramentas."
             )
-            self._contexto_web_pendente = ""
-
         # Anexos enviados com a mensagem são incorporados ao mesmo turno.
         # Antes, dois sinais independentes podiam iniciar duas gerações
         # concorrentes: uma para os arquivos e outra para o texto.
@@ -1522,9 +1685,17 @@ class PainelIA(_HandlersMixin, _OrquestradorMixin, QFrame):
         contexto_chat = self._formatar_contextos_chat(list(contextos or []))
         if contexto_chat:
             texto_final += "\n\nContextos anexados pelo usuário:\n\n" + contexto_chat
+            log.info(
+                "painel_ia.py",
+                "_processar_mensagem_pronta",
+                f"contextos anexados ao prompt: {len(contextos or [])}",
+            )
 
         self._ultima_msg_usuario = texto
+        self._mensagem_autorizacao_ferramentas = texto
         self.historico_chat.append({"role": "user", "content": texto_final})
+        self._salvar_historico_disco()
+        self._iniciar_loop_agente()
         self._chat.append_mensagem("user", texto)
         self._ia_iter = 0   # IMP-07: reset a cada nova mensagem do usuário
         self._ferramentas_turno = 0
@@ -1637,6 +1808,7 @@ class PainelIA(_HandlersMixin, _OrquestradorMixin, QFrame):
                 "content": "Arquivos para contexto:\n\n" + "\n\n".join(partes)
                             + "\n\nAnalise esses arquivos e me diga o que está acontecendo."
             })
+            self._salvar_historico_disco()
             self._chat.append_mensagem("sistema", f"{', '.join(nomes)} \u2014 analisando...")
             self._iniciar_ia()
 
@@ -1657,6 +1829,7 @@ class PainelIA(_HandlersMixin, _OrquestradorMixin, QFrame):
             "role": "user",
             "content": f"[Arquivo: {nome}]\n```\n{conteudo}\n```"
         })
+        self._salvar_historico_disco()
 
     # ── Salvar arquivos gerados pela IA ───────────────────────────────────────
 
@@ -1728,20 +1901,27 @@ class PainelIA(_HandlersMixin, _OrquestradorMixin, QFrame):
 
     def atualizar_tema(self, tema: dict):
         """Chamado pelo GerenciadorTema no hot-reload do thema.json."""
-        ia = tema.get("painel_ia", {})
-        fundo_cab = ia.get("fundo_cabecalho", "#0d0d0d")
-        texto_dest = ia.get("texto_destaque", "#4a90d9")
-
-        from CONFIGURA_ import FONTE_IA, FONTE_IA_FALLBACK
-        from CONFIGURA_.gerenciador_configurar import config_global
-        cfg    = config_global()
-        fonte  = cfg.obter("painel_ia", "fonte", FONTE_IA)
-        pt     = cfg.obter("painel_ia", "tamanho_fonte", 9)
+        ia  = tema.get("painel_ia", {})
+        pa  = tema.get("painel_arquivos", {})
+        _if = tema.get("interface", {})
+        fundo_cab = tema.get("editor", {}).get(
+            "fundo_calha", ia.get("fundo_cabecalho", "#0d0d0d")
+        )
+        texto_dest = pa.get(
+            "cabecalho_texto",
+            pa.get("texto_destaque", ia.get("texto_destaque", "#4a90d9")),
+        )
+        texto_fraco = pa.get("texto_fraco", ia.get("texto_fraco", "#888888"))
+        texto = pa.get("texto", ia.get("texto", "#e0e0e0"))
+        hover = pa.get("item_hover", _if.get("fundo_item_hover", "#1a1a2e"))
+        sel = pa.get("item_selecionado", _if.get("fundo_item_selecionado", "#264f78"))
 
         self.setStyleSheet(
             "QFrame#painel_ia { background: transparent; border: none; }"
         )
-        self._chat.setStyleSheet("QFrame#painel_chat { border: none; }")
+        self._chat.setStyleSheet(
+            "QFrame#painel_chat { background: transparent; border: none; }"
+        )
 
         from PySide6.QtWidgets import QFrame as _QFrame
         hdr_frame = self.findChild(_QFrame, "hdr_ia")
@@ -1749,15 +1929,47 @@ class PainelIA(_HandlersMixin, _OrquestradorMixin, QFrame):
             hdr_frame.setStyleSheet(f"background:{fundo_cab}; border:none;")
         lbl_titulo = self.findChild(QLabel, "lbl_ia_titulo")
         if lbl_titulo:
-            lbl_titulo.setStyleSheet(f"""
-                color:{texto_dest};
-                font-family:'{fonte}','{FONTE_IA_FALLBACK}';
-                font-size:{pt}pt; font-weight:bold;
-                letter-spacing:1px; background:transparent;
+            lbl_titulo.setStyleSheet(
+                f"color:{texto_dest}; font-size:13px; font-weight:bold; "
+                "background:transparent;"
+            )
+        if hasattr(self, "_lbl_mem"):
+            self._lbl_mem.setStyleSheet(f"""
+                QToolButton, QToolButton:disabled {{
+                    background: transparent;
+                    color: {texto_fraco};
+                    border: none;
+                }}
             """)
-        lbl_mem = self.findChild(QLabel, "lbl_ia_mem")
-        if lbl_mem:
-            lbl_mem.setStyleSheet(f"color:{ia.get('texto_fraco','#888888')}; font-size:{pt}pt; background:transparent;")
+        if hasattr(self, "_lbl_tokens"):
+            self._lbl_tokens.setStyleSheet(f"""
+                QToolButton, QToolButton:disabled {{
+                    background: transparent;
+                    color: {texto_fraco};
+                    border: none;
+                }}
+            """)
+        self._barra_status.setStyleSheet(
+            f"QFrame#barra_status_ia {{ background:{fundo_cab}; border:none; "
+            f"border-top:1px solid {sel}; }}"
+        )
+        self._status_txt.setStyleSheet(
+            f"color:{texto_fraco}; font-size:{IA_FONTE_META}px; background:transparent;"
+        )
+        _btn_style = f"""
+            QToolButton {{
+                background: transparent;
+                color: {texto_fraco};
+                border: none;
+                border-radius: 3px;
+            }}
+            QToolButton:hover {{ background: {hover}; color: {texto}; }}
+            QToolButton:pressed {{ background: {sel}; }}
+        """
+        for acao in getattr(self, "_btns_header", ()):
+            botao = acao[0] if isinstance(acao, tuple) else acao
+            if botao is not None:
+                botao.setStyleSheet(_btn_style)
 
         self._chat.atualizar_tema(tema)
         self._atualizar_icones()    # recria ícones do header com nova cor do tema
@@ -1775,7 +1987,6 @@ class PainelIA(_HandlersMixin, _OrquestradorMixin, QFrame):
             parent=self,
         ):
             return
-        self._contexto_web_pendente = ""
         if self.ia_respondendo:
             self._parar_ia()
         self._mensagens_pendentes.clear()
@@ -1794,62 +2005,65 @@ class PainelIA(_HandlersMixin, _OrquestradorMixin, QFrame):
                 log.erro("painel_ia.py", "_limpar_chat", str(exc))
         self._atualizar_tokens()   # atualiza o contador ⚡ após limpar
 
-    def _abrir_pasta_hen(self):
-        pasta = self._hen.pasta()
-        if pasta and pasta.exists():
-            resultado = (
-                self._host.open_path(str(pasta))
-                if self._host is not None
-                else None
-            )
-            from _NUCLEO_.contratos import CapabilityUnavailable
-
-            if isinstance(resultado, CapabilityUnavailable):
-                self._chat.append_mensagem("sistema", resultado.message)
-
     def _exportar_markdown(self):
         """Exporta o histórico do chat atual como arquivo .md."""
         msgs = [m for m in self.historico_chat if m["role"] != "system"]
         if not msgs:
             self._chat.append_mensagem("sistema", "⚠ Nenhuma mensagem para exportar.")
-
             return
 
         from PySide6.QtWidgets import QFileDialog
         import datetime
-        nome_padrao = f"chat_{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}.md"
+        if getattr(self, "_export_dialog", None) is not None:
+            return
+
+        agora = datetime.datetime.now()
+        nome_padrao = f"chat_{agora.strftime('%Y%m%d_%H%M%S')}.md"
         if self._raiz:
             nome_padrao = str(self._raiz / nome_padrao)
 
-        caminho, _ = QFileDialog.getSaveFileName(
-            self, "Exportar chat como Markdown", nome_padrao, "Markdown (*.md)"
+        dialogo = QFileDialog(
+            self, "Exportar chat como Markdown", nome_padrao
         )
-        if not caminho:
+        dialogo.setOption(QFileDialog.Option.DontUseNativeDialog, True)
+        dialogo.setAcceptMode(QFileDialog.AcceptMode.AcceptSave)
+        dialogo.setFileMode(QFileDialog.FileMode.AnyFile)
+        dialogo.setNameFilter("Markdown (*.md)")
+        dialogo.setDefaultSuffix("md")
+        dialogo.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+        self._export_dialog = dialogo
 
-            return
+        def salvar(caminho):
+            linhas = [
+                "# Chat hen IA\n\n",
+                f"_Exportado em {agora.strftime('%d/%m/%Y %H:%M')}_\n\n",
+                "---\n\n",
+            ]
+            for msg in msgs:
+                role = msg["role"]
+                content = msg.get("content", "")
+                if role == "user":
+                    linhas.append(f"## 🧑 Você\n\n{content}\n\n")
+                elif role == "assistant":
+                    linhas.append(f"## 🤖 IA\n\n{content}\n\n")
+                linhas.append("---\n\n")
 
-        linhas = [
-            f"# Chat hen IA\n\n",
-            f"_Exportado em {datetime.datetime.now().strftime('%d/%m/%Y %H:%M')}_\n\n",
-            "---\n\n",
-        ]
-        for msg in msgs:
-            role = msg["role"]
-            content = msg.get("content", "")
-            if role == "user":
-                linhas.append(f"## 🧑 Você\n\n{content}\n\n")
-            elif role == "assistant":
-                linhas.append(f"## 🤖 IA\n\n{content}\n\n")
-            linhas.append("---\n\n")
+            try:
+                pathlib.Path(caminho).write_text(
+                    "".join(linhas), encoding="utf-8"
+                )
+                nome = pathlib.Path(caminho).name
+                self._chat.append_mensagem("sistema", f"Chat exportado: {nome}")
+                log.ok("painel_ia.py", "_exportar_markdown", f"exportado → {nome}")
+            except Exception as exc:
+                self._chat.append_mensagem("sistema", f"erro ao exportar: {exc}")
+                log.erro("painel_ia.py", "_exportar_markdown", str(exc))
 
-        try:
-            pathlib.Path(caminho).write_text("".join(linhas), encoding="utf-8")
-            nome = pathlib.Path(caminho).name
-            self._chat.append_mensagem("sistema", f"Chat exportado: {nome}")
-            log.ok("painel_ia.py", "_exportar_markdown", f"exportado → {nome}")
-        except Exception as e:
-            self._chat.append_mensagem("sistema", f"erro ao exportar: {e}")
-            log.erro("painel_ia.py", "_exportar_markdown", str(e))
+        dialogo.fileSelected.connect(salvar)
+        dialogo.finished.connect(
+            lambda _resultado: setattr(self, "_export_dialog", None)
+        )
+        dialogo.open()
 
     def _atualizar_tokens(self):
         """Estima tokens no contexto (chars / 4) e atualiza o label no header."""
@@ -1902,7 +2116,7 @@ class PainelIA(_HandlersMixin, _OrquestradorMixin, QFrame):
         _aviso_repeticao = (
             "\n⚠ ATENÇÃO: Este é o mesmo tipo de erro que já ocorreu antes.\n"
             "Siga a seção DIAGNÓSTICO DE ERRO REPETIDO — investigue a causa raiz\n"
-            "antes de propor mais um HEN-PATCH com a mesma abordagem.\n"
+            "antes de repetir a edição com a mesma abordagem.\n"
         ) if _erro_repetido else ""
         partes.append(
             f"Analise o código e a saída acima e responda assim:{_aviso_repeticao}\n"
@@ -1911,8 +2125,9 @@ class PainelIA(_HandlersMixin, _OrquestradorMixin, QFrame):
             f"1. Explique o problema em 1-2 frases simples.\n"
             f"2. Se já tentou corrigir antes sem sucesso, investigue a causa raiz\n"
             f"   (biblioteca com bug, versão errada, etc.) antes de gerar patch.\n"
-            f"3. Gere um HEN-PATCH com a correção (use o nome real: {nome_patch}).\n"
-            f"   Não espere eu pedir — já corrija diretamente.\n"
+            f"3. Corrija diretamente usando as ferramentas de edição disponíveis "
+            f"(arquivo: {nome_patch}). Se o provedor não aceitar ferramentas "
+            f"estruturadas, use HEN-PATCH.\n"
             f"\n"
             f"Se o output for CORRETO (sem erro):\n"
             f"Confirme em 1 frase que está funcionando e explique o que o código fez."
@@ -1921,12 +2136,30 @@ class PainelIA(_HandlersMixin, _OrquestradorMixin, QFrame):
             "role": "user",
             "content": "\n\n".join(partes)
         })
+        self._salvar_historico_disco()
+        self._iniciar_loop_agente()
+        self._reparo_terminal_pendente = contexto_terminal_tem_erro(
+            [{"tipo": "terminal", "conteudo": conteudo}]
+        )
         nome_label = os.path.basename(arquivo_exec) if arquivo_exec else origem
         self._chat.append_mensagem(
             "sistema",
             f"{nome_label} \u2014 {len(conteudo)} chars \u2014 analisando..."
         )
+        self._mensagem_autorizacao_ferramentas = (
+            "corrija o erro do terminal"
+            if contexto_terminal_tem_erro(
+                [{"tipo": "terminal", "conteudo": conteudo}]
+            )
+            else ""
+        )
         # Garante que hen? possa disparar também para runs do terminal
         if not self._ultima_msg_usuario:
-            self._ultima_msg_usuario = f"[run: {nome_label}]"
+            self._ultima_msg_usuario = (
+                "corrija o erro do terminal"
+                if contexto_terminal_tem_erro(
+                    [{"tipo": "terminal", "conteudo": conteudo}]
+                )
+                else f"[run: {nome_label}]"
+            )
         self._iniciar_ia()

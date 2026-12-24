@@ -1,4 +1,4 @@
-# 📁 _MOTORES_.EDITORES/Indexador/consultas.py
+# 📁 _MOTORES_/EDITORES/Indexador/consultas.py
 # -*- coding: utf-8 -*-
 """
 Centraliza todas as consultas ao banco do indexador.

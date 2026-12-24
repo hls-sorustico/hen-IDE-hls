@@ -1,3 +1,4 @@
+# 📁 _NUCLEO_/APP/Boas_Vindas/modelo_templates.py
 """Modelo independente de Qt para a árvore de arquivos dos novos projetos."""
 
 from __future__ import annotations

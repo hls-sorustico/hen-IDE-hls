@@ -1,4 +1,4 @@
-# 📁 _MOTORES_.EDITORES/Outline/item_outline.py
+# 📁 _MOTORES_/EDITORES/Outline/item_outline.py
 # -*- coding: utf-8 -*-
 from PySide6.QtWidgets import QTreeWidgetItem
 

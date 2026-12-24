@@ -1,4 +1,4 @@
-# 📁 COMPARTILHADO_/hen_migrador_venv.py
+# 📁 _MOTORES_/AMBIENTE_python/hen_migrador_venv.py
 # -*- coding: utf-8 -*-
 """
 Migra o .venv do projeto para um novo interpretador Python.
@@ -25,6 +25,11 @@ from PySide6.QtCore    import QThread, Signal, Qt
 from COMPARTILHADO_.THREAD.thread_segura import _ThreadSegura
 from PySide6.QtWidgets import QDialog, QVBoxLayout, QLabel, QTextEdit, QPushButton
 from PySide6.QtGui     import QFont, QColor
+from CONFIGURA_ import (
+    COR_CINZA_TEXTO,
+    COR_SINTAXE_VARIAVEL_ESPECIAL,
+    FONTE_MONO,
+)
 from LOG_.log import log
 from COMPARTILHADO_.processos.processo_sem_console import opcoes_processo_sem_console
 from _NUCLEO_.contratos import CapabilityUnavailable

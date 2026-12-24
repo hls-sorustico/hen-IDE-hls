@@ -1,3 +1,4 @@
+# 📁 _NUCLEO_/APP/sac_host_adapter.py
 """Adapta serviços da MainWindow ao contrato independente do motor SAC."""
 
 from __future__ import annotations

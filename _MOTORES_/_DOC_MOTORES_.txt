@@ -6,10 +6,10 @@ hen IDE — Módulo _MOTORES_
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 # OBJETIVO
-Documenta os motores opcionais da IDE e os componentes do painel lateral.
+Documenta os motores opcionais da IDE e os painéis inferiores.
 Divide-se em duas regiões verticais:
   - Superior: File Tree permanente do núcleo (`_NUCLEO_/FILE_TREE/`)
-  - Inferior: PainelAbasInferior (Git e Executável em abas)
+  - Inferior: PainelAbasInferiores (Git e Dist; Dist contém Executável, Release e APK)
   - Serviço transversal: TRADUTOR (mensagens técnicas em PT-BR)
 
 
@@ -24,22 +24,16 @@ File Tree (`_NUCLEO_/FILE_TREE/`; ver `_DOC_FILETREE_.txt`):
 
 TRADUTOR (`_MOTORES_/TRADUTOR/`):
   - Motor offline sem Qt nem dependências externas.
-  - Ativo por padrão nos perfis; o usuário pode alternar PT-BR/EN na statusbar.
+  - O perfil ou a seleção da JanelaPicker define se fica ativo durante a sessão.
+  - A MainWindow aplica essa seleção no boot; não há alternância na statusbar.
   - Os imports antigos de `COMPARTILHADO_/TRADUZIR/` continuam como shims.
   - A documentação e o inventário ficam em `_MOTORES_/TRADUTOR/`.
 
-PainelAbasInferior (painel_abas_inferior.py):
-  - Hospedar 2 abas com botões customizados (AbaInferiorBotao):
-      Aba 0 — Git         → PainelGitHub
-      Aba 1 — Executável → PainelExecutavel
-  - Renderizar barra de abas com linha de borda inferior via QPainter
-  - Trocar entre abas via QStackedWidget
-  - conectar_painel_arquivos(painel): registra referência ao PainelArquivos
-    para desativar staging ao sair da aba Git (_trocar(indice != 0))
-  - Staging mode: ao trocar para Executável, chama
-    PainelArquivos.sair_modo_staging() automaticamente
-  - Aba Executável grava nome, versão, ícone e arquivo inicial no projeto;
-    emite abrir_executavel_config para abrir o Explorer central
+PainelAbasInferiores (`_NUCLEO_/APP/painel_abas_inferiores.py`):
+  - Hospeda as abas inferiores disponíveis no perfil, incluindo Git e Dist.
+  - A aba Dist agrupa Executável, Release e APK.
+  - Desativar staging do Git ao trocar para outro painel.
+  - Encaminhar sinais dos painéis de configuração para os Explorers centrais.
 
 
 ─────────────────────────────────────────────────────────────────
@@ -49,19 +43,16 @@ PainelAbasInferior (painel_abas_inferior.py):
   File Tree                → implementação em `_NUCLEO_/FILE_TREE/`
                             → composição descrita em `_NUCLEO_/FILE_TREE/_DOC_FILETREE_.txt`
 
-  painel_abas_inferior.py   PainelAbasInferior: container das 2 abas
-                            _BarraAbas: barra de abas com borda inferior
-                            via QPainter + hot-reload de tema
-                            AbaInferiorBotao: botão de aba estilizado
-                            (cantos arredondados, mesmo padrão da BarraTitulo)
-                            conectar_painel_arquivos(painel): liga ao FileTree
-                            para coordenar modo staging
+  painel_abas_inferiores.py Container do núcleo para os painéis inferiores
 
   Git/                      Subpasta — integração Git/GitHub completa
                             (ver _DOC_GIT.txt nesta subpasta)
 
-  painel_EXECUTAVEL.py      PainelEXECUTAVEL: configuração do build por projeto
-                             (ver _MOTORES_.EXECUTAVEL/_DOC_MOTORES_/EXECUTAVEL.txt)
+  TERMINAIS/painel_executavel.py  Configuração do build local
+  TERMINAIS/painel_release.py    Configuração da publicação no GitHub
+  TERMINAIS/painel_apk.py        Painel inicial Android (build futuro)
+  TERMINAIS/painel_dist.py       Agrupa as três opções na aba Dist
+                                  (ver _MOTORES_/DISTRIBUIR/_DOC_DISTRIBUIR_.txt)
 
 
 ─────────────────────────────────────────────────────────────────
@@ -98,7 +89,7 @@ Troca de aba inferior:
     → QStackedWidget.setCurrentIndex(i)
     → botão ativo recebe property("ativa", "true")
      → se indice != 0: PainelArquivos.sair_modo_staging()
-     → índice 1: mostra PainelExecutavel
+     → aba Dist: mostra a opção selecionada de distribuição
 
 Ativação do modo staging (ao clicar botão "Main" no Git):
   GitUIProjeto.abrir_painel_git emitido
@@ -131,11 +122,9 @@ Ativação do modo staging (ao clicar botão "Main" no Git):
     PainelArquivos.sair_modo_staging()          — desativa checkboxes de staging
     PainelArquivos.arquivos_staging_selecionados() → list[str]
 
-    PainelAbasInferior.conectar_painel_arquivos(painel) — liga as duas peças
-    PainelAbasInferior.set_projeto(caminho)     — repassa para todas as abas
-    PainelAbasInferior.set_arquivo_ativo(caminho) — repassa para aba Git
-     PainelAbasInferior.mostrar_executavel()     — abre a aba Executável
-     PainelAbasInferior.abrir_executavel_config(str) — abre o Explorer no centro
+    PainelAbasInferiores.set_projeto(caminho)   — repassa para os painéis
+    PainelAbasInferiores.mostrar_executavel()   — abre Dist > Executável
+    PainelAbasInferiores.abrir_executavel_config(str) — abre o Explorer central
 
 
 # INTEGRAÇÕES
@@ -151,9 +140,8 @@ Ativação do modo staging (ao clicar botão "Main" no Git):
   _MOTORES_/Git/git_ui.py
     - PainelGitHub instanciado na Aba 0 do PainelAbasInferior
 
-  _MOTORES_.EXECUTAVEL.PainelEXECUTAVEL
-     - Implementado em _MOTORES_/painel_EXECUTAVEL.py e instanciado
-       na Aba 1 do PainelAbasInferior
+  _MOTORES_.TERMINAIS.PainelDist
+     - Agrupa os painéis inferiores de Executável, Release e APK
 
   CONFIGURA_.gerenciador_tema
     - tema_global() lido para cores da barra de abas e itens da árvore
@@ -174,7 +162,7 @@ Ativação do modo staging (ao clicar botão "Main" no Git):
 - Clique simples no FileTree em modo staging NUNCA abre arquivo — togla checkbox
 - Clique simples fora de staging NUNCA abre arquivo novo — apenas troca aba
 - Modo staging ativa via abrir_painel_git (botão "Main"), NÃO via troca de aba
-- Modo staging desativa automaticamente ao trocar para aba Executável.
+- Modo staging desativa automaticamente ao trocar da aba Git para Dist.
 - conectar_painel_arquivos() deve ser chamado UMA vez após criar os dois widgets
 - Ícones carregados via cache (_cache_icones) para evitar recarregar
   o mesmo ícone múltiplas vezes

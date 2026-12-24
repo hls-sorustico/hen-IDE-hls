@@ -1,4 +1,4 @@
-# 📁 COMPARTILHADO_/hen_python_picker.py
+# 📁 _MOTORES_/AMBIENTE_python/hen_python_picker.py
 """
 Botão de seleção de interpreter Python para a status bar da hen IDE.
 Exibe o ambiente ativo e abre um popup para trocar — igual ao Zed/VS Code.

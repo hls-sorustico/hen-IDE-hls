@@ -1,4 +1,4 @@
-# _MOTORES_.EDITORES/Mult_Linguas/Base/provider.py
+# 📁 _MOTORES_/EDITORES/Mult_Linguas/Base/provider.py
 from __future__ import annotations
 from PySide6.QtGui import QSyntaxHighlighter, QTextDocument
 

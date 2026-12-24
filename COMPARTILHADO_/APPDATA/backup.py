@@ -1,4 +1,4 @@
-# 📁 COMPARTILHADO_.APPDATA/backup.py
+# 📁 COMPARTILHADO_/APPDATA/backup.py
 """
 COMPARTILHADO_.APPDATA/backup.py
 
@@ -78,13 +78,13 @@ def fazer_backup() -> list[str]:
             shutil.copy2(src, dst)
             criados.append(dst)
         except Exception as e:
-            _log_aviso(f"Falha ao copiar {nome_arquivo}", str(e))
+            log_aviso(f"Falha ao copiar {nome_arquivo}", str(e))
             continue
 
         _rotacionar(pasta_bakup, base, ext)
 
     if criados:
-        _log_ok(f"{len(criados)} backup(s) criado(s) em _conf_bakup/")
+        log_ok(f"{len(criados)} backup(s) criado(s) em _conf_bakup/")
 
     return criados
 
@@ -109,9 +109,9 @@ def _rotacionar(pasta: str, base: str, ext: str) -> None:
             try:
                 os.remove(mais_antigo)
             except Exception as e:
-                _log_aviso(f"Falha ao remover backup antigo: {mais_antigo}", str(e))
+                log_aviso(f"Falha ao remover backup antigo: {mais_antigo}", str(e))
     except Exception as e:
-        _log_aviso("_rotacionar falhou", str(e))
+        log_aviso("_rotacionar falhou", str(e))
 
 # ⚠️  except genérico vazio
 def log_ok(msg: str) -> None:

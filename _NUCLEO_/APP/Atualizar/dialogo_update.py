@@ -1,4 +1,4 @@
-# 📁 COMPARTILHADO_/dialogo_update.py
+# 📁 _NUCLEO_/APP/Atualizar/dialogo_update.py
 """
 Diálogo de atualização da hen IDE.
 

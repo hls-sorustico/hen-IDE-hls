@@ -1,4 +1,4 @@
-# 📁 COMPARTILHADO_\APPDATA\_DOC_APPDATA_.txt
+# 📁 COMPARTILHADO_/APPDATA/_DOC_APPDATA_.txt
 
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -113,7 +113,7 @@ Padrão arquitetural: Singleton Facade.
   │   │                      — antes ficavam soltos direto na raiz)
   │   ├── configurar.json    configurações ativas
   │   ├── atalhos.json       mapeamento de teclas ativo
-  │   ├── nucleo.json        configuração do núcleo ativa
+  │   ├── sac.json           configurações globais do SAC
   │   ├── autocomplete.json  autocomplete ativo
   │   └── perfil.json        perfil/licença do usuário
   ├── _conf_bakup/           backups automáticos das configs globais
@@ -207,15 +207,21 @@ Uso em qualquer módulo:
 Restaurar padrão (menu Configurações → "Restaurar Padrões"):
   restaurar_padroes() em main_window/base.py
   → chama appdata.restaurar_padrao(componente) para cada componente
-    ("tema", "configurar", "atalhos", "nucleo")
+    ("tema", "configurar", "atalhos")
   → "tema" e "configurar" leem CONFIGURA_/defaults/; os demais componentes
     leem seus arquivos de referência em CONFIGURA_/ e copiam sobre o arquivo ativo
-  → configurar.json é copiado de defaults/configurar.json e restaura também
-    a preferência global traducao_ativa
+  → configurar.json é copiado de defaults/configurar.json; a ativação do
+    tradutor continua sendo definida pela seleção de motores no boot
   → único caminho de código para restaurar padrões: o mesmo método
     do facade fica disponível para qualquer chamador futuro
   → o tema selecionado em PASTA_APPDATA/temas/ NÃO é trocado — apenas o
     conteúdo de tema_padrao.json é resetado ao original de fábrica
+
+  Migração do antigo nucleo.json:
+    os valores são mesclados em configuracoes/sac.json sem sobrescrever
+    preferências do SAC já existentes; o arquivo antigo é preservado.
+    O facade também aceita appdata.restaurar_padrao("sac") para repor o
+    padrão de fábrica do arquivo global.
 
 ─────────────────────────────────────────────────────────────────
 # SINAIS / API PÚBLICA

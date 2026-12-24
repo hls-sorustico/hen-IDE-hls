@@ -1,4 +1,4 @@
-# 📁 _MOTORES_.BUSCAS/painel_busca_global.py
+# 📁 _MOTORES_/BUSCAS/painel_busca_global.py
 # coding: utf-8
 """
 PainelBuscaGlobal — widget de resultados de busca no projeto.

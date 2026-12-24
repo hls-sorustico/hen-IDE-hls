@@ -1,4 +1,4 @@
-# 📁 _MOTORES_.EDITORES/Core/EDITORES_acoes.py
+# 📁 _MOTORES_/EDITORES/Core/editor_acoes.py
 """
 _EDITORESAcoesMixin — ações de teclado e manipulação de texto do CodeEDITORES.
 Parte 1 de 3 do split do Editor.
@@ -227,17 +227,6 @@ class _EditorAcoesMixin:
         if key == Qt.Key_L    and ctrl_alt: self.selecionar_todas_ocorrencias();  return
         if key == Qt.Key_P    and ctrl_alt: self.selecionar_proxima_ocorrencia(); return  # IMP-10
         if key == Qt.Key_D    and ctrl:     self.duplicar_linha(); return
-
-        if key == Qt.Key_F and ctrl_shift:
-            cursor = self.textCursor()
-            termo  = cursor.selectedText() if cursor.hasSelection() else ""
-            host = getattr(self, "_editor_host", None)
-            if host is not None:
-                resultado = host.open_search(mode="arquivo", text=termo)
-                if hasattr(resultado, "message"):
-                    host.show_status(resultado.message, 5000)
-
-            return
 
         # ── Fold — teclas +, =, - ────────────────────────────────────────
         # ABNT2: '+' requer Shift, então Ctrl++ chega como Ctrl+Shift ao Qt.

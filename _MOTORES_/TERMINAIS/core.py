@@ -1,4 +1,4 @@
-# 📁 _MOTORES_.TERMINAIS/core.py
+# 📁 _MOTORES_/TERMINAIS/core.py
 from PySide6.QtCore import QProcess
 
 class GerenciadorProcesso:

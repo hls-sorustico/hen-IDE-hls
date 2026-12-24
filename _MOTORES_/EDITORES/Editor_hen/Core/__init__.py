@@ -1,3 +1,4 @@
+# 📁 _MOTORES_/EDITORES/Editor_hen/Core/__init__.py
 """Componentes fundamentais compartilhados pelo Editor Hen."""
 
 from ._blocos_arquivo_hen import (

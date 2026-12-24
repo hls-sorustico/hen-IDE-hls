@@ -1,3 +1,4 @@
+# 📁 COMPARTILHADO_/THREAD/diagnostico_foco_temporario.py
 """Instrumentação temporária para provar reentrância de focusChanged.
 
 Este módulo é deliberadamente separado de diagnostico_workers.py e deve ser

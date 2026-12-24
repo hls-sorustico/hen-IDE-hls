@@ -17,8 +17,12 @@ EstadoHen precisa estar no __globals__ do módulo em runtime.
 """
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+import re
 from LOG_.log import log
 from ..estado import EstadoHen  # import real — obrigatório para o roteador
+from ...cadeia_provedores import executar_cadeia
+from ...ias_Config import provedores_priorizados_com_fallback
+from ..provedor import ProvedorHen
 PROMPT_CRITICO = """\
 Você é o crítico técnico da IDE hen.
 Avalie a resposta abaixo com rigor e sem concessões.
@@ -50,13 +54,28 @@ def critico(state: EstadoHen) -> dict:
     log.info("memoria/nos/critico.py", "critico",
              f"Avaliando resposta ({len(ultima_resposta)} chars)...")
 
+    if _contem_bloco_ferramenta(ultima_resposta):
+        log.ok(
+            "memoria/nos/critico.py",
+            "critico",
+            "Blocos HEN-* detectados — revisão ignorada para preservar execução.",
+        )
+        return {
+            "fase": "revisando",
+            "messages": [AIMessage(content="OK", name="critico")],
+        }
+
     msgs = [
         SystemMessage(content=PROMPT_CRITICO.format(resposta=ultima_resposta)),
         HumanMessage(content="Avalie a resposta acima."),
     ]
 
-    provedor = _pegar_provedor("critico")
-    resultado = provedor.invoke(msgs)
+    resultado = executar_cadeia(
+        "critico",
+        provedores_priorizados_com_fallback("critico"),
+        msgs,
+        lambda cfg, mensagens: ProvedorHen.de_provedor_hen(cfg).invoke(mensagens),
+    )
 
     avaliacao = AIMessage(
         content=resultado.content,
@@ -66,6 +85,17 @@ def critico(state: EstadoHen) -> dict:
            f"Avaliação concluída ({len(resultado.content)} chars)")
 
     return {"fase": "revisando", "messages": [avaliacao]}
+
+
+def _contem_bloco_ferramenta(resposta: str) -> bool:
+    return bool(
+        re.search(
+            r"\bHEN-(?:CRIAR|EDITAR|PATCH|DELETAR|DEL|LER|LISTAR|"
+            r"EXEC|RUN|PWSH|GIT|PIP)\b",
+            resposta,
+            re.IGNORECASE,
+        )
+    )
 
 def deve_criticar(state: EstadoHen) -> str:
     """
@@ -97,20 +127,3 @@ def _ultima_ai(messages: list, nome_preferido: str | None = None) -> str:
             return str(msg.content)
 
     return ""
-
-def _pegar_provedor(papel: str):
-    """Retorna ProvedorHen configurado para o papel; fallback para 'principal'."""
-    from ...ias_Config import provedor_para_papel
-    from ..provedor import ProvedorHen
-    cfgs = provedor_para_papel(papel)
-    if not cfgs:
-        cfgs = provedor_para_papel("principal")
-    if not cfgs:
-
-        raise RuntimeError(
-
-            f"Nenhum provedor configurado para papel '{papel}'. "
-            "Configure um provedor em Configurações → Provedores."
-        )
-
-    return ProvedorHen.de_provedor_hen(cfgs[0])

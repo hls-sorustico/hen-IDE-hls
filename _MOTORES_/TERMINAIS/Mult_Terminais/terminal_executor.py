@@ -1,4 +1,4 @@
-# 📁 _MOTORES_.TERMINAIS/Mult_Terminais/terminal_executor.py
+# 📁 _MOTORES_/TERMINAIS/Mult_Terminais/terminal_executor.py
 """
 ExecutorTerminal — terminal dedicado para linguagens não-Python com can_run=True.
 
@@ -18,6 +18,7 @@ import sys
 from PySide6.QtCore import (
     QProcess,
     QProcessEnvironment,
+    Signal,
     QSize,
     Qt,
     QTimer,
@@ -44,6 +45,7 @@ from PySide6.QtWidgets import (
 from CONFIGURA_ import FONTE_MONO
 from COMPARTILHADO_.UTILITARIOS.icones import icone_tema
 from CONFIGURA_.gerenciador_tema import tema_global
+from _NUCLEO_.APP.terminal_local_url_scanner import TerminalLocalUrlScanner
 # ─────────────────────────────────────────────────────────────────────────────
 # Mapeamento extensão → comando para sobrepor o comando genérico "Shell".
 # .ps1/.psm1 usam o comando configurado em executores.json (powershell).
@@ -84,10 +86,13 @@ class ExecutorTerminal(QWidget):
       4. set_arquivo(novo_arquivo) reutiliza a aba existente.
     """
 
+    url_local_servidor_detectada = Signal(str)
+
     def __init__( self, nome_linguagem: str, arquivo: str = "", parent=None, ) -> None:
         super().__init__(parent)
         self._nome    = nome_linguagem
         self._arquivo = arquivo
+        self._scanner_url_local = TerminalLocalUrlScanner()
 
         # ── QProcess ──────────────────────────────────────────────────────
         self._proc = QProcess(self)
@@ -362,13 +367,16 @@ class ExecutorTerminal(QWidget):
 
     def _ler_stdout(self) -> None:
         data = self._proc.readAllStandardOutput().data().decode("utf-8", errors="replace")
+        self._detectar_urls_local(data)
         self._colorido(data, tema_global().cor("terminal_run.texto_saida", "#e0e0e0"))
 
     def _ler_stderr(self) -> None:
         data = self._proc.readAllStandardError().data().decode("utf-8", errors="replace")
+        self._detectar_urls_local(data)
         self._colorido(f"[ERRO] {data}", tema_global().cor("terminal_run.texto_erro", "#e06c75"))
 
     def _ao_terminar(self, exit_code: int, _) -> None:
+        self._detectar_urls_local("", finalizar=True)
         self._btn_run.setEnabled(True)
         self._btn_stop.setEnabled(False)
         t   = tema_global()
@@ -380,6 +388,15 @@ class ExecutorTerminal(QWidget):
         )
         self._colorido(f"\n{'---' * 30}Concluído com código {exit_code}\n", sep)
         self._colorido(f"[{'OK' if exit_code == 0 else 'FALHA'}]\n", cor)
+
+    def _detectar_urls_local(self, texto: str, *, finalizar: bool = False) -> None:
+        urls = (
+            self._scanner_url_local.flush()
+            if finalizar
+            else self._scanner_url_local.feed(texto)
+        )
+        for url in urls:
+            self.url_local_servidor_detectada.emit(url)
 
     # ══════════════════════════════════════════════════════════════════════
     # Impressão

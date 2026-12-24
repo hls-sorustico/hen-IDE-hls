@@ -1,4 +1,4 @@
-# 📁 _MOTORES_/Git/c__git_ui_projeto/_paineis_status_diff.py
+# 📁 _MOTORES_/GITS/c__git_ui_projeto/_paineis_status_diff.py
 """
 Painéis de Status (arquivos modificados) e Diferenças (diff viewer).
 Compartilha _ESTILO_TREE e _COR_STATUS com os demais painéis.
@@ -164,9 +164,27 @@ class _PainelStatus(QWidget):
 
             return
 
-        arquivos = self._git.arquivos_alterados(caminho)
+        arquivos, resultado_status = self._git.arquivos_alterados_resultado(
+            caminho
+        )
+        if not resultado_status.ok:
+            item = QTreeWidgetItem(
+                [f"  Não consegui verificar o Git: {resultado_status.erro}"]
+            )
+            item.setForeground(0, QColor("#e06c75"))
+            self._arvore.addTopLevelItem(item)
+            self._terminal.erro(resultado_status.erro)
+            return
 
         r_staged = self._git._executar(["diff", "--cached", "--name-status"], caminho)
+        if not r_staged.ok:
+            item = QTreeWidgetItem(
+                [f"  Não consegui verificar o índice: {r_staged.erro}"]
+            )
+            item.setForeground(0, QColor("#e06c75"))
+            self._arvore.addTopLevelItem(item)
+            self._terminal.erro(r_staged.erro)
+            return
         staged_set = set()
         for linha in r_staged.saida.splitlines():
             partes = linha.split("\t")
@@ -470,7 +488,17 @@ class _PainelDiferencas(QWidget):
         if not caminho:
             return
 
-        arquivos = self._git.arquivos_alterados(caminho)
+        arquivos, resultado_status = self._git.arquivos_alterados_resultado(
+            caminho
+        )
+        if not resultado_status.ok:
+            erro = QTreeWidgetItem(
+                [f"  Não consegui verificar o Git: {resultado_status.erro}"]
+            )
+            erro.setForeground(0, QColor("#e06c75"))
+            self._arvore.addTopLevelItem(erro)
+            self._terminal.erro(resultado_status.erro)
+            return
 
         if not arquivos:
             vazio = QTreeWidgetItem(["  Sem alterações"])

@@ -1,3 +1,4 @@
+# 📁 COMPARTILHADO_/ajuda/conteudos/terminal.py
 """Ajuda do painel de terminais e da aba de saída."""
 
 from CONFIGURA_.gerenciador_tema import tema_global

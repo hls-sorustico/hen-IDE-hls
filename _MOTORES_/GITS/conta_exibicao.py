@@ -1,3 +1,4 @@
+# 📁 _MOTORES_/GITS/conta_exibicao.py
 """Formatação simples da conta GitHub apresentada pela interface."""
 
 from urllib.parse import urlparse

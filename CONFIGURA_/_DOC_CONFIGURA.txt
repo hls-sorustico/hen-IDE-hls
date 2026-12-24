@@ -1,4 +1,4 @@
-# 📁 CONFIGURA_/_DOCCONFIGURA_.txt
+# 📁 CONFIGURA_/_DOC_CONFIGURA.txt
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 hen IDE — Módulo CONFIGURA_
@@ -32,7 +32,7 @@ Python — gerenciadores:
   gerenciador_tema.py       carrega thema.json, singleton tema_global()
   gerenciador_atalhos.py    carrega atalhos.json, registra QShortcuts
   gerenciador_configurar.py carrega configurar.json, aplica fontes
-  gerenciador_nucleo.py     lê nucleo.json, acessa seções por chave
+  _MOTORES_/SAC/configuracao.py lê sac.json, mantém preferências globais do SAC
   gerenciador_perfil.py     dono exclusivo de perfil.json (arquivo próprio,
                             fora de configurar.json — ver _DOC_PERFIL.txt):
                             obter_perfil(), obter_nome_usuario(), salvar_perfil(),
@@ -51,8 +51,9 @@ Python — gerenciadores:
                             desregistrar(widget) no ciclo de vida do editor.
   fontes.py                 carrega fontes .ttf de Fontes_hen/
 
-Nota: gerenciador_nucleo.py é apenas o leitor de nucleo.json para o
-Núcleo (_NUCLEO_/). Não é o gerenciador_configurar.py.
+Nota: as preferências globais e as configurações antigas do Núcleo agora
+compartilham sac.json. Se nucleo.json existir em uma instalação antiga, seus
+valores são mesclados sem apagar a origem nem substituir valores atuais do SAC.
 
 Python — explorers visuais (em _MOTORES_.TERMINAIS/):
   thema_explorer.py        painel visual de thema.json           [Sessão 10]
@@ -71,10 +72,8 @@ Python — explorers visuais (em _MOTORES_.TERMINAIS/):
                            (campos de ambiente + linhas de snippet add/remove)
                            Rota: Ctrl+6 → foco no arquivo → aba no terminal
 
-  nucleo_explorer.py       painel visual de nucleo.json
-                           (7 seções: formatador, diagnóstico, índice,
-                            ambiente, ia, documentador, exportar)
-                           Rota: Ctrl+7 → foco no arquivo → aba no terminal
+  sac.json                 configuração global do SAC, aberta no editor com Ctrl+7
+                           Os controles visuais ficam em SAC > Configurações.
 
 Roteamento dos explorers visuais (main_window.py):
   _ao_trocar_aba_editor_json() detecta qual JSON foi ativado e
@@ -86,9 +85,8 @@ JSON editáveis pelo usuário:
   thema.json                cores de toda a interface   (Ctrl+3)
   atalhos.json              atalhos de teclado          (Ctrl+4)
   configurar.json           fonte, tamanho, layout      (Ctrl+5)
-                            inclui a preferência global "traducao_ativa"
   autocomplete.json         snippets e pasta da venv    (Ctrl+6)
-  nucleo.json               núcleo, formatador, IA      (Ctrl+7)
+  sac.json                  SAC, formatador e indexação (Ctrl+7)
 
 Todos os JSONs suportam comentários // — a função _ler_json() do
 __init__.py strip comentários antes de parsear.
@@ -103,7 +101,7 @@ __init__.py strip comentários antes de parsear.
   Ctrl+4  → Atalhos              (abre atalhos.json → AtalhoExplorer)
   Ctrl+5  → Configurações        (abre configurar.json → ConfigurarExplorer)
   Ctrl+6  → Autocomplete         (abre autocomplete.json → AutocompleteExplorer)
-  Ctrl+7  → Núcleo               (abre nucleo.json → NucleoExplorer)
+  Ctrl+7  → SAC                  (abre sac.json)
 
   Constantes correspondentes em __init__.py:
     ATALHO_TAREFAS_PROJETO  = "Ctrl+1"
@@ -112,7 +110,7 @@ __init__.py strip comentários antes de parsear.
     ATALHO_EDITAR_ATALHOS   = "Ctrl+4"
     ATALHO_MOTORES_/editorCONFIG    = "Ctrl+5"
     ATALHO_AUTOCOMPLETE     = "Ctrl+6"
-    ATALHO_NUCLEO           = "Ctrl+7"
+    ATALHO_SAC              = "Ctrl+7"
 
 ─────────────────────────────────────────────────────────────────
 # FLUXO INTERNO
@@ -147,21 +145,12 @@ Acesso ao tema em qualquer módulo:
 
   gerenciador_tema: sem sinais Qt externos.
   Hot-reload é transparente via QFileSystemWatcher interno.
-  O gerenciador de configuração registra listeners de tradução por
-  registrar_ouvinte_traducao(callback).
-
   API PÚBLICA (importada em todos os módulos da IDE):
     tema_global()         → Tema   — acesso centralizado ao thema.json
     config_global()       → dict   — acesso ao configurar.json
     atalhos_global()      → dict   — acesso ao atalhos.json
     autocomplete_global() → dict   — acesso ao autocomplete.json
-    nucleo_global()       → dict   — acesso ao nucleo.json
-
-   GerenciadorConfigurar.traducao_ativa() → bool
-     Retorna a preferência global; configurações antigas usam True.
-
-   GerenciadorConfigurar.definir_traducao_ativa(bool)
-     Persiste o valor no configurar.json ativo e notifica as interfaces.
+    sac_config_global()   → ConfiguracaoSAC — acesso às seções do sac.json
 
   Tema.cor(chave: str, fallback: str) → str
     Lê cor pelo caminho pontilhado (ex: "editor.fundo").
@@ -184,8 +173,8 @@ Consumidores de gerenciador_atalhos:
 Consumidores de gerenciador_configurar:
   editor, terminal, outline, painel_arquivos, painel_ia, painel_git
 
-Consumidores de gerenciador_nucleo:
-  _NUCLEO_/ (indexador, diagnóstico, documentador, exportar)
+Consumidores de sac_config_global:
+  SAC (indexação, formatação, diagnóstico e cabeçalhos configuráveis)
 
 Explorers visuais:
   main_window._ao_trocar_aba_editor_json() → instancia e exibe no terminal_tabs
@@ -199,11 +188,9 @@ Dependências externas:
 # MAPEAMENTO DE SEÇÕES — configurar.json
 ─────────────────────────────────────────────────────────────────
 
-Preferência global fora das seções:
-  "traducao_ativa": true
-    True por padrão. O botão PT-BR/EN na barra de status alterna e persiste
-    o valor. O padrão de fábrica está em defaults/configurar.json e é usado
-    ao restaurar o componente configurar.
+O estado do motor TRADUTOR não é uma preferência de `configurar.json`.
+Perfis e seleção da JanelaPicker são aplicados pela MainWindow no boot;
+configurações antigas com `traducao_ativa` são ignoradas.
 
   Chave JSON         O que controla                   Atributo na janela
   ─────────────────  ───────────────────────────────  ──────────────────

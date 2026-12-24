@@ -1,3 +1,4 @@
+# 📁 CONFIGURA_/preferencia_traducao.py
 """Persistência atômica da preferência global de tradução."""
 
 from __future__ import annotations

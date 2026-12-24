@@ -1,4 +1,4 @@
-# 📁 _MOTORES_.EDITORES/EDITORES/__init__.py
+# 📁 _MOTORES_/EDITORES/Editor/__init__.py
 """
 EDITORES completo — versão final hen.
 Pacote EDITORES/ — CodeEDITORES e helpers extraídos em sub-arquivos.
@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
     QWidget, QHBoxLayout, QPushButton, QToolButton,QLabel
 )
 from PySide6.QtGui     import QFont, QColor, QTextCursor, QPainter
-from PySide6.QtCore    import Signal, QRect, QTimer, QObject, QEvent, Qt, QThread
+from PySide6.QtCore    import Signal, QRect, QTimer, QObject, QEvent, Qt, QThread, QRunnable
 from ..Core.editor_acoes      import _EditorAcoesMixin, _fonte_padrao
 from ..Core.editor_dobramento import _EditorDobramentoMixin
 from ..Core.estado_editor     import EstadoEditor
@@ -34,9 +34,10 @@ from CONFIGURA_ import FONTE_EDITOR, FONTE_EDITOR_PADRAO, FONTE_EDITOR_MIN, FONT
 from CONFIGURA_.gerenciador_tema import tema_global
 from LOG_.log import log
 from COMPARTILHADO_.THREAD.diagnostico_workers import (
-    attach_editor, check_live_without_reference, edit_generation, event,
-    new_task, reference,
+    attach_editor, bind, check_live_without_reference, edit_generation, event,
+    new_task, reference, weak_editor,
 )
+from COMPARTILHADO_.UTILITARIOS.qr_code import abrir_dialogo_qr_code
 from CONFIGURA_.recursos_editor import (
     CODELENS_ATIVO,
     CURSOR_COALESCIDO_ATIVO,
@@ -72,6 +73,52 @@ from ._scroll_bar_fold     import _ScrollBarFold                         # noqa:
 from ._cursor_personalizado import _GerenciadorCursorPersonalizado       # noqa: F401
 
 # ══════════════════════════════════════════════════════════════════════
+# Worker de usages (CodeLens / contadores da calha)
+# ══════════════════════════════════════════════════════════════════════
+
+class _SinaisUsages(QObject):
+    """Sinais do worker de usages (QRunnable não herda de QObject)."""
+
+    concluido = Signal(object)  # dict[int, int]
+
+
+class _RunnableUsages(QRunnable):
+    """Consulta os usos de símbolos em background — não bloqueia a UI."""
+
+    def __init__(self, caminho: str, task: str = "", editor=None,
+                 edit_generation: int = 0, editor_host=None):
+        super().__init__()
+        self.setAutoDelete(True)
+        self._caminho = caminho
+        self._editor_host = editor_host
+        self.signals = _SinaisUsages()
+        self._hen_diag_task = task
+        self._hen_diag_component = "USAGES"
+        self._hen_diag_editor = weak_editor(editor)
+        self._hen_diag_edit_generation = edit_generation
+        bind(self.signals, "USAGES", task, editor, edit_generation)
+
+    def run(self):
+        event("RUN_ENTER", "USAGES", self._hen_diag_task, obj=self.signals,
+              editor=self._hen_diag_editor)
+        usages: dict = {}
+        try:
+            resultado = self._editor_host.usages_for_file(self._caminho)
+            if isinstance(resultado, dict):
+                usages = resultado
+                event("RESULT_EMITTED", "USAGES", self._hen_diag_task,
+                      obj=self.signals, editor=self._hen_diag_editor,
+                      result_count=len(usages))
+        except Exception as exc:
+            log.erro("Editor.py", "_RunnableUsages.run",
+                     "falha ao consultar usages", str(exc))
+        finally:
+            self.signals.concluido.emit(usages)
+            event("RUN_EXIT", "USAGES", self._hen_diag_task,
+                  obj=self.signals, editor=self._hen_diag_editor)
+
+
+# ══════════════════════════════════════════════════════════════════════
 # CodeEditor
 # ══════════════════════════════════════════════════════════════════════
 
@@ -91,6 +138,8 @@ class CodeEditor(_EditorAcoesMixin, _EditorDobramentoMixin, QPlainTextEdit):
     ):
         super().__init__(parent)
 
+        self._encerrando = False
+        self._timers_adiados: set[QTimer] = set()
         self._editor_host = editor_host
         self.file_path:    str | None = None
         self.original_text: str       = ""
@@ -113,6 +162,11 @@ class CodeEditor(_EditorAcoesMixin, _EditorDobramentoMixin, QPlainTextEdit):
         tema_inicial = tema if tema else tema_global().dados()
 
         self._realce        = RealceSintaxePython(self.document(), tema_inicial)
+        try:
+            from _MOTORES_.EDITORES.Mult_Linguas import get_provider as _get_provider
+            self._realce_provider = _get_provider(".py")
+        except Exception:
+            self._realce_provider = None
         self._autocomplete  = GerenciadorAutocomplete(self)
         from ..Autocomplete.quick_fix import PopupQuickFix
         self._popup_quick_fix = PopupQuickFix(self)
@@ -199,11 +253,11 @@ class CodeEditor(_EditorAcoesMixin, _EditorDobramentoMixin, QPlainTextEdit):
         # Debounce 80 ms — updateRequest dispara a cada linha redesenhada
         # (scroll, cursor, Ctrl+A…). Sem debounce, atualizar_e_posicionar()
         # roda dezenas de vezes por segundo e trava o cursor.
-        self._timer_scrollbar_fold = QTimer()
+        self._timer_scrollbar_fold = QTimer(self)
         self._timer_scrollbar_fold.setSingleShot(True)
         self._timer_scrollbar_fold.setInterval(80)
         self._timer_scrollbar_fold.timeout.connect(self._scrollbar_fold.atualizar_e_posicionar)
-        self.updateRequest.connect(lambda *_: self._timer_scrollbar_fold.start())
+        self.updateRequest.connect(self._agendar_scrollbar_fold)
 
         # Debounce 80 ms para checar tooltip/quick-fix de erro.
         # Sem debounce, mouseMoveEvent chamava _checar_tooltip_erro() a cada
@@ -211,13 +265,10 @@ class CodeEditor(_EditorAcoesMixin, _EditorDobramentoMixin, QPlainTextEdit):
         # emitia Signals Qt que re-renderizavam o painel de Saída dezenas de
         # vezes por segundo, afogando o loop de eventos até o app travar.
         self._pos_mouse_tooltip = None
-        self._timer_checar_tooltip = QTimer()
+        self._timer_checar_tooltip = QTimer(self)
         self._timer_checar_tooltip.setSingleShot(True)
         self._timer_checar_tooltip.setInterval(80)
-        self._timer_checar_tooltip.timeout.connect(
-            lambda: self._pos_mouse_tooltip is not None
-                    and self._checar_tooltip_erro(self._pos_mouse_tooltip)
-        )
+        self._timer_checar_tooltip.timeout.connect(self._verificar_tooltip_pendente)
 
         # Regua de diagnosticos — atualiza posicao do cursor em tempo real
         self.cursorPositionChanged.connect(self._regua_erros.update)
@@ -252,7 +303,7 @@ class CodeEditor(_EditorAcoesMixin, _EditorDobramentoMixin, QPlainTextEdit):
         # rehighlightBlock() por cada linha selecionada na UI thread, congelando
         # a IDE ao selecionar arquivos grandes (Ctrl+A, Shift+Click em 300+ linhas).
         # 60ms: agrupa toda a sequência de eventos num único rehighlight ao final.
-        self._timer_selecao_tag = QTimer()
+        self._timer_selecao_tag = QTimer(self)
         self._timer_selecao_tag.setSingleShot(True)
         self._timer_selecao_tag.setInterval(60)
         self._timer_selecao_tag.timeout.connect(self._atualizar_selecao_tag)
@@ -273,7 +324,9 @@ class CodeEditor(_EditorAcoesMixin, _EditorDobramentoMixin, QPlainTextEdit):
         self._selecoes_lint: list = []
         self._signals_lint = None         # _SinaisLint do _RunnableLint ativo
         self._signals_diff_gutter = None  # _SinaisDiffGutter do _RunnableDiffGutter ativo
-        self._timer_lint = QTimer()
+        self._signals_usages = None       # _SinaisUsages do _RunnableUsages ativo
+        self._usages_caminho_pedido = None
+        self._timer_lint = QTimer(self)
         self._timer_lint.setSingleShot(True)
         self._timer_lint.setInterval(800)
         self._timer_lint.timeout.connect(self._lint_rapido)
@@ -293,7 +346,7 @@ class CodeEditor(_EditorAcoesMixin, _EditorDobramentoMixin, QPlainTextEdit):
 
         # IMP-09 — realce de ocorrências da seleção atual (debounced 300 ms)
         self._selecoes_realce: list = []
-        self._timer_realce = QTimer()
+        self._timer_realce = QTimer(self)
         self._timer_realce.setSingleShot(True)
         self._timer_realce.setInterval(300)
         self._timer_realce.timeout.connect(self._realcar_ocorrencias)
@@ -305,7 +358,7 @@ class CodeEditor(_EditorAcoesMixin, _EditorDobramentoMixin, QPlainTextEdit):
         # etc.) e nunca passa o mouse sobre a linha. Debounced pra não
         # abrir/fechar o popup a cada tecla enquanto o cursor está em
         # trânsito. Ctrl+. (ver editor_acoes.py) abre na hora, sem esperar.
-        self._timer_quick_fix_teclado = QTimer()
+        self._timer_quick_fix_teclado = QTimer(self)
         self._timer_quick_fix_teclado.setSingleShot(True)
         self._timer_quick_fix_teclado.setInterval(450)
         self._timer_quick_fix_teclado.timeout.connect(self._checar_quick_fix_por_cursor)
@@ -317,6 +370,8 @@ class CodeEditor(_EditorAcoesMixin, _EditorDobramentoMixin, QPlainTextEdit):
     def _atualizar_linha_cursor_tag(self):
         """Avisa o realce (se for Python) qual linha deve mostrar por
         completo o código das Tags de Comentário (#al:/#al;/#:)."""
+        if self._encerrando:
+            return
         if not LINHA_CURSOR_ATIVA:
             return
         if (
@@ -332,6 +387,98 @@ class CodeEditor(_EditorAcoesMixin, _EditorDobramentoMixin, QPlainTextEdit):
             self._timer_cursor_tag.stop()
             self._cursor_tag_pendente = False
         self._aplicar_linha_cursor_tag()
+
+    def _agendar_scrollbar_fold(self, *_):
+        if not self._encerrando:
+            self._timer_scrollbar_fold.start()
+
+    def _verificar_tooltip_pendente(self):
+        if not self._encerrando and self._pos_mouse_tooltip is not None:
+            self._checar_tooltip_erro(self._pos_mouse_tooltip)
+
+    def _agendar_callback(self, intervalo: int, callback):
+        if self._encerrando:
+            return None
+        timer = QTimer(self)
+        timer.setSingleShot(True)
+        self._timers_adiados.add(timer)
+        timer.timeout.connect(callback)
+        timer.timeout.connect(self._finalizar_timer_adiado)
+        timer.start(intervalo)
+        return timer
+
+    def _finalizar_timer_adiado(self):
+        timer = self.sender()
+        if timer is None:
+            return
+        self._timers_adiados.discard(timer)
+        timer.deleteLater()
+
+    def _parar_timers(self):
+        if self._encerrando:
+            return
+        self._encerrando = True
+
+        conexoes = (
+            (self.updateRequest, self._agendar_scrollbar_fold),
+            (self.selectionChanged, self._timer_selecao_tag.start),
+            (self.textChanged, self._timer_lint.start),
+            (self.cursorPositionChanged, self._timer_realce.start),
+            (self.cursorPositionChanged, self._timer_quick_fix_teclado.start),
+            (self.cursorPositionChanged, self._atualizar_linha_cursor_tag),
+            (self.arquivo_salvo, self._agendar_diff_gutter),
+            (
+                self.verticalScrollBar().valueChanged,
+                self._marcar_rolagem_cursor_tag,
+            ),
+            (
+                self.verticalScrollBar().sliderPressed,
+                self._iniciar_arrasto_slider_cursor_tag,
+            ),
+            (
+                self.verticalScrollBar().sliderReleased,
+                self._finalizar_arrasto_slider_cursor_tag,
+            ),
+        )
+        if hasattr(self, "_timer_selecao_tag_documento"):
+            conexoes += ((
+                self.document().contentsChange,
+                self._agendar_sincronizacao_selecao_tag_apos_documento,
+            ),)
+        for sinal, slot in conexoes:
+            try:
+                sinal.disconnect(slot)
+            except (RuntimeError, TypeError):
+                pass
+
+        nomes_timers = (
+            "_timer_diff_gutter",
+            "_timer_scrollbar_fold",
+            "_timer_checar_tooltip",
+            "_timer_cursor_tag",
+            "_timer_cursor_tag_idle",
+            "_timer_selecao_tag",
+            "_timer_selecao_tag_documento",
+            "_timer_lint",
+            "_timer_realce",
+            "_timer_quick_fix_teclado",
+        )
+        for nome in nomes_timers:
+            timer = getattr(self, nome, None)
+            if timer is not None:
+                try:
+                    timer.stop()
+                except RuntimeError:
+                    pass
+
+        for timer in tuple(self._timers_adiados):
+            try:
+                timer.stop()
+                timer.timeout.disconnect()
+                timer.deleteLater()
+            except RuntimeError:
+                pass
+        self._timers_adiados.clear()
 
     def _cursor_tag_interacao_ativa(self) -> bool:
         return (
@@ -351,6 +498,8 @@ class CodeEditor(_EditorAcoesMixin, _EditorDobramentoMixin, QPlainTextEdit):
         self._aplicar_linha_cursor_tag()
 
     def _marcar_rolagem_cursor_tag(self, *_):
+        if self._encerrando:
+            return
         self._cursor_tag_rolagem_ativa = True
         self._timer_cursor_tag_idle.start()
 
@@ -403,6 +552,8 @@ class CodeEditor(_EditorAcoesMixin, _EditorDobramentoMixin, QPlainTextEdit):
             timer.stop()
 
     def _agendar_sincronizacao_selecao_tag_apos_documento(self, *_):
+        if self._encerrando:
+            return
         timer = getattr(self, "_timer_selecao_tag_documento", None)
         if timer is not None:
             timer.start()
@@ -531,8 +682,13 @@ class CodeEditor(_EditorAcoesMixin, _EditorDobramentoMixin, QPlainTextEdit):
         from CONFIGURA_ import OUTLINE_LARGURA_MIN
         ext = os.path.splitext(caminho)[1].lower()
         provider = get_provider(ext)
-        self._realce.setDocument(None)
-        self._realce = provider.create_highlighter(self.document())
+        # Reaproveita o highlighter quando a linguagem não mudou. Recriá-lo a
+        # cada load_file recompila as regras e realça o documento inteiro.
+        if (provider is not getattr(self, "_realce_provider", None)
+                or self._realce is None):
+            self._realce.setDocument(None)
+            self._realce = provider.create_highlighter(self.document())
+            self._realce_provider = provider
         # Oculta outline para linguagens sem estrutura (outline_mode='none')
         if not hasattr(self, '_outline'):
             return
@@ -564,7 +720,7 @@ class CodeEditor(_EditorAcoesMixin, _EditorDobramentoMixin, QPlainTextEdit):
                 self._corretor = CorretorOrtografico(self, modo_corretor)
             else:
                 self._corretor.trocar_modo(modo_corretor)
-            QTimer.singleShot(1500, self._corretor.verificar_agora)
+            self._agendar_callback(1500, self._corretor.verificar_agora)
         elif self._corretor is not None:
             self._corretor.limpar()
 
@@ -592,6 +748,8 @@ class CodeEditor(_EditorAcoesMixin, _EditorDobramentoMixin, QPlainTextEdit):
             self._erros_lint.clear()
             self._mensagens_erros.clear()
             self._selecoes_lint = []
+            if hasattr(self._realce, "definir_imports_nao_usados"):
+                self._realce.definir_imports_nao_usados([])
             self.setExtraSelections([])
             self._atualizar_gutter_erros()
 
@@ -606,7 +764,14 @@ class CodeEditor(_EditorAcoesMixin, _EditorDobramentoMixin, QPlainTextEdit):
         from PySide6.QtCore import QThreadPool
         _edit = edit_generation(self)
         _task = new_task("LINT", self, _edit)
-        r = _RunnableLint(self.toPlainText(), _task, self, _edit)
+        r = _RunnableLint(
+            self.toPlainText(),
+            _task,
+            self,
+            _edit,
+            caminho_arquivo=self.file_path,
+            raiz_projeto=self._caminho_projeto,
+        )
         reference("REPLACE", "LINT", self, "_signals_lint",
                   before=self._signals_lint, after=r.signals,
                   editor=self, task=_task)
@@ -616,10 +781,15 @@ class CodeEditor(_EditorAcoesMixin, _EditorDobramentoMixin, QPlainTextEdit):
               editor=self)
         QThreadPool.globalInstance().start(r)
 
-    def _aplicar_resultados_lint(self, erros: dict, mensagens: dict):
+    def _aplicar_resultados_lint(
+        self, erros: dict, mensagens: dict,
+        imports_nao_usados: list[tuple[int, int, int]] | None = None,
+    ):
         """Recebe resultados do _ThreadLint e aplica na UI (roda na UI thread)."""
         from PySide6.QtGui import QTextCharFormat, QColor, QTextCursor, QTextFormat
         self._mensagens_erros.update(mensagens)
+        if hasattr(self._realce, "definir_imports_nao_usados"):
+            self._realce.definir_imports_nao_usados(imports_nao_usados or [])
         self._selecoes_lint = []
         for linha, valor in erros.items():
             tipo = valor[0] if isinstance(valor, tuple) else valor
@@ -687,8 +857,14 @@ class CodeEditor(_EditorAcoesMixin, _EditorDobramentoMixin, QPlainTextEdit):
         # editor fecha o popup de import/instalar que estiver aberto. Um
         # clique no próprio botão do popup nunca chega aqui — o popup é uma
         # janela separada e recebe o evento diretamente.
-        if self._popup_quick_fix.isVisible():
-            self._popup_quick_fix.fechar()
+        from shiboken6 import isValid as _cpp_is_valid
+        popup = getattr(self, "_popup_quick_fix", None)
+        try:
+            popup_valido = popup is not None and _cpp_is_valid(popup)
+        except (RuntimeError, TypeError):
+            popup_valido = False
+        if popup_valido and popup.isVisible():
+            popup.fechar()
 
         if self._multi_cursor.ao_click(event):
 
@@ -779,6 +955,7 @@ class CodeEditor(_EditorAcoesMixin, _EditorDobramentoMixin, QPlainTextEdit):
 
     def leaveEvent(self, event):
         self._ir_definicao._limpar_destaque_hover()
+        super().leaveEvent(event)
 
     # ══════════════════════════════════════════════════════════════════════
     # .hen — helpers e ações especiais
@@ -850,12 +1027,11 @@ class CodeEditor(_EditorAcoesMixin, _EditorDobramentoMixin, QPlainTextEdit):
         texto  = cursor.block().text()
         col    = cursor.positionInBlock()
 
-        # URL http(s) — abre no navegador padrão
+        # URL http(s) — encaminha ao NAVEGADOR pelo host do núcleo.
         for m in _re_g.finditer(r'https?://[^\s"\'<>\)\]]+', texto):
             if m.start() <= col <= m.end():
-                from PySide6.QtGui  import QDesktopServices
-                from PySide6.QtCore import QUrl
-                QDesktopServices.openUrl(QUrl(m.group(0)))
+                if self._editor_host is not None:
+                    self._editor_host.open_url(m.group(0))
 
                 return True
 
@@ -903,7 +1079,6 @@ class CodeEditor(_EditorAcoesMixin, _EditorDobramentoMixin, QPlainTextEdit):
                 "O editor foi iniciado sem um host de aplicação.",
             )
         return self._editor_host.open_file(caminho)
-        super().leaveEvent(event)
 
     def _avaliar_e_mostrar_quick_fix(self, linha: int, cursor) -> bool:
         """
@@ -918,10 +1093,20 @@ class CodeEditor(_EditorAcoesMixin, _EditorDobramentoMixin, QPlainTextEdit):
         from PySide6.QtWidgets import QToolTip
         from _MOTORES_.TRADUTOR import traduzir
         from LOG_.log import log as _log
+        from shiboken6 import isValid as _cpp_is_valid
         from ..Autocomplete.quick_fix import (
             extrair_nome_undefined, extrair_modulo_da_linha,
             achar_pip, modulo_em_stdlib, modulo_em_venv,
+            modulo_em_projeto, nome_valido, resolver_import_do_projeto,
+            usado_como_modulo,
         )
+
+        popup = getattr(self, "_popup_quick_fix", None)
+        try:
+            if popup is None or not _cpp_is_valid(popup):
+                return False
+        except (RuntimeError, TypeError):
+            return False
 
         erros = {**self._erros_lint, **self._erros_imports}
         if linha not in erros:
@@ -950,6 +1135,7 @@ class CodeEditor(_EditorAcoesMixin, _EditorDobramentoMixin, QPlainTextEdit):
         pode_instalar = False
 
         eh_import_invalido = linha in self._erros_imports
+        stmt_import = ""
 
         if eh_import_invalido:
             # Linha É um import quebrado → extrai módulo diretamente do texto da linha
@@ -957,22 +1143,53 @@ class CodeEditor(_EditorAcoesMixin, _EditorDobramentoMixin, QPlainTextEdit):
             bloco = self.document().findBlockByNumber(linha - 1)
             texto_linha = bloco.text() if bloco.isValid() else ""
             nome_modulo = extrair_modulo_da_linha(texto_linha)
-            if nome_modulo:
-                msg_traduzida = f"Módulo '{nome_modulo}' não encontrado"
-                if modulo_em_stdlib(nome_modulo) or modulo_em_venv(nome_modulo, proj):
-                    # Módulo existe mas não foi importado (warning de nome)
-                    pode_importar = True
-                else:
-                    # Módulo não instalado na .venv
-                    pode_instalar = True
+            if not nome_modulo or not nome_valido(nome_modulo):
+                return False
+            # O import é válido (stdlib, .venv ou projeto): não é erro de
+            # módulo ausente — evita falso positivo e oferta sem sentido.
+            if (modulo_em_stdlib(nome_modulo)
+                    or modulo_em_venv(nome_modulo, proj)
+                    or modulo_em_projeto(nome_modulo, proj)):
+                return False
+            msg_traduzida = f"Módulo '{nome_modulo}' não encontrado"
+            pode_instalar = True
         else:
             # Erro de lint — tenta extrair nome indefinido do pyflakes
             nome_modulo = extrair_nome_undefined(raw)
-            if nome_modulo:
-                if modulo_em_stdlib(nome_modulo) or modulo_em_venv(nome_modulo, proj):
+            if not nome_modulo or not nome_valido(nome_modulo):
+                return False
+            if modulo_em_stdlib(nome_modulo) or modulo_em_venv(nome_modulo, proj):
+                stmt_import = f"import {nome_modulo}"
+                pode_importar = True
+                msg_traduzida = f"'{nome_modulo}' não está importado"
+            else:
+                # Procura função/classe/módulo com esse nome no projeto
+                # (Indexador primeiro; varredura AST como reserva).
+                indexador = None
+                try:
+                    if self._editor_host is not None:
+                        _idx = self._editor_host.get_indexer()
+                        if not isinstance(_idx, CapabilityUnavailable):
+                            indexador = _idx
+                except Exception:
+                    indexador = None
+                stmt_projeto = resolver_import_do_projeto(
+                    nome_modulo, proj, indexador,
+                    getattr(self, "file_path", None),
+                )
+                if stmt_projeto:
+                    stmt_import = stmt_projeto
                     pode_importar = True
+                    msg_traduzida = f"'{nome_modulo}' não está importado"
                 else:
-                    pode_instalar = True
+                    # Só oferece instalar quando o nome parece um módulo
+                    # (uso com ponto: requests.get(), os.path) — erro de
+                    # digitação numa função (prin, minhs_func) não vira
+                    # oferta de instalar pacote.
+                    bloco = self.document().findBlockByNumber(linha - 1)
+                    texto_linha = bloco.text() if bloco.isValid() else ""
+                    if usado_como_modulo(texto_linha, nome_modulo):
+                        pode_instalar = True
 
         if not (nome_modulo and (pode_importar or pode_instalar)):
             return False
@@ -983,9 +1200,10 @@ class CodeEditor(_EditorAcoesMixin, _EditorDobramentoMixin, QPlainTextEdit):
         pos_global.setY(pos_global.y() + 4)
 
         QToolTip.hideText()
-        self._popup_quick_fix.mostrar(
+        popup.mostrar(
             pos_global, msg_traduzida, nome_modulo,
             pode_importar, pode_instalar, pip_path, linha,
+            stmt_import=stmt_import,
         )
         return True
 
@@ -1006,15 +1224,25 @@ class CodeEditor(_EditorAcoesMixin, _EditorDobramentoMixin, QPlainTextEdit):
         """
         from PySide6.QtWidgets import QToolTip
         from _MOTORES_.TRADUTOR import traduzir
+        from shiboken6 import isValid as _cpp_is_valid
 
-        popup_aberto = self._popup_quick_fix.isVisible()
+        popup = getattr(self, "_popup_quick_fix", None)
+        if popup is None:
+            return
+        try:
+            if not _cpp_is_valid(popup):
+                return
+        except (RuntimeError, TypeError):
+            return
+
+        popup_aberto = popup.isVisible()
 
         # Mouse já está sobre a área do próprio popup (ex.: descendo da linha
         # de erro até o botão Instalar/Importar) → ignora completamente esta
         # chamada.
         if popup_aberto:
             pos_global = self.viewport().mapToGlobal(pos)
-            if self._popup_quick_fix.geometry().contains(pos_global):
+            if popup.geometry().contains(pos_global):
                 return
 
         cursor = self.cursorForPosition(pos)
@@ -1030,7 +1258,7 @@ class CodeEditor(_EditorAcoesMixin, _EditorDobramentoMixin, QPlainTextEdit):
             return
 
         # Popup já visível para esta linha — não reposiciona
-        if popup_aberto and self._popup_quick_fix.linha_atual() == linha:
+        if popup_aberto and popup.linha_atual() == linha:
             return
 
         if self._avaliar_e_mostrar_quick_fix(linha, cursor):
@@ -1045,7 +1273,7 @@ class CodeEditor(_EditorAcoesMixin, _EditorDobramentoMixin, QPlainTextEdit):
             msgs = getattr(self, '_mensagens_erros', {})
             tipo = erros[linha]
             raw  = msgs.get(linha) or ("⚠  Aviso" if tipo == "warning" else "Erro")
-            self._popup_quick_fix.fechar()
+            popup.fechar()
             QToolTip.showText(
                 self.viewport().mapToGlobal(pos),
                 traduzir(raw, contexto="EDITORES/Tooltip"),
@@ -1065,11 +1293,19 @@ class CodeEditor(_EditorAcoesMixin, _EditorDobramentoMixin, QPlainTextEdit):
         """
         from PySide6.QtWidgets import QToolTip
         from _MOTORES_.TRADUTOR import traduzir
+        from shiboken6 import isValid as _cpp_is_valid
 
         if not self.hasFocus():
             return  # cursor "mudou" por causa de outra aba/janela, não do usuário navegando aqui
 
-        popup_aberto = self._popup_quick_fix.isVisible()
+        popup = getattr(self, "_popup_quick_fix", None)
+        try:
+            if popup is None or not _cpp_is_valid(popup):
+                return
+        except (RuntimeError, TypeError):
+            return
+
+        popup_aberto = popup.isVisible()
         cursor = self.textCursor()
         linha  = cursor.blockNumber() + 1
         erros  = {**self._erros_lint, **self._erros_imports}
@@ -1077,7 +1313,7 @@ class CodeEditor(_EditorAcoesMixin, _EditorDobramentoMixin, QPlainTextEdit):
         if linha not in erros:
             return
 
-        if popup_aberto and self._popup_quick_fix.linha_atual() == linha:
+        if popup_aberto and popup.linha_atual() == linha:
             return
 
         if self._avaliar_e_mostrar_quick_fix(linha, cursor):
@@ -1134,6 +1370,7 @@ class CodeEditor(_EditorAcoesMixin, _EditorDobramentoMixin, QPlainTextEdit):
         super().focusOutEvent(event)
 
     def closeEvent(self, event):
+        self._parar_timers()
         self.fechar_diff_inline()
         if self._lens_overlay is not None:
             try:
@@ -1152,6 +1389,7 @@ class CodeEditor(_EditorAcoesMixin, _EditorDobramentoMixin, QPlainTextEdit):
     # thread is still running' no meio do uso normal, sem fechar a IDE.
     def encerrar_threads_bg(self):
         """Para todas as QThreads de fundo deste editor antes da aba fechar."""
+        self._parar_timers()
         self.fechar_diff_inline()
         if self._signals_lint is not None:
             try:
@@ -1174,6 +1412,16 @@ class CodeEditor(_EditorAcoesMixin, _EditorDobramentoMixin, QPlainTextEdit):
                       editor=self,
                       task=getattr(self._signals_diff_gutter, "_hen_diag_task", ""))
             self._signals_diff_gutter = None
+
+        if self._signals_usages is not None:
+            try:
+                self._signals_usages.concluido.disconnect()
+            except RuntimeError:
+                pass
+            reference("ZERO", "USAGES", self, "_signals_usages",
+                      before=self._signals_usages, after=None, editor=self,
+                      task=getattr(self._signals_usages, "_hen_diag_task", ""))
+            self._signals_usages = None
 
         outline = getattr(self, "_outline", None)
         if outline is not None:
@@ -1454,13 +1702,35 @@ class CodeEditor(_EditorAcoesMixin, _EditorDobramentoMixin, QPlainTextEdit):
         if ja_vis:
             # Linha já visível: cancela qualquer scroll que ensureCursorVisible
             # possa ter feito e mantém a posição original.
-            QTimer.singleShot(0, lambda: sb.setValue(val))
+            timer = self._agendar_callback(
+                0, self._restaurar_scroll_posicao_adiada
+            )
+            if timer is not None:
+                timer.setProperty("scroll_valor", val)
         else:
             # Linha fora da tela: centraliza no viewport.
-            def _revelar():
-                alvo = max(0, linha_0 - n_vis // 2)
-                sb.setValue(alvo)
-            QTimer.singleShot(0, _revelar)
+            timer = self._agendar_callback(
+                0, self._restaurar_scroll_posicao_adiada
+            )
+            if timer is not None:
+                timer.setProperty("scroll_linha", linha_0)
+                timer.setProperty("scroll_linhas_visiveis", n_vis)
+
+    def _restaurar_scroll_posicao_adiada(self):
+        if self._encerrando:
+            return
+        timer = self.sender()
+        if timer is None:
+            return
+        barra = self.verticalScrollBar()
+        valor = timer.property("scroll_valor")
+        if valor is not None:
+            barra.setValue(int(valor))
+            return
+        linha = timer.property("scroll_linha")
+        visiveis = timer.property("scroll_linhas_visiveis")
+        if linha is not None and visiveis is not None:
+            barra.setValue(max(0, int(linha) - int(visiveis) // 2))
 
     # ══════════════════════════════════════════════════════════════════
     # Arquivo
@@ -1533,15 +1803,17 @@ class CodeEditor(_EditorAcoesMixin, _EditorDobramentoMixin, QPlainTextEdit):
                 self._barra_status.atualizar_arquivo(caminho)
             if hasattr(self, '_outline'):
                 self._outline.conectar_editor(self)
-            QTimer.singleShot(500, self._atualizar_sticky_scroll)
-            QTimer.singleShot(600, self._atualizar_code_lens)
+            self._agendar_callback(500, self._atualizar_sticky_scroll)
+            self._agendar_callback(600, self._atualizar_code_lens)
             _ext = os.path.splitext(caminho)[1].lower()
             from _MOTORES_.EDITORES.Mult_Linguas import get_provider as _gp, is_registered as _ir
             if (_ir(_ext) and _gp(_ext).autocomplete == 'jedi'
                     and hasattr(self, '_validador_imports')):
-                QTimer.singleShot(900, self._validador_imports.verificar_agora)
+                self._agendar_callback(
+                    900, self._validador_imports.verificar_agora
+                )
             # Restaura estado persistido (BPs, bookmarks, folds) para o novo arquivo
-            QTimer.singleShot(50, self._restaurar_estado_arquivo)
+            self._agendar_callback(50, self._restaurar_estado_arquivo)
             # IMP-01: diff git na calha
             self._agendar_diff_gutter(caminho)
 
@@ -1554,6 +1826,8 @@ class CodeEditor(_EditorAcoesMixin, _EditorDobramentoMixin, QPlainTextEdit):
 
     def _agendar_diff_gutter(self, caminho: str = None):
         """Agrupa salvamentos/aberturas próximos em uma única consulta Git."""
+        if self._encerrando:
+            return
         self._diff_gutter_pending_path = caminho
         self._timer_diff_gutter.start()
 
@@ -1830,6 +2104,24 @@ class CodeEditor(_EditorAcoesMixin, _EditorDobramentoMixin, QPlainTextEdit):
             _settings.setValue("ultima_pasta_salvar_editor", os.path.dirname(caminho))
 
         # Captura conteudo na UI thread — toPlainText() nao e thread-safe
+        if self.file_path is None and self._editor_host is not None:
+            preparar_cabecalho = getattr(
+                self._editor_host, "preparar_cabecalho_novo_arquivo", None
+            )
+            if callable(preparar_cabecalho):
+                resultado = preparar_cabecalho(caminho, self.toPlainText())
+                if isinstance(resultado, CapabilityUnavailable):
+                    informar = getattr(self._editor_host, "show_status", None)
+                    if callable(informar):
+                        informar(resultado.message, 5000)
+                elif isinstance(resultado, tuple):
+                    posicao, texto_cabecalho = resultado
+                    cursor_original = self.textCursor()
+                    cursor_cabecalho = QTextCursor(self.document())
+                    cursor_cabecalho.setPosition(posicao)
+                    cursor_cabecalho.insertText(texto_cabecalho)
+                    self.setTextCursor(cursor_original)
+
         conteudo = self.toPlainText()
         if sincrono:
             try:
@@ -1847,7 +2139,7 @@ class CodeEditor(_EditorAcoesMixin, _EditorDobramentoMixin, QPlainTextEdit):
         self._salvar_estado_arquivo()     # persiste BPs/bookmarks/folds
 
         if sincrono:
-            QTimer.singleShot(500, lambda: setattr(self, '_salvando_internamente', False))
+            self._agendar_callback(500, self._liberar_salvando_internamente)
             return True
 
         # Escrita em daemon thread — nao bloqueia a UI thread
@@ -1862,13 +2154,16 @@ class CodeEditor(_EditorAcoesMixin, _EditorDobramentoMixin, QPlainTextEdit):
         t = threading.Thread(target=_gravar, daemon=True)
         t.start()
         # Mantem flag True ate watcher processar o evento de mudanca do arquivo
-        QTimer.singleShot(500, lambda: setattr(self, '_salvando_internamente', False))
+        self._agendar_callback(500, self._liberar_salvando_internamente)
 
         return True
 
+    def _liberar_salvando_internamente(self):
+        self._salvando_internamente = False
+
     # ⚠️  except genérico vazio
     def _atualizar_code_lens(self):
-        """Atualiza usages pelo contrato do host, sem percorrer a árvore Qt."""
+        """Lança a consulta de usages do arquivo em background."""
         if not CODELENS_ATIVO:
             return
         caminho = getattr(self, "file_path", None)
@@ -1882,9 +2177,45 @@ class CodeEditor(_EditorAcoesMixin, _EditorDobramentoMixin, QPlainTextEdit):
                 "O editor foi iniciado sem um host com indexador.",
             )
 
-        usages = self._editor_host.usages_for_file(caminho)
-        if isinstance(usages, CapabilityUnavailable):
-            return usages
+        # Descarta o resultado do worker anterior (ele termina por conta no pool).
+        if self._signals_usages is not None:
+            try:
+                self._signals_usages.concluido.disconnect()
+            except RuntimeError:
+                pass
+            reference("ZERO", "USAGES", self, "_signals_usages",
+                      before=self._signals_usages, after=None, editor=self,
+                      task=getattr(self._signals_usages, "_hen_diag_task", ""))
+            self._signals_usages = None
+
+        self._usages_caminho_pedido = caminho
+        from PySide6.QtCore import QThreadPool
+        _edit = edit_generation(self)
+        _task = new_task("USAGES", self, _edit)
+        r = _RunnableUsages(
+            caminho, _task, self, _edit, editor_host=self._editor_host
+        )
+        reference("REPLACE", "USAGES", self, "_signals_usages",
+                  before=self._signals_usages, after=r.signals,
+                  editor=self, task=_task)
+        self._signals_usages = r.signals
+        self._signals_usages.concluido.connect(self._aplicar_usages)
+        event("START_REQUESTED", "USAGES", _task, obj=r.signals, editor=self)
+        QThreadPool.globalInstance().start(r)
+
+    def _aplicar_usages(self, usages):
+        """Aplica os usos vindos do worker (roda na thread da UI)."""
+        if not isinstance(usages, dict):
+            return
+        caminho = getattr(self, "file_path", None)
+        pedido = getattr(self, "_usages_caminho_pedido", None)
+        try:
+            if (pedido and caminho
+                    and os.path.normcase(os.path.abspath(pedido))
+                    != os.path.normcase(os.path.abspath(caminho))):
+                return  # resultado de outro arquivo (preview trocou entretanto)
+        except (OSError, TypeError):
+            pass
         self.area_numeros.atualizar_usages(usages)
 
     def _atualizar_sticky_scroll(self):
@@ -1989,6 +2320,13 @@ class CodeEditor(_EditorAcoesMixin, _EditorDobramentoMixin, QPlainTextEdit):
             ("Copiar",                "mdi.content-copy",            self.copy),
             ("Colar",                 "mdi.content-paste",           self.paste),
             ("Deletar",               "mdi.delete-outline",          cur.removeSelectedText),
+            None,
+            (
+                "Criar QR Code",
+                "mdi.qrcode",
+                lambda _checked=False, texto=cur.selectedText():
+                    abrir_dialogo_qr_code(self, texto),
+            ),
             None,
             ("Selecionar Tudo",       "mdi.select-all",              self.selectAll),
             None,

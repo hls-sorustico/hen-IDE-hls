@@ -1,23 +1,34 @@
-# 📁 _MOTORES_/FileTree/painel.py
+# 📁 _NUCLEO_/FILE_TREE/painel.py
 """
 PainelArquivos — widget principal da árvore de arquivos do projeto.
 """
 
+import html
 import os
 import shutil
 import subprocess
+from pathlib import Path
 
 from PySide6.QtCore import (
     QDir,
     QEvent,
     QModelIndex,
+    QSettings,
     QSize,
     Qt,
     QThread,
     QTimer,
     Signal,
 )
-from PySide6.QtGui import QBrush, QColor, QGuiApplication, QKeySequence, QLinearGradient, QPainter
+from PySide6.QtGui import (
+    QBrush,
+    QColor,
+    QCursor,
+    QGuiApplication,
+    QKeySequence,
+    QLinearGradient,
+    QPainter,
+)
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QFileDialog,
@@ -26,6 +37,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QPushButton,
+    QToolTip,
     QTreeView,
     QVBoxLayout,
     QWidget,
@@ -33,7 +45,7 @@ from PySide6.QtWidgets import (
 from COMPARTILHADO_.processos.processo_sem_console import opcoes_processo_sem_console
 
 import CONFIGURA_ as _CFG
-from CONFIGURA_ import PACKS_ICONES
+from CONFIGURA_ import PACKS_ICONES, _TOOLTIP_GIT
 from CONFIGURA_.gerenciador_tema import tema_global
 from COMPARTILHADO_.UTILITARIOS.hen_context_menu import henContextMenu
 from COMPARTILHADO_.UTILITARIOS.icones import icone_tema
@@ -42,12 +54,50 @@ from COMPARTILHADO_.ajuda.conteudos import filetree as _ajuda_filetree
 
 from ._auxiliares import MenuRecenteProjeto, _cache_icones, _estilo_btn_icone
 from ._modelo import _ArvoreArquivos, _DelegateGit, _IconProvider, _ProxyOrdem
-from ._workers import _WorkerGit, _WorkerTamanhoPasta
+from ._tooltip_pastas import CacheTooltipPastas, formatar_resumo_pasta
+from ._workers import _WorkerGit, _WorkerTamanhoPasta, _WorkerTooltipPasta
 from _NUCLEO_.contratos import FileTreeHost
 
 
 # Mantém vivas as threads e workers mesmo depois da destruição do painel.
 _THREADS_GIT_EM_EXECUCAO: list[tuple[QThread, _WorkerGit]] = []
+_THREADS_TAMANHO_EM_EXECUCAO: list[tuple[QThread, _WorkerTamanhoPasta]] = []
+_THREADS_TOOLTIP_EM_EXECUCAO: list[tuple[QThread, _WorkerTooltipPasta]] = []
+_CHAVE_GUIAS_ARVORE = "filetree/indicacao_arquivos_raiz"
+
+
+def _reter_thread_tamanho(
+    thread: QThread,
+    worker: _WorkerTamanhoPasta,
+) -> None:
+    if not any(item[0] is thread for item in _THREADS_TAMANHO_EM_EXECUCAO):
+        _THREADS_TAMANHO_EM_EXECUCAO.append((thread, worker))
+
+
+def _liberar_thread_tamanho(thread: QThread) -> None:
+    _THREADS_TAMANHO_EM_EXECUCAO[:] = [
+        item for item in _THREADS_TAMANHO_EM_EXECUCAO if item[0] is not thread
+    ]
+
+
+def _reter_thread_tooltip(thread: QThread, worker: _WorkerTooltipPasta) -> None:
+    if not any(item[0] is thread for item in _THREADS_TOOLTIP_EM_EXECUCAO):
+        _THREADS_TOOLTIP_EM_EXECUCAO.append((thread, worker))
+
+
+def _liberar_thread_tooltip(thread: QThread) -> None:
+    _THREADS_TOOLTIP_EM_EXECUCAO[:] = [
+        item for item in _THREADS_TOOLTIP_EM_EXECUCAO if item[0] is not thread
+    ]
+
+
+def _solicitar_parada_tooltip(thread: QThread) -> None:
+    try:
+        if thread.isRunning():
+            thread.requestInterruption()
+            thread.quit()
+    except RuntimeError:
+        pass
 
 
 def _reter_thread_git(
@@ -106,6 +156,7 @@ class PainelArquivos(QWidget):
         )
         self._tema            = tema or tema_global().dados()
         self._caminho_atual   = ""
+        self._mostrar_trilhas_arvore = self._carregar_preferencia_guias_arvore()
         self._status_git: dict = {}
         self._thread: QThread | None = None
         self._worker: _WorkerGit | None = None
@@ -118,6 +169,17 @@ class PainelArquivos(QWidget):
         self._thread_tamanho: QThread | None = None
         self._worker_tamanho: _WorkerTamanhoPasta | None = None
         self._threads_tamanho_antigas: list = []  # threads de projeto anterior ainda drenando
+        self._cache_tooltip_pastas = CacheTooltipPastas(ttl=20.0)
+        self._geracao_tooltip_pastas = 0
+        self._threads_tooltip_pastas: dict[
+            tuple[int, str], tuple[QThread, _WorkerTooltipPasta]
+        ] = {}
+        self._threads_tooltip_retidas: list[tuple[QThread, _WorkerTooltipPasta]] = []
+        self._tooltip_pendente: tuple[str, int] | None = None
+        self._timer_tooltip_pasta = QTimer(self)
+        self._timer_tooltip_pasta.setSingleShot(True)
+        self._timer_tooltip_pasta.setInterval(180)
+        self._timer_tooltip_pasta.timeout.connect(self._iniciar_calculo_tooltip_pasta)
         self._clipboard_caminhos: list[str] = []
         self._clipboard_recortar: bool = False
         self._historico: list = []
@@ -135,6 +197,13 @@ class PainelArquivos(QWidget):
             lambda *_args, retidas=threads_retidas: [
                 _solicitar_parada_thread_git(thread, worker)
                 for thread, worker in tuple(retidas)
+            ]
+        )
+        threads_tooltip_retidas = self._threads_tooltip_retidas
+        self.destroyed.connect(
+            lambda *_args, retidas=threads_tooltip_retidas: [
+                _solicitar_parada_tooltip(thread)
+                for thread, _worker in tuple(retidas)
             ]
         )
 
@@ -180,6 +249,21 @@ class PainelArquivos(QWidget):
         self._btn_colapsar.setToolTip("Colapsar tudo")
         self._btn_colapsar.setStyleSheet(_estilo_btn_icone())
 
+        self._btn_guias_arvore = QPushButton()
+        self._btn_guias_arvore.setFixedSize(20, 20)
+        self._btn_guias_arvore.setIcon(icone_tema("mdi.file-tree"))
+        self._btn_guias_arvore.setIconSize(QSize(13, 13))
+        self._btn_guias_arvore.setCheckable(True)
+        self._btn_guias_arvore.setChecked(self._mostrar_trilhas_arvore)
+        self._btn_guias_arvore.setAccessibleName(
+            "Guias hierárquicas da FileTree"
+        )
+        self._btn_guias_arvore.toggled.connect(
+            self._ao_alterar_guias_arvore
+        )
+        self._atualizar_tooltip_guias_arvore()
+        self._btn_guias_arvore.setStyleSheet(_estilo_btn_icone())
+
         self._btn_filtrar = QPushButton()
         self._btn_filtrar.setFixedSize(20, 20)
         self._btn_filtrar.setIcon(icone_tema("mdi.eye-off-outline"))
@@ -216,6 +300,7 @@ class PainelArquivos(QWidget):
         barra_acoes.addWidget(self._btn_ajuda)
         barra_acoes.addWidget(self._btn_expandir)
         barra_acoes.addWidget(self._btn_colapsar)
+        barra_acoes.addWidget(self._btn_guias_arvore)
         barra_acoes.addWidget(self._btn_filtrar)
         barra_acoes.addWidget(self._btn_limpar_patch)
         barra_acoes.addWidget(self._btn_marcar_tudo)
@@ -234,6 +319,7 @@ class PainelArquivos(QWidget):
 
         # ─── Tree ───
         self._tree = _ArvoreArquivos()
+        self._tree.set_trilhas_visiveis(self._mostrar_trilhas_arvore)
         self._tree.setModel(self._proxy)
         self._tree.setIconSize(QSize(16, 16))
         self._tree.hideColumn(1)
@@ -242,7 +328,7 @@ class PainelArquivos(QWidget):
         self._tree.setRootIndex(self._proxy.mapFromSource(self._model.index("")))
         self._tree.setHeaderHidden(True)
         self._tree.setAnimated(True)
-        self._tree.setIndentation(16)
+        self._tree.setIndentation(12)
         self._tree.setRootIsDecorated(True)
         self._tree.setColumnWidth(0, 200)
         self._tree.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -267,6 +353,7 @@ class PainelArquivos(QWidget):
             self._staging_checks,
             parent=self._tree,
         )
+        self._delegate.set_tooltip_pasta_handler(self._solicitar_tooltip_pasta)
         self._tree.setItemDelegate(self._delegate)
         self._proxy.sort(0, Qt.AscendingOrder)
 
@@ -329,6 +416,7 @@ class PainelArquivos(QWidget):
         for botao in (
             self._btn_expandir,
             self._btn_colapsar,
+            self._btn_guias_arvore,
             self._btn_limpar_patch,
         ):
             botao.setStyleSheet(_estilo_btn_icone())
@@ -336,9 +424,183 @@ class PainelArquivos(QWidget):
         for botao in (self._btn_marcar_tudo, self._btn_desmarcar_tudo):
             botao.setStyleSheet(self._estilo_botao_staging())
 
+    @staticmethod
+    def _carregar_preferencia_guias_arvore() -> bool:
+        configuracoes = QSettings("hen", "hen_IDE")
+        configuracoes.sync()
+        if configuracoes.status() != QSettings.Status.NoError:
+            from LOG_.log import log
+
+            log.aviso(
+                "painel.py",
+                "_carregar_preferencia_guias_arvore",
+                "não foi possível ler a preferência; usando o padrão visível",
+            )
+            return True
+        return bool(
+            configuracoes.value(_CHAVE_GUIAS_ARVORE, True, type=bool)
+        )
+
+    def _atualizar_tooltip_guias_arvore(self) -> None:
+        mostrar = self._btn_guias_arvore.isChecked()
+        acao = "Ocultar" if mostrar else "Mostrar"
+        self._btn_guias_arvore.setToolTip(
+            f"{acao} as linhas-guia de hierarquia da FileTree"
+        )
+
+    def _ao_alterar_guias_arvore(self, mostrar: bool) -> None:
+        self._mostrar_trilhas_arvore = bool(mostrar)
+        self._tree.set_trilhas_visiveis(self._mostrar_trilhas_arvore)
+        self._atualizar_tooltip_guias_arvore()
+
+        configuracoes = QSettings("hen", "hen_IDE")
+        configuracoes.setValue(
+            _CHAVE_GUIAS_ARVORE, self._mostrar_trilhas_arvore
+        )
+        configuracoes.sync()
+        if configuracoes.status() != QSettings.Status.NoError:
+            from LOG_.log import log
+
+            log.erro(
+                "painel.py",
+                "_ao_alterar_guias_arvore",
+                "não foi possível salvar a preferência da FileTree",
+            )
+            janela = self.window()
+            obter_barra = getattr(janela, "statusBar", None)
+            if callable(obter_barra):
+                obter_barra().showMessage(
+                    "Não foi possível salvar a preferência da FileTree.", 5000
+                )
+
     # ──────────────────────────────────────────────────────────────────
     # Eventos / filtros
     # ──────────────────────────────────────────────────────────────────
+
+    @staticmethod
+    def _formatar_tamanho_tooltip(tamanho: int) -> str:
+        valor = float(tamanho)
+        for unidade in ("B", "KB", "MB", "GB", "TB"):
+            if valor < 1024 or unidade == "TB":
+                return f"{valor:.1f} {unidade}" if unidade != "B" else f"{int(valor)} B"
+            valor /= 1024
+        return f"{valor:.1f} TB"
+
+    def _cursor_sobre_pasta(self, caminho: str) -> bool:
+        ponto = self._tree.viewport().mapFromGlobal(QCursor.pos())
+        indice = self._tree.indexAt(ponto)
+        atual = self._tree._caminho_indice(indice)
+        return bool(
+            atual
+            and os.path.normcase(os.path.abspath(atual))
+            == os.path.normcase(os.path.abspath(caminho))
+        )
+
+    def _mostrar_tooltip_pasta(
+        self,
+        pos,
+        view,
+        status: str | None,
+        resumo: str | None = None,
+    ) -> None:
+        partes = []
+        if status:
+            texto_status = _TOOLTIP_GIT.get(status, status)
+            partes.append(f"<b>{html.escape(texto_status)}</b>")
+        if resumo is None:
+            partes.append("<b>Resumo da pasta</b><br>Calculando…")
+        else:
+            partes.append(f"<b>Resumo da pasta</b><br>{resumo}")
+        QToolTip.showText(pos, "<br><br>".join(partes), view)
+
+    def _solicitar_tooltip_pasta(self, caminho: str, pos, view, status: str | None):
+        chave = os.path.normcase(os.path.abspath(caminho))
+        geracao = self._geracao_tooltip_pastas
+        resultado = self._cache_tooltip_pastas.obter(chave)
+        self._mostrar_tooltip_pasta(pos, view, status, resultado)
+        if resultado is not None or (geracao, chave) in self._threads_tooltip_pastas:
+            return
+        if (
+            self._tooltip_pendente == (chave, geracao)
+            and self._timer_tooltip_pasta.isActive()
+        ):
+            return
+        self._tooltip_pendente = (chave, geracao)
+        self._timer_tooltip_pasta.start()
+
+    def _iniciar_calculo_tooltip_pasta(self):
+        pendente = self._tooltip_pendente
+        self._tooltip_pendente = None
+        if pendente is None:
+            return
+        caminho, geracao = pendente
+        chave_thread = (geracao, caminho)
+        if (
+            geracao != self._geracao_tooltip_pastas
+            or not self._cursor_sobre_pasta(caminho)
+            or chave_thread in self._threads_tooltip_pastas
+        ):
+            return
+
+        thread = QThread()
+        thread.setObjectName("FileTreeFolderTooltip")
+        worker = _WorkerTooltipPasta(caminho, geracao)
+        worker.moveToThread(thread)
+        thread.started.connect(worker.rodar)
+        worker.concluido.connect(self._ao_receber_tooltip_pasta)
+        worker.finalizado.connect(
+            thread.quit,
+            Qt.ConnectionType.DirectConnection,
+        )
+        thread.finished.connect(worker.deleteLater)
+        thread.finished.connect(self._ao_finalizar_thread_tooltip)
+        thread.finished.connect(
+            lambda *_args, tp=thread: _liberar_thread_tooltip(tp)
+        )
+        thread.finished.connect(thread.deleteLater)
+        self._threads_tooltip_pastas[chave_thread] = (thread, worker)
+        self._threads_tooltip_retidas.append((thread, worker))
+        _reter_thread_tooltip(thread, worker)
+        thread.start()
+
+    def _ao_receber_tooltip_pasta(self, caminho: str, resultado: dict, geracao: int):
+        if geracao != self._geracao_tooltip_pastas:
+            return
+        resumo = formatar_resumo_pasta(
+            resultado,
+            self._formatar_tamanho_tooltip,
+        )
+        self._cache_tooltip_pastas.guardar(caminho, resumo)
+        if not self._cursor_sobre_pasta(caminho):
+            return
+        chave = caminho.replace("\\", "/").lower()
+        status = self._status_git.get(chave)
+        self._mostrar_tooltip_pasta(
+            QCursor.pos(), self._tree, status, resumo
+        )
+
+    def _ao_finalizar_thread_tooltip(self):
+        try:
+            thread = self.sender()
+        except RuntimeError:
+            thread = None
+        if thread is None:
+            return
+        for chave, (thread_ativa, _worker) in tuple(self._threads_tooltip_pastas.items()):
+            if thread_ativa is thread:
+                self._threads_tooltip_pastas.pop(chave, None)
+        self._threads_tooltip_retidas[:] = [
+            par for par in self._threads_tooltip_retidas if par[0] is not thread
+        ]
+        _liberar_thread_tooltip(thread)
+
+    def _invalidar_cache_tooltip_pastas(self) -> None:
+        self._cache_tooltip_pastas.invalidar()
+        self._geracao_tooltip_pastas += 1
+        self._timer_tooltip_pasta.stop()
+        self._tooltip_pendente = None
+        for thread, _worker in tuple(self._threads_tooltip_pastas.values()):
+            _solicitar_parada_tooltip(thread)
 
     def _atualizar_estado_pasta_icone(self, indice, aberta: bool) -> None:
         indice_fonte = self._proxy.mapToSource(indice)
@@ -429,58 +691,10 @@ class PainelArquivos(QWidget):
             key = event.key()
             mod = event.modifiers()
 
-            if key == Qt.Key.Key_Delete and caminho:
-                self._apagar_selecionados()
-                return True
-
-            if key == Qt.Key.Key_F2 and caminho:
+            # F2 → renomear inline (tecla nativa da árvore; não está no JSON).
+            # Os demais atalhos vêm do atalhos.json via GerenciadorAtalhos.
+            if key == Qt.Key.Key_F2 and caminho and not mod:
                 self._renomear(caminho)
-                return True
-
-            if mod == Qt.KeyboardModifier.ControlModifier and key == Qt.Key.Key_R and caminho:
-                self._renomear(caminho)
-                return True
-
-            # Shift+F1 → novo arquivo | Shift+F2 → nova pasta | Shift+F3 → renomear
-            if mod == Qt.KeyboardModifier.ShiftModifier:
-                pasta_ctx = (
-                    os.path.dirname(caminho) if caminho and os.path.isfile(caminho)
-                    else (caminho or self._caminho_atual)
-                )
-                if key == Qt.Key.Key_F1 and self._caminho_atual:
-                    self._criar_arquivo(pasta_ctx)
-                    return True
-                if key == Qt.Key.Key_F2 and self._caminho_atual:
-                    self._criar_pasta(pasta_ctx)
-                    return True
-
-            if mod == Qt.KeyboardModifier.ControlModifier and key == Qt.Key.Key_C and caminho:
-                self._copiar(caminho)
-                return True
-
-            if mod == Qt.KeyboardModifier.ControlModifier and key == Qt.Key.Key_X and caminho:
-                self._recortar(caminho)
-                return True
-
-            if mod == Qt.KeyboardModifier.ControlModifier and key == Qt.Key.Key_V and self._clipboard_caminhos:
-                self._colar()
-                return True
-
-            # Enter -> abre em edicao | Space -> abre em preview
-            if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-                if caminho:
-                    if os.path.isfile(caminho):
-                        self._notificar_arquivo_aberto(caminho)
-                    elif os.path.isdir(caminho):
-                        if self._tree.isExpanded(indice):
-                            self._tree.collapse(indice)
-                        else:
-                            self._tree.expand(indice)
-                return True
-
-            if key == Qt.Key.Key_Space:
-                if caminho and os.path.isfile(caminho):
-                    self.arquivo_clicado_simples.emit(caminho)
                 return True
 
             # Seta direita -> expande pasta / entra no primeiro filho
@@ -674,19 +888,29 @@ class PainelArquivos(QWidget):
             antes_de="Nova Pasta",
         )
 
-        _atalhos_menu = {
-            "Novo Arquivo":  "Shift+F1",
-            "Nova Pasta":    "Shift+F2",
-            "Copiar":        "Ctrl+C",
-            "Recortar":      "Ctrl+X",
-            "Colar":         "Ctrl+V",
-            "Renomear":      "Ctrl+R",
-            "Apagar":        "Del",
-        }
-        for _nome, _seq in _atalhos_menu.items():
+        from CONFIGURA_.gerenciador_atalhos import GerenciadorAtalhos
+        _gerenciador = GerenciadorAtalhos.instancia_atual()
+        _atalhos_menu = (
+            ("Novo Arquivo", "filetree::NovoArquivo"),
+            ("Nova Pasta", "filetree::NovaPasta"),
+            ("Copiar", "filetree::Copiar"),
+            ("Recortar", "filetree::Recortar"),
+            ("Colar", "filetree::Colar"),
+            ("Renomear", "filetree::Renomear"),
+            ("Apagar", "filetree::Apagar"),
+            ("Desfazer", "filetree::Desfazer"),
+        )
+        for _nome, _acao_id in _atalhos_menu:
             _a = menu.acao(_nome)
-            if _a:
-                _a.setShortcut(QKeySequence(_seq))
+            if not _a:
+                continue
+            _tecla = (
+                _gerenciador.tecla_da_acao(_acao_id, "")
+                if _gerenciador is not None
+                else ""
+            )
+            if _tecla:
+                _a.setShortcut(QKeySequence(_tecla))
                 _a.setShortcutVisibleInContextMenu(True)
 
         if not indice.isValid():
@@ -748,12 +972,14 @@ class PainelArquivos(QWidget):
                       f"<b>{nome_final}</b> já existe nessa pasta.",
                       parent=self)
             return
-        ext = os.path.splitext(nome_final)[1].lower()
         try:
-            with open(caminho, "w", encoding="utf-8") as f:
-                if ext == ".py":
-                    rel = os.path.relpath(caminho, self._caminho_atual).replace("\\", "/")
-                    f.write(f"# 📁 {rel}\n\n")
+            with open(caminho, "w", encoding="utf-8"):
+                pass
+            from _MOTORES_.SAC.formatar_codigo import aplicar_cabecalho_arquivo
+            aplicar_cabecalho_arquivo(
+                Path(caminho), Path(self._caminho_atual or pasta)
+            )
+            self._invalidar_cache_tooltip_pastas()
             # arquivo_selecionado → _abrir_arquivo_selecionado roteia por extensão
             self._notificar_arquivo_aberto(caminho)
         except Exception as e:
@@ -825,11 +1051,15 @@ class PainelArquivos(QWidget):
 
         try:
             os.makedirs(caminho)
+            self._invalidar_cache_tooltip_pastas()
             if chk.isChecked():
                 init = os.path.join(caminho, "__init__.py")
-                with open(init, "w", encoding="utf-8") as f:
-                    rel = os.path.relpath(init, self._caminho_atual).replace("\\", "/")
-                    f.write(f"# 📁 {rel}\n")
+                with open(init, "w", encoding="utf-8"):
+                    pass
+                from _MOTORES_.SAC.formatar_codigo import aplicar_cabecalho_arquivo
+                aplicar_cabecalho_arquivo(
+                    Path(init), Path(self._caminho_atual or pasta)
+                )
         except Exception as e:
             QMessageBox.critical(self, "Erro", str(e))
 
@@ -880,6 +1110,7 @@ class PainelArquivos(QWidget):
         caminho_novo   = os.path.join(pasta, nome_novo)
 
         self._historico.append(("rename", caminho_novo, caminho_antigo))
+        self._invalidar_cache_tooltip_pastas()
         if self._host is not None:
             self._host.arquivo_renomeado(caminho_antigo, caminho_novo)
 
@@ -942,6 +1173,7 @@ class PainelArquivos(QWidget):
             else:
                 shutil.copytree(caminho, destino)
             self._historico.append(("colar", destino))
+            self._invalidar_cache_tooltip_pastas()
             QTimer.singleShot(250, lambda d=destino: self._selecionar_no_tree(d))
         except Exception as e:
             QMessageBox.critical(self, "Erro ao duplicar", str(e))
@@ -960,6 +1192,7 @@ class PainelArquivos(QWidget):
         pasta_dest = caminho_sel if os.path.isdir(caminho_sel) else os.path.dirname(caminho_sel)
 
         erros = []
+        alterou_disco = False
         for origem in origens:
             nome_base = os.path.basename(origem)
             nome, ext = os.path.splitext(nome_base)
@@ -972,12 +1205,14 @@ class PainelArquivos(QWidget):
                 if self._clipboard_recortar:
                     shutil.move(origem, destino)
                     self._historico.append(("recortar", origem, destino))
+                    alterou_disco = True
                 else:
                     if os.path.isfile(origem):
                         shutil.copy2(origem, destino)
                     else:
                         shutil.copytree(origem, destino)
                     self._historico.append(("colar", destino))
+                    alterou_disco = True
             except Exception as e:
                 erros.append(f"{nome_base}: {e}")
 
@@ -985,6 +1220,8 @@ class PainelArquivos(QWidget):
             # cut é one-shot: limpa clipboard após mover
             self._clipboard_caminhos = []
             self._clipboard_recortar = False
+        if alterou_disco:
+            self._invalidar_cache_tooltip_pastas()
 
         if erros:
             QMessageBox.critical(self, "Erro ao colar", "\n".join(erros))
@@ -1018,6 +1255,7 @@ class PainelArquivos(QWidget):
 
         pasta_trash = os.path.join(self._caminho_atual, ".hen", "lixeira")
         erros = []
+        alterou_disco = False
         for caminho in caminhos:
             try:
                 os.makedirs(pasta_trash, exist_ok=True)
@@ -1030,10 +1268,13 @@ class PainelArquivos(QWidget):
                     contador += 1
                 shutil.move(caminho, destino)
                 self._historico.append(("delete", caminho, destino))
+                alterou_disco = True
                 if self._host is not None:
                     self._host.arquivo_apagado(caminho)
             except Exception as e:
                 erros.append(f"{os.path.basename(caminho)}: {e}")
+        if alterou_disco:
+            self._invalidar_cache_tooltip_pastas()
         if erros:
             QMessageBox.critical(self, "Erro ao apagar", "\n".join(erros))
 
@@ -1063,6 +1304,7 @@ class PainelArquivos(QWidget):
         except Exception as e:
             QMessageBox.critical(self, "Erro", str(e))
             return
+        self._invalidar_cache_tooltip_pastas()
         if self._host is not None:
             self._host.arquivo_apagado(caminho)
 
@@ -1088,6 +1330,7 @@ class PainelArquivos(QWidget):
                     os.remove(destino)
                 else:
                     shutil.rmtree(destino)
+            self._invalidar_cache_tooltip_pastas()
         except Exception as e:
             QMessageBox.critical(self, "Erro ao desfazer", str(e))
 
@@ -1124,6 +1367,7 @@ class PainelArquivos(QWidget):
         try:
             shutil.move(caminho_trash, destino)
             self._historico.append(("delete", destino, caminho_trash))
+            self._invalidar_cache_tooltip_pastas()
         except Exception as e:
             QMessageBox.critical(self, "Erro ao restaurar", str(e))
 
@@ -1150,6 +1394,7 @@ class PainelArquivos(QWidget):
         if resp != QMessageBox.Yes:
             return
 
+        alterou_disco = False
         try:
             for nome in itens:
                 alvo = os.path.join(pasta_trash, nome)
@@ -1157,6 +1402,7 @@ class PainelArquivos(QWidget):
                     os.remove(alvo)
                 else:
                     shutil.rmtree(alvo)
+                alterou_disco = True
             self._historico = [
                 a for a in self._historico
                 if not (a[0] == "delete" and a[2].startswith(pasta_trash))
@@ -1167,6 +1413,9 @@ class PainelArquivos(QWidget):
                 pass
         except Exception as e:
             QMessageBox.critical(self, "Erro ao esvaziar lixeira", str(e))
+        finally:
+            if alterou_disco:
+                self._invalidar_cache_tooltip_pastas()
 
     # ──────────────────────────────────────────────────────────────────
     # Git status via QThread
@@ -1307,15 +1556,18 @@ class PainelArquivos(QWidget):
         worker.moveToThread(thread)
 
         thread.started.connect(worker.rodar)
-        worker.concluido.connect(
-            lambda tp, tv, alvo=caminho_alvo: self._ao_receber_tamanhos(alvo, tp, tv)
-        )
+        worker.concluido.connect(self._ao_receber_tamanhos)
         worker.concluido.connect(thread.quit)
-        thread.finished.connect(self._limpar_thread_tamanho)
         thread.finished.connect(worker.deleteLater)
+        thread.finished.connect(
+            lambda *_args, tp=thread: _liberar_thread_tamanho(tp)
+        )
+        thread.finished.connect(self._limpar_thread_tamanho)
+        thread.finished.connect(thread.deleteLater)
 
         self._thread_tamanho = thread
         self._worker_tamanho = worker
+        _reter_thread_tamanho(thread, worker)
         thread.start()
 
     def _limpar_thread_tamanho(
@@ -1349,8 +1601,6 @@ class PainelArquivos(QWidget):
                 return
             if thread.isRunning():
                 return
-            # Só agenda a destruição depois que wait confirmou o término.
-            thread.deleteLater()
         except RuntimeError:
             # O wrapper C++ já foi destruído; não há thread ativa a preservar.
             pass
@@ -1372,7 +1622,12 @@ class PainelArquivos(QWidget):
             return f"{mb:.1f} MB"
         return f"{mb / 1024:.2f} GB"
 
-    def _ao_receber_tamanhos(self, caminho_alvo: str, tamanho_proj: float, tamanho_venv: float):
+    def _ao_receber_tamanhos(
+        self,
+        caminho_alvo: str,
+        tamanho_proj: float,
+        tamanho_venv: float,
+    ):
         # Descarta resultado de um pedido antigo: o usuário já trocou de
         # projeto enquanto esse os.walk() ainda estava rodando. Sem essa
         # checagem, o worker antigo sobrescreveria o rótulo/tamanho do
@@ -1381,7 +1636,9 @@ class PainelArquivos(QWidget):
             return
 
         nome = getattr(self, "_nome_projeto_exibicao", "") or os.path.basename(self._caminho_atual)
-        self._barra_esquerda.set_projeto(f"{nome} [{self._fmt_mb(tamanho_proj)}]")
+        self._barra_esquerda.set_projeto(
+            f"{nome} [{self._fmt_mb(tamanho_proj)}]"
+        )
 
         if tamanho_venv > 0:
             venv_path = os.path.join(caminho_alvo, ".venv")
@@ -1394,14 +1651,15 @@ class PainelArquivos(QWidget):
     # ──────────────────────────────────────────────────────────────────
 
     def encerrar_threads_bg(self):
-        """Para as QThreads deste painel (git status + tamanho) antes do
-        painel ser destruído. PainelArquivos não é janela de topo, então
-        seu próprio closeEvent (se existisse) nunca dispararia ao fechar o
-        app — precisa ser chamado explicitamente pelo MainWindow.closeEvent.
+        """Para as QThreads deste painel antes do painel ser destruído.
+        PainelArquivos não é janela de topo, então seu próprio closeEvent
+        não dispara ao fechar o app; MainWindow.closeEvent chama este método.
         """
         self._encerrando_threads = True
         self._git_verificacao_pendente = False
         self._timer_git.stop()
+        self._timer_tooltip_pasta.stop()
+        self._tooltip_pendente = None
         threads_ativas = []
         try:
             thread_git = self._thread
@@ -1429,6 +1687,13 @@ class PainelArquivos(QWidget):
                         getattr(thread, "objectName", lambda: "")()
                         or "FileTreeProjectSize"
                     )
+            except RuntimeError:
+                pass
+        for thread, _worker in tuple(self._threads_tooltip_pastas.values()):
+            try:
+                _solicitar_parada_tooltip(thread)
+                if not thread.wait(3000):
+                    threads_ativas.append("FileTreeFolderTooltip")
             except RuntimeError:
                 pass
         return threads_ativas
@@ -1511,6 +1776,7 @@ class PainelArquivos(QWidget):
         projeto_anterior = self._caminho_atual
         projeto_novo = caminho or ""
         if projeto_anterior != projeto_novo:
+            self._invalidar_cache_tooltip_pastas()
             novo_repo = bool(
                 self._git_disponivel
                 and os.path.isdir(os.path.join(projeto_novo, ".git"))
@@ -1524,7 +1790,7 @@ class PainelArquivos(QWidget):
         self._timer_git.stop()
 
         if not caminho or not os.path.isdir(caminho):
-            self._barra_esquerda.set_projeto("— projeto —")
+            self._barra_esquerda.set_projeto("— projeto —", caminho="")
             self._model.setRootPath("")
             self._tree.setRootIndex(self._model.index(""))
             self._status.setText("Sem projeto")
@@ -1536,7 +1802,10 @@ class PainelArquivos(QWidget):
         # Mostra o nome sem o tamanho ainda — o cálculo real (os.walk) roda
         # em background e atualiza o rótulo quando terminar (ver
         # _disparar_calculo_tamanho). Fazer isso direto aqui travava a UI.
-        self._barra_esquerda.set_projeto(nome_limpo)
+        self._barra_esquerda.set_projeto(
+            nome_limpo,
+            caminho=caminho,
+        )
 
         self._model.setRootPath(caminho)
         self._tree.setRootIndex(self._proxy.mapFromSource(self._model.index(caminho)))
@@ -1820,5 +2089,6 @@ class PainelArquivos(QWidget):
             except Exception as e:
                 erros.append(f"{os.path.basename(caminho)}: {e}")
 
+        self._invalidar_cache_tooltip_pastas()
         if erros:
             QMessageBox.critical(self, "Erro ao limpar", "\n".join(erros))

@@ -1,4 +1,4 @@
-# 📁 _EDITOR_/Editor_Hen/__init__.py
+# 📁 _MOTORES_/EDITORES/Editor_hen/__init__.py
 """
 Editor completo — versão final Hen.
 Pacote Editor_Hen/ — CodeEditor e helpers extraídos em sub-arquivos.
@@ -21,6 +21,7 @@ from PySide6.QtGui     import QFont, QColor, QTextCursor, QPainter, QSyntaxHighl
 from PySide6.QtCore    import Signal, Slot, QRect, QTimer, QObject, QEvent, Qt, QThread
 from _NUCLEO_.contratos import CapabilityUnavailable, EditorHost
 from _MOTORES_.TRADUTOR import traduzir
+from COMPARTILHADO_.UTILITARIOS.qr_code import abrir_dialogo_qr_code
 from CONFIGURA_ import ( FONTE_EDITOR, FONTE_EDITOR_PADRAO, FONTE_EDITOR_MIN, FONTE_EDITOR_MAX, FONTE_UI,
 FUNDO_PAPEL, COR_TEXTO_PAPEL, COR_PALTA_PAPEL, COR_GUTER_CURSOR, PASTA_APPDATA,
 )
@@ -1818,12 +1819,11 @@ class CodeEditor(_EditorAcoesMixin, _EditorDobramentoMixin, QPlainTextEdit):
         texto  = cursor.block().text()
         col    = cursor.positionInBlock()
 
-        # URL http(s) — abre no navegador padrão
+        # URL http(s) — encaminha ao NAVEGADOR pelo host do núcleo.
         for m in _re_g.finditer(r'https?://[^\s"\'<>\)\]]+', texto):
             if m.start() <= col <= m.end():
-                from PySide6.QtGui  import QDesktopServices
-                from PySide6.QtCore import QUrl
-                QDesktopServices.openUrl(QUrl(m.group(0)))
+                if self._editor_host is not None:
+                    self._editor_host.open_url(m.group(0))
 
                 return True
 
@@ -2409,6 +2409,9 @@ class CodeEditor(_EditorAcoesMixin, _EditorDobramentoMixin, QPlainTextEdit):
         r = _RunnableDiffGutter(arq, proj, editor_host=self._editor_host)
         self._signals_diff_gutter = r.signals
         r.signals.diff_pronto.connect(self.area_numeros.set_git_changes)
+        r.signals.diff_pronto.connect(
+            getattr(self._barra_status, "atualizar_contagem_diff", lambda _: None)
+        )
         r.signals.hunks_prontos.connect(self.area_numeros.set_git_hunks)
         QThreadPool.globalInstance().start(r)
 
@@ -2686,6 +2689,13 @@ class CodeEditor(_EditorAcoesMixin, _EditorDobramentoMixin, QPlainTextEdit):
             ("Copiar",                "mdi.content-copy",            self.copy),
             ("Colar",                 "mdi.content-paste",           self.paste),
             ("Deletar",               "mdi.delete-outline",          cur.removeSelectedText),
+            None,
+            (
+                "Criar QR Code",
+                "mdi.qrcode",
+                lambda _checked=False, texto=cur.selectedText():
+                    abrir_dialogo_qr_code(self, texto),
+            ),
             None,
             ("Selecionar Tudo",       "mdi.select-all",              self.selectAll),
             None,

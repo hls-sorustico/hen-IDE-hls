@@ -1,3 +1,4 @@
+# 📁 COMPARTILHADO_/TRADUZIR/_testes.py
 """Compatibilidade: encaminha a execução dos testes ao motor oficial."""
 
 from _MOTORES_.TRADUTOR._testes import main

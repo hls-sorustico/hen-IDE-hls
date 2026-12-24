@@ -20,6 +20,11 @@ from .ias_Config import (
     carregar_perguntas, salvar_perguntas,
     PAPEIS_DISPONIVEIS,
 )
+from .prioridades_provedores import (
+    ciclar_prioridade,
+    normalizar_prioridades,
+    prioridade_atual,
+)
 from .ias_dialogs import _DialogAdicionarIA, _MODULOS_IA_CONFIG
 
 class PainelConfigIA(QWidget):
@@ -100,8 +105,8 @@ class PainelConfigIA(QWidget):
         lay.setSpacing(6)
 
         legenda = QLabel(
-            "Clique nas células de papel para definir a prioridade "
-            "(1° = principal, 2° = fallback...). Clique novamente para remover."
+            "Clique para alternar — → 1° → 2° → ... até o total de IAs → —. "
+            "Prioridades ocupadas são reorganizadas sem duplicidade."
         )
         legenda.setWordWrap(True)
         legenda.setStyleSheet("color: #888; font-size: 11px;")
@@ -157,9 +162,15 @@ class PainelConfigIA(QWidget):
 
             for col_offset, (papel_key, _) in enumerate(PAPEIS_DISPONIVEIS):
                 col = 3 + col_offset
-                ordem = papeis.get(papel_key, [])
-                prioridade = (ordem.index(pid) + 1) if pid in ordem else 0
-                btn = self._criar_btn_prioridade(pid, papel_key, prioridade)
+                prioridade = prioridade_atual(
+                    papeis.get(papel_key, []),
+                    str(pid),
+                )
+                btn = self._criar_btn_prioridade(
+                    pid,
+                    papel_key,
+                    prioridade,
+                )
                 self._tabela.setCellWidget(row, col, btn)
 
             from PySide6.QtWidgets import QHBoxLayout as _HL
@@ -176,27 +187,79 @@ class PainelConfigIA(QWidget):
             acao_l.addWidget(btn_ed)
             acao_l.addWidget(btn_rm)
             self._tabela.setCellWidget(row, 3 + len(PAPEIS_DISPONIVEIS), acao_w)
+        self._normalizar_prioridades_papeis()
+        self._recalcular_numeros_papeis()
 
-    def _criar_btn_prioridade(self, pid: str, papel: str, prioridade: int) -> QPushButton:
+    def _criar_btn_prioridade(
+        self,
+        pid: str,
+        papel: str,
+        prioridade: int,
+    ) -> QPushButton:
         texto = f"{prioridade}°" if prioridade > 0 else "—"
         btn   = QPushButton(texto)
         btn.setFixedWidth(38)
+        btn.setToolTip(
+            "Clique para avançar a prioridade; ao chegar ao total de IAs, "
+            "o próximo clique remove a atribuição."
+        )
         btn.setProperty("pid",   pid)
         btn.setProperty("papel", papel)
+        btn.setProperty("prioridade", prioridade)
         btn.clicked.connect(lambda: self._ciclar_prioridade(btn))
 
         return btn
 
     def _ciclar_prioridade(self, btn: QPushButton):
-        pid   = btn.property("pid")
+        pid = btn.property("pid")
         papel = btn.property("papel")
-        lista: list = self._dados_prov.setdefault("papeis", {}).setdefault(papel, [])
-        if pid in lista:
-            lista.remove(pid)
-            btn.setText("—")
-        else:
-            lista.append(pid)
-            btn.setText(f"{lista.index(pid) + 1}°")
+        papeis = self._dados_prov.setdefault("papeis", {})
+        ids_validos = {
+            str(provedor.get("id"))
+            for provedor in self._dados_prov.get("provedores", [])
+            if provedor.get("id") is not None
+        }
+        papeis[papel], _ = ciclar_prioridade(
+            papeis.setdefault(papel, []),
+            str(pid),
+            len(self._dados_prov.get("provedores", [])),
+            ids_validos,
+        )
+        self._recalcular_numeros_papeis()
+
+    def _normalizar_prioridades_papeis(self) -> None:
+        """Valida as prioridades sem alterá-las pela ordem visual das linhas."""
+        provedores = self._dados_prov.get("provedores", [])
+        ids_validos = {
+            str(provedor.get("id"))
+            for provedor in provedores
+            if provedor.get("id") is not None
+        }
+        papeis = self._dados_prov.setdefault("papeis", {})
+        for papel, _ in PAPEIS_DISPONIVEIS:
+            papeis[papel] = normalizar_prioridades(
+                papeis.get(papel, []),
+                len(provedores),
+                ids_validos,
+            )
+
+    def _recalcular_numeros_papeis(self) -> None:
+        """Atualiza as células conforme as prioridades configuradas."""
+        provedores = self._dados_prov.get("provedores", [])
+        papeis = self._dados_prov.get("papeis", {})
+        for row, prov in enumerate(provedores):
+            pid = prov.get("id")
+            for col_offset, (papel, _) in enumerate(PAPEIS_DISPONIVEIS):
+                col = 3 + col_offset
+                btn = self._tabela.cellWidget(row, col)
+                if not isinstance(btn, QPushButton):
+                    continue
+                prioridade = prioridade_atual(
+                    papeis.get(papel, []),
+                    str(pid),
+                )
+                btn.setText(f"{prioridade}°" if prioridade else "—")
+                btn.setProperty("prioridade", prioridade)
 
     def _add_externa(self):
         dlg = _DialogAdicionarIA("externa", self)
@@ -237,6 +300,7 @@ class PainelConfigIA(QWidget):
             lista = self._dados_prov.get("papeis", {}).get(papel, [])
             if pid in lista:
                 lista.remove(pid)
+        self._normalizar_prioridades_papeis()
         self._popular_tabela()
 
     # ── Tab System Prompt ─────────────────────────────────────────────────────
@@ -476,6 +540,8 @@ class PainelConfigIA(QWidget):
         self._config["perguntas_predefinidas"] = perguntas
         salvar_perguntas(perguntas)
 
+        self._normalizar_prioridades_papeis()
+        self._recalcular_numeros_papeis()
         salvar_provedores(self._dados_prov)
 
         from .ias_Config import salvar_config

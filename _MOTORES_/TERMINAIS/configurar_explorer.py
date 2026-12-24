@@ -1,4 +1,4 @@
-# 📁 _MOTORES_.TERMINAIS/configurar_explorer.py
+# 📁 _MOTORES_/TERMINAIS/configurar_explorer.py
 """
 ConfigurarExplorer — painel visual para editar configurar.json.
 
@@ -236,6 +236,12 @@ class ConfigurarExplorer(QWidget):
         self._controles: dict[str, dict] = {}
         self._arquivo = ARQUIVO_CONFIG
         self._salvando = False
+        self._timer_reset_salvando = QTimer(self)
+        self._timer_reset_salvando.setSingleShot(True)
+        self._timer_reset_salvando.timeout.connect(self._liberar_salvando)
+        self._timer_notificacao = QTimer(self)
+        self._timer_notificacao.setSingleShot(True)
+        self._timer_notificacao.timeout.connect(self._limpar_notificacao)
 
         self._construir_ui()
         self._carregar()
@@ -247,11 +253,11 @@ class ConfigurarExplorer(QWidget):
     # ─────────────────────────────────────────────────────────────────
 
     def _iniciar_watcher(self):
-        self._watcher_ext = QFileSystemWatcher()
+        self._watcher_ext = QFileSystemWatcher(self)
         if os.path.isfile(self._arquivo):
             self._watcher_ext.addPath(self._arquivo)
         self._watcher_ext.fileChanged.connect(self._ao_arquivo_alterado_ext)
-        self._timer_reload_ext = QTimer()
+        self._timer_reload_ext = QTimer(self)
         self._timer_reload_ext.setSingleShot(True)
         self._timer_reload_ext.setInterval(700)
         self._timer_reload_ext.timeout.connect(self._recarregar_externo)
@@ -596,7 +602,10 @@ class ConfigurarExplorer(QWidget):
             else:
                 self._notificar("\u26a0  Erro ao salvar \u2014 verifique o log.", cor="#e06c75")
         finally:
-            QTimer.singleShot(1200, lambda: setattr(self, "_salvando", False))
+            self._timer_reset_salvando.start(1200)
+
+    def _liberar_salvando(self):
+        self._salvando = False
 
     # ─────────────────────────────────────────────────────────────────
     # Utilitários
@@ -620,7 +629,10 @@ class ConfigurarExplorer(QWidget):
     def _notificar(self, msg: str, cor: str = "#e0e0e0", duracao: int = 4000):
         self._lbl_status.setText(msg)
         self._lbl_status.setStyleSheet(f"font-size:10px; color:{cor};")
-        QTimer.singleShot(duracao, lambda: self._lbl_status.setText(""))
+        self._timer_notificacao.start(duracao)
+
+    def _limpar_notificacao(self):
+        self._lbl_status.setText("")
 
     # ─────────────────────────────────────────────────────────────────
     # Tema

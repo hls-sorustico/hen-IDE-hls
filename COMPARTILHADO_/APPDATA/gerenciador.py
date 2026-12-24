@@ -1,4 +1,4 @@
-# 📁 COMPARTILHADO_.APPDATA/gerenciador.py
+# 📁 COMPARTILHADO_/APPDATA/gerenciador.py
 """
 COMPARTILHADO_.APPDATA/gerenciador.py
 
@@ -56,7 +56,8 @@ _MAPA_RESTORE: dict[str, str] = {
     "atalhos":      "configuracoes/atalhos.json",
     "autocomplete": "configuracoes/autocomplete.json",
     "perfil":       "configuracoes/perfil.json",
-    "nucleo":       "configuracoes/nucleo.json",
+    "sac":          "configuracoes/sac.json",
+    "nucleo":       "configuracoes/sac.json",
 }
 
 class GerenciadorAppData:
@@ -416,7 +417,7 @@ class GerenciadorAppData:
         """
         Restaura um arquivo de configuração ao padrão de fábrica.
 
-        componente : "tema" | "configurar" | "atalhos" | "autocomplete" | "nucleo" | "perfil"
+        componente : "tema" | "configurar" | "atalhos" | "autocomplete" | "sac" | "perfil"
 
         A fonte de fábrica é lida direto de CONFIGURA_/ (ou, no caso de
         "tema", do pacote de temas pré-instalados) — nunca de uma cópia

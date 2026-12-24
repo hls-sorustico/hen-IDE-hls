@@ -1,4 +1,4 @@
-# 📁 _MOTORES_.TERMINAIS/aba_log_pip.py
+# 📁 _MOTORES_/TERMINAIS/aba_log_pip.py
 # -*- coding: utf-8 -*-
 """
 AbaLogPip — widget leve de log para pip install e migração de .venv.
@@ -9,6 +9,12 @@ from __future__ import annotations
 from PySide6.QtCore    import Signal
 from PySide6.QtGui     import QColor, QFont, QTextCursor
 from PySide6.QtWidgets import QVBoxLayout, QWidget, QTextEdit
+from CONFIGURA_ import (
+    COR_CINZA_TEXTO,
+    COR_SINTAXE_VARIAVEL_ESPECIAL,
+    FONTE_MONO,
+)
+from CONFIGURA_.gerenciador_tema import tema_global
 from LOG_.log import log
 _ARQ = "abalog_pip.py"
 

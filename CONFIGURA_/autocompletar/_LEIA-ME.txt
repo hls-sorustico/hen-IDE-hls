@@ -1,3 +1,4 @@
+# 📁 CONFIGURA_/autocompletar/_LEIA-ME.txt
 # 📁 Pasta autocompletar — hen IDE
 # ════════════════════════════════════════════════════════════════════════════
 

@@ -1,4 +1,4 @@
-# 📁 _MOTORES_.EDITORES/Autocomplete/autocomplete_worker.py
+# 📁 _MOTORES_/EDITORES/Autocomplete/autocomplete_worker.py
 # -*- coding: utf-8 -*-
 """
 Roda como subprocess no Python do hen.

@@ -1,4 +1,4 @@
-# 📁 _MOTORES_.TERMINAIS/Mult_Terminais/_DOC_MULT_MOTORES_/terminal.txt
+# 📁 _MOTORES_/TERMINAIS/Mult_Terminais/_DOC_MULT_TERMINAIS_.txt
 
 ════════════════════════════════════════════════════════════════════════════════
   MÓDULO: _MOTORES_.TERMINAIS/Mult_Terminais
@@ -51,6 +51,8 @@ Localização: hen/_MOTORES_.TERMINAIS/Mult_Terminais/
   - Cabeçalho com botão "↺ Verificar tudo" que re-checa todas as linguagens.
   - Aba reutilizada: _recarregar_se_necessario() compatível com o padrão dos
     outros Explorers.
+  - Se CONFIGURA_.gerenciador_executores não puder ser importado, exibe um aviso
+    no painel e mantém o JSON aberto no editor, sem derrubar a IDE.
 
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━

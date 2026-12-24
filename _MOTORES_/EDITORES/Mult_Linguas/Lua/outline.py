@@ -1,4 +1,4 @@
-# _MOTORES_.EDITORES/Mult_Linguas/Lua/outline.py
+# 📁 _MOTORES_/EDITORES/Mult_Linguas/Lua/outline.py
 """
 Outline para Lua — regex-based.
 Detecta: funções globais, funções locais, métodos de tabela (Classe:metodo),

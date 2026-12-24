@@ -134,7 +134,7 @@ Run/Depurar não executam o código.
 
   É consumido por:
     _NUCLEO_.APP.terminal_tab_widget → botão cobra + abrir_aba_venv_hen()
-    _MOTORES_.EXECUTAVEL.executavel_explorer
+    _MOTORES_.DISTRIBUIR.executavel_explorer
       → consulta appdata.python_compartilhado como segunda opção do PyInstaller
 
 ─────────────────────────────────────────────────────────────────

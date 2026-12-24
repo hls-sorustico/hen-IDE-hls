@@ -1,3 +1,4 @@
+# 📁 COMPARTILHADO_/THREAD/ciclo_vida.py
 """Politica comum de encerramento de recursos Qt."""
 from __future__ import annotations
 

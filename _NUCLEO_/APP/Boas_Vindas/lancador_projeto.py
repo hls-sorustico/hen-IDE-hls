@@ -1,4 +1,4 @@
-# _NUCLEO_.APP/lancador_projeto.py
+# 📁 _NUCLEO_/APP/Boas_Vindas/lancador_projeto.py
 """
 Único ponto de lançamento de um projeto em processo separado.
 Tanto o main.py (modo boot) quanto o main_window.py (modo dialog)

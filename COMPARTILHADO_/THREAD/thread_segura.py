@@ -1,4 +1,4 @@
-# COMPARTILHADO_.THREAD/thread_segura.py
+# 📁 COMPARTILHADO_/THREAD/thread_segura.py
 """
 _ThreadSegura — base class segura para QThread no hen IDE.
 

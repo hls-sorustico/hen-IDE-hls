@@ -1,4 +1,4 @@
-# 📁 COMPARTILHADO_/_STATUSCOMPARTILHADO_.txt
+# 📁 COMPARTILHADO_/UTILITARIOS/_STATUS_UTILITARIOS_.txt
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
   COMPARTILHADO_ — STATUS DO MÓDULO
@@ -21,6 +21,8 @@ IMPLEMENTADO  ✅
   Separação clara com log.*: log.* → arquivo em disco; log_print.* → UI
 
 • icones.py — icone_tema() wrapper qtawesome com hot-reload de tema
+• arvore_visual.py — guias/setas/abertura animada no estilo da FileTree
+  (SetaArvore, GuiaRamo, NoArvore); usado por Tarefas e pelo chat da IA
 • atualizador.py — _WorkerVerifica(QThread), notifica barra_aba_topo de update
 • hen_context_menu.py — henContextMenu(QMenu) estilizado, thema.json
 • hen_pou_pap.py — henPopup(QDialog): aviso/erro/info/confirmar/pacote

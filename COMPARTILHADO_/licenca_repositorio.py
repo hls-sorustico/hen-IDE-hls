@@ -1,3 +1,4 @@
+# 📁 COMPARTILHADO_/licenca_repositorio.py
 from pathlib import Path
 
 

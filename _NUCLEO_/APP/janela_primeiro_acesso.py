@@ -1,4 +1,4 @@
-# 📁 _NUCLEO_.APP/janela_primeiro_acesso.py
+# 📁 _NUCLEO_/APP/janela_primeiro_acesso.py
 
 import os
 from PySide6.QtWidgets import (

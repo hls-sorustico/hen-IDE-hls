@@ -1,9 +1,11 @@
+# 📁 _MOTORES_/NAVEGADOR/terminal_navegador.py
 """Ferramentas do navegador integradas à área inferior da IDE."""
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, QSettings, Signal
+from PySide6.QtCore import QSignalBlocker, Qt, QSettings, Signal
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QFormLayout,
     QHBoxLayout,
@@ -17,7 +19,8 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtWebEngineCore import QWebEnginePage
 from PySide6.QtWebEngineWidgets import QWebEngineView
-from _NUCLEO_.APP.browser_address import DEFAULT_SEARCH_ENGINE, SEARCH_ENGINES
+from _NUCLEO_.APP.browser_address import SEARCH_ENGINES
+from _NUCLEO_.contratos import CapabilityUnavailable
 
 
 _IDIOMAS = {
@@ -117,33 +120,38 @@ class TerminalNavegador(QWidget):
         formulario = QFormLayout(pagina)
         formulario.setContentsMargins(10, 10, 10, 10)
 
-        self._navegador_selecionado = QComboBox()
-        self._navegador_selecionado.addItem(
-            "Chromium integrado (QtWebEngine)", "qtwebengine"
+        self._usar_interno = QCheckBox("Usar o navegador interno")
+        self._abrir_localhost_auto = QCheckBox(
+            "Abrir servidores locais automaticamente"
         )
-        self._navegador_selecionado.setToolTip(
-            "O DevTools integrado exige o Chromium do QtWebEngine."
+        self._abrir_links_terminal_interno = QCheckBox(
+            "Abrir links dos terminais no navegador interno"
         )
         self._idioma = QComboBox()
         for codigo, nome in _IDIOMAS.items():
             self._idioma.addItem(nome, codigo)
-        self._idioma.currentIndexChanged.connect(self._salvar_idioma)
         self._buscador_padrao = QComboBox()
         for nome in SEARCH_ENGINES:
             self._buscador_padrao.addItem(nome, nome)
 
-        aviso = QLabel(
-            "O idioma do DevTools é definido pelo Chromium ao iniciar; uma "
-            "mudança nova vale após reiniciar a IDE. A preferência de idioma "
-            "das páginas é atualizada imediatamente."
+        self._aviso_preferencias = QLabel(
+            "As preferências de navegação valem para novas solicitações. "
+            "Abas abertas permanecem como estão. A alteração do idioma do "
+            "DevTools exige reiniciar a IDE."
         )
-        aviso.setObjectName("navegador_preferencias_aviso")
-        aviso.setWordWrap(True)
+        self._aviso_preferencias.setObjectName(
+            "navegador_preferencias_aviso"
+        )
+        self._aviso_preferencias.setWordWrap(True)
 
-        formulario.addRow("Navegador", self._navegador_selecionado)
+        formulario.addRow("Navegador interno", self._usar_interno)
+        formulario.addRow("Desenvolvimento local", self._abrir_localhost_auto)
+        formulario.addRow(
+            "Links dos terminais", self._abrir_links_terminal_interno
+        )
         formulario.addRow("Buscador padrão", self._buscador_padrao)
         formulario.addRow("Idioma do DevTools", self._idioma)
-        formulario.addRow("", aviso)
+        formulario.addRow("", self._aviso_preferencias)
         self._abas.addTab(pagina, "Preferências")
 
         configuracoes = QSettings("hen", "hen_IDE")
@@ -152,20 +160,88 @@ class TerminalNavegador(QWidget):
         )
         indice = self._idioma.findData(codigo)
         self._idioma.setCurrentIndex(max(0, indice))
-        carregar_buscador = getattr(
-            self.navegador, "obter_buscador_padrao", None
+        self.atualizar_preferencias()
+        self._idioma.currentIndexChanged.connect(self._salvar_idioma)
+        self._usar_interno.toggled.connect(
+            lambda ativo: self._salvar_preferencia("usar_interno", ativo)
         )
-        buscador = (
-            carregar_buscador()
-            if callable(carregar_buscador)
-            else DEFAULT_SEARCH_ENGINE
+        self._abrir_localhost_auto.toggled.connect(
+            lambda ativo: self._salvar_preferencia(
+                "abrir_localhost_auto", ativo
+            )
         )
-        indice_buscador = self._buscador_padrao.findData(buscador)
-        self._buscador_padrao.setCurrentIndex(
-            max(0, indice_buscador)
+        self._abrir_links_terminal_interno.toggled.connect(
+            lambda ativo: self._salvar_preferencia(
+                "abrir_links_terminal_interno", ativo
+            )
         )
         self._buscador_padrao.currentIndexChanged.connect(
             self._salvar_buscador_padrao
+        )
+
+    def atualizar_preferencias(self) -> None:
+        """Espelha configurar.json sem gerar novas gravações durante o sync."""
+        obter = getattr(
+            self.navegador, "obter_preferencias_navegador", None
+        )
+        if not callable(obter):
+            self._aviso_preferencias.setText(
+                "O núcleo não disponibilizou as preferências do navegador."
+            )
+            return
+        preferencias = obter()
+        if isinstance(preferencias, CapabilityUnavailable):
+            self._aviso_preferencias.setText(preferencias.message)
+            return
+        if not isinstance(preferencias, dict):
+            self._aviso_preferencias.setText(
+                "O núcleo retornou preferências do navegador inválidas."
+            )
+            return
+
+        bloqueadores = [
+            QSignalBlocker(widget)
+            for widget in (
+                self._usar_interno,
+                self._abrir_localhost_auto,
+                self._abrir_links_terminal_interno,
+                self._buscador_padrao,
+            )
+        ]
+        self._usar_interno.setChecked(
+            preferencias.get("usar_interno") is True
+        )
+        self._abrir_localhost_auto.setChecked(
+            preferencias.get("abrir_localhost_auto") is True
+        )
+        self._abrir_links_terminal_interno.setChecked(
+            preferencias.get("abrir_links_terminal_interno") is True
+        )
+        buscador = preferencias.get("buscador_padrao")
+        indice = self._buscador_padrao.findData(buscador)
+        if indice >= 0:
+            self._buscador_padrao.setCurrentIndex(indice)
+        del bloqueadores
+
+    def _salvar_preferencia(self, chave: str, valor: bool | str) -> None:
+        salvar = getattr(
+            self.navegador, "definir_preferencia_navegador", None
+        )
+        resultado = (
+            salvar(chave, valor)
+            if callable(salvar)
+            else CapabilityUnavailable(
+                "definir_preferencia_navegador",
+                "O núcleo não disponibilizou a gravação das preferências.",
+            )
+        )
+        if isinstance(resultado, CapabilityUnavailable):
+            self._aviso_preferencias.setText(resultado.message)
+            self.atualizar_preferencias()
+            return
+        self._aviso_preferencias.setText(
+            "Preferência salva em configurar.json. Ela vale para novas "
+            "solicitações; abas abertas permanecem como estão."
         )
 
     def atualizar_tema(self, _tema=None) -> None:
@@ -224,6 +300,16 @@ class TerminalNavegador(QWidget):
         perfil = getattr(view, "_hen_profile", None)
         if perfil is None:
             return
+        if self._view_vinculada is not None:
+            try:
+                self._view_vinculada.page().setDevToolsPage(None)
+            except (RuntimeError, TypeError):
+                pass
+        if self._pagina_devtools is not None:
+            if self._devtools is not None:
+                self._devtools.stop()
+            self._pagina_devtools.deleteLater()
+            self._pagina_devtools = None
         self._view_vinculada = view
         devtools = self._obter_devtools_view()
         self._pagina_devtools = QWebEnginePage(perfil, devtools)
@@ -281,14 +367,25 @@ class TerminalNavegador(QWidget):
         aplicar = getattr(self.navegador, "definir_idioma", None)
         if callable(aplicar):
             aplicar(codigo)
+        self._aviso_preferencias.setText(
+            "O idioma das páginas é aplicado imediatamente; a alteração do "
+            "idioma do DevTools exige reiniciar a IDE."
+        )
 
     def _salvar_buscador_padrao(self, indice: int) -> None:
         buscador = str(self._buscador_padrao.itemData(indice) or "")
-        salvar = getattr(self.navegador, "definir_buscador_padrao", None)
-        if buscador and callable(salvar):
-            salvar(buscador)
+        if buscador:
+            self._salvar_preferencia("buscador_padrao", buscador)
 
     def encerrar(self) -> None:
         if self._devtools is not None:
             self._devtools.stop()
+        if self._view_vinculada is not None:
+            try:
+                self._view_vinculada.page().setDevToolsPage(None)
+            except (RuntimeError, TypeError):
+                pass
+        if self._pagina_devtools is not None:
+            self._pagina_devtools.deleteLater()
+            self._pagina_devtools = None
         self._view_vinculada = None

@@ -1,3 +1,4 @@
+# 📁 _MOTORES_/NAVEGADOR/storage.py
 """Persistência SQLite isolada para favoritos, histórico e sessão web."""
 
 from __future__ import annotations
@@ -11,9 +12,8 @@ from pathlib import Path
 from typing import Any
 
 from _NUCLEO_.APP.browser_address import (
-    DEFAULT_SEARCH_ENGINE,
-    SEARCH_ENGINES,
     is_http_url,
+    normalizar_url_servidor_local,
 )
 
 
@@ -71,40 +71,6 @@ class NavegadorStorage:
                 )
                 """
             )
-            self._connection.execute(
-                """
-                CREATE TABLE IF NOT EXISTS browser_preferences (
-                    key TEXT PRIMARY KEY,
-                    value TEXT NOT NULL
-                )
-                """
-            )
-
-    def get_default_search_engine(self) -> str:
-        """Lê o buscador padrão salvo, validando valores legados ou inválidos."""
-        with self._lock:
-            row = self._connection.execute(
-                "SELECT value FROM browser_preferences "
-                "WHERE key = 'default_search_engine'"
-            ).fetchone()
-        engine = str(row["value"]) if row else DEFAULT_SEARCH_ENGINE
-        return engine if engine in SEARCH_ENGINES else DEFAULT_SEARCH_ENGINE
-
-    def set_default_search_engine(self, engine: str) -> bool:
-        """Persiste apenas buscadores suportados."""
-        if engine not in SEARCH_ENGINES:
-            return False
-        with self._lock, self._connection:
-            self._connection.execute(
-                """
-                INSERT INTO browser_preferences(key, value)
-                VALUES ('default_search_engine', ?)
-                ON CONFLICT(key) DO UPDATE SET value = excluded.value
-                """,
-                (engine,),
-            )
-        return True
-
     def record_visit(self, url: str, title: str = "") -> bool:
         if not is_http_url(url):
             return False
@@ -171,11 +137,24 @@ class NavegadorStorage:
 
     def save_session(self, urls: list[str]) -> None:
         clean_urls: list[str] = []
-        seen: set[str] = set()
+        seen_urls: set[str] = set()
+        local_indices: dict[str, int] = {}
         for url in urls:
-            if is_http_url(url) and url not in seen:
+            if not is_http_url(url):
+                continue
+            local = normalizar_url_servidor_local(url)
+            if local is not None:
+                target, origin = local
+                indice = local_indices.get(origin)
+                if indice is None:
+                    local_indices[origin] = len(clean_urls)
+                    clean_urls.append(target)
+                else:
+                    clean_urls[indice] = target
+                continue
+            if url not in seen_urls:
                 clean_urls.append(url)
-                seen.add(url)
+                seen_urls.add(url)
         with self._lock, self._connection:
             self._connection.execute(
                 """
@@ -198,10 +177,26 @@ class NavegadorStorage:
             return []
         if not isinstance(decoded, list):
             return []
-        return [
-            url for url in decoded
-            if isinstance(url, str) and is_http_url(url)
-        ]
+        clean_urls: list[str] = []
+        seen_urls: set[str] = set()
+        local_indices: dict[str, int] = {}
+        for url in decoded:
+            if not isinstance(url, str) or not is_http_url(url):
+                continue
+            local = normalizar_url_servidor_local(url)
+            if local is not None:
+                target, origin = local
+                indice = local_indices.get(origin)
+                if indice is None:
+                    local_indices[origin] = len(clean_urls)
+                    clean_urls.append(target)
+                else:
+                    clean_urls[indice] = target
+                continue
+            if url not in seen_urls:
+                clean_urls.append(url)
+                seen_urls.add(url)
+        return clean_urls
 
     def close(self) -> None:
         with self._lock:
@@ -209,23 +204,4 @@ class NavegadorStorage:
             if connection is not None:
                 self._connection = None
                 connection.close()
-
-
-def carregar_buscador_padrao(caminho_dados: str | Path | None = None) -> str:
-    """Lê a preferência sem criar widgets ou iniciar o QtWebEngine."""
-    if caminho_dados is None:
-        from COMPARTILHADO_.APPDATA import appdata
-
-        caminho_dados = appdata.navegador
-    caminho_banco = resolver_caminho_banco(caminho_dados)
-    try:
-        with sqlite3.connect(str(caminho_banco), timeout=10) as connection:
-            row = connection.execute(
-                "SELECT value FROM browser_preferences "
-                "WHERE key = 'default_search_engine'"
-            ).fetchone()
-    except sqlite3.Error:
-        return DEFAULT_SEARCH_ENGINE
-    engine = str(row[0]) if row else DEFAULT_SEARCH_ENGINE
-    return engine if engine in SEARCH_ENGINES else DEFAULT_SEARCH_ENGINE
 

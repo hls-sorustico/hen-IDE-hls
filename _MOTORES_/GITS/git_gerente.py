@@ -1,12 +1,14 @@
-# 📁 _MOTORES_/Git/git_gerente.py
+# 📁 _MOTORES_/GITS/git_gerente.py
 
 """
 Detecta se Git está instalado, instala automaticamente se não estiver,
 e executa todas as operações Git locais via subprocess.
 Sem terminal visível para o usuário.
 """
+import base64
 import csv
 import os
+import queue
 import re
 import shutil
 import stat
@@ -18,7 +20,7 @@ import urllib.request
 import tempfile
 import uuid
 from collections import OrderedDict
-from urllib.parse import quote, urlsplit
+from urllib.parse import urlsplit
 from pathlib import Path
 from dataclasses import dataclass, field
 from COMPARTILHADO_.processos.processo_sem_console import opcoes_processo_sem_console
@@ -60,7 +62,7 @@ def _pastas_acima_do_limite(arquivos: list[dict], limite_bytes: int) -> list[dic
         for caminho, tamanho in sorted(
             tamanhos.items(), key=lambda item: item[1], reverse=True
         )
-        if tamanho > limite_bytes
+        if tamanho >= limite_bytes
     ]
 
 
@@ -82,6 +84,10 @@ class GerenciadorGit:
     Executa operações Git locais de forma simples.
     Detecta e instala Git automaticamente se necessário.
     """
+
+    _locks_projeto: dict[str, threading.Lock] = {}
+    _locks_projeto_guard = threading.Lock()
+    _operacoes_projeto: dict[str, float] = {}
 
     # ------------------------------------------------------------------
     # Detecção e instalação do Git
@@ -436,6 +442,7 @@ class GerenciadorGit:
         pasta: str,
         caminho_arquivo: str | None = None,
         cancel_event=None,
+        callback_progresso=None,
     ) -> ResultadoGit:
         """Desrastreia arquivos bloqueados pelas regras globais da IDE.
 
@@ -453,16 +460,24 @@ class GerenciadorGit:
             pasta,
             preservar_saida=True,
             cancel_event=cancel_event,
+            callback_progresso=callback_progresso,
         )
         if not r.ok:
             return ResultadoGit(ok=False, saida="", erro=r.erro)
         arquivos = [item for item in r.saida.split("\0") if item]
         return self._remover_arquivos_do_indice(
-            pasta, arquivos, cancel_event=cancel_event
+            pasta,
+            arquivos,
+            cancel_event=cancel_event,
+            callback_progresso=callback_progresso,
         )
 
     def _remover_arquivos_do_indice(
-        self, pasta: str, arquivos: list[str], cancel_event=None
+        self,
+        pasta: str,
+        arquivos: list[str],
+        cancel_event=None,
+        callback_progresso=None,
     ) -> ResultadoGit:
         if not arquivos:
             return ResultadoGit(ok=True, saida="", erro="")
@@ -483,12 +498,14 @@ class GerenciadorGit:
             pasta,
             cancel_event=cancel_event,
             input_data="\0".join(pathspecs) + "\0",
+            callback_progresso=callback_progresso,
         )
         if not resultado.ok and self._suporta_pathspec_por_stdin(erro=resultado.erro):
             resultado = self._remover_arquivos_do_indice_em_lotes(
                 pasta,
                 pathspecs,
                 cancel_event=cancel_event,
+                callback_progresso=callback_progresso,
             )
         if not resultado.ok:
             return resultado
@@ -518,6 +535,7 @@ class GerenciadorGit:
         pathspecs: list[str],
         cancel_event=None,
         limite_caracteres: int = 3000,
+        callback_progresso=None,
     ) -> ResultadoGit:
         """Fallback para Git antigo; mantém cada chamada bem abaixo do limite."""
         lote = []
@@ -541,6 +559,7 @@ class GerenciadorGit:
                     ],
                     pasta,
                     cancel_event=cancel_event,
+                    callback_progresso=callback_progresso,
                 )
                 if not resultado.ok:
                     return resultado
@@ -557,6 +576,7 @@ class GerenciadorGit:
                 ],
                 pasta,
                 cancel_event=cancel_event,
+                callback_progresso=callback_progresso,
             )
         return ResultadoGit(ok=True, saida="", erro="")
 
@@ -614,6 +634,7 @@ class GerenciadorGit:
         caminho_arquivo_ignore: str | None = None,
         limite_bytes: int = LIMITE_ARQUIVO_GIT_GRANDE_BYTES,
         cancel_event=None,
+        callback_progresso=None,
     ) -> tuple[list[dict], ResultadoGit]:
         """Lista arquivos no índice/working tree acima do limite configurado."""
         ignore_file, erro = self._arquivo_ignore_global(caminho_arquivo_ignore)
@@ -628,6 +649,7 @@ class GerenciadorGit:
             pasta,
             preservar_saida=True,
             cancel_event=cancel_event,
+            callback_progresso=callback_progresso,
         )
         if not r.ok:
             return [], r
@@ -638,7 +660,7 @@ class GerenciadorGit:
             try:
                 caminho = raiz / relativo
                 info = caminho.lstat()
-                if not caminho.is_symlink() and info.st_size > limite_bytes:
+                if not caminho.is_symlink() and info.st_size >= limite_bytes:
                     pesados.append({
                         "caminho": relativo,
                         "tamanho_bytes": info.st_size,
@@ -760,7 +782,7 @@ class GerenciadorGit:
             motivos = []
             if detalhe_ignore:
                 motivos.append(detalhe_ignore["origem"])
-            if tamanho > limite_bytes:
+            if tamanho >= limite_bytes:
                 motivos.append("> 100 MB")
             if not motivos:
                 continue
@@ -1606,7 +1628,7 @@ class GerenciadorGit:
                     regra_ignorada = ignorados_detalhes.get(caminho, {})
                     if regra_ignorada:
                         motivos.append(regra_ignorada["origem"])
-                    if tamanho > limite_bytes:
+                    if tamanho >= limite_bytes:
                         motivos.append("> 100 MB")
                     if motivos:
                         commit["arquivos_bloqueados"].append({
@@ -1615,7 +1637,7 @@ class GerenciadorGit:
                             "motivos": motivos,
                             "regra_global": regra_ignorada.get("regra_global", ""),
                         })
-                    if tamanho > limite_bytes:
+                    if tamanho >= limite_bytes:
                         commit["arquivos_pesados"].append({
                             "caminho": caminho,
                             "tamanho_bytes": tamanho,
@@ -1675,6 +1697,72 @@ class GerenciadorGit:
         preservar_saida: bool = False,
         cancel_event=None,
         input_data: str | None = None,
+        callback_progresso=None,
+    ) -> ResultadoGit:
+        """Executa um comando sem permitir concorrência no mesmo projeto."""
+        raiz = self._chave_lock_projeto(pasta)
+        with self._locks_projeto_guard:
+            trava = self._locks_projeto.setdefault(raiz, threading.Lock())
+            adquirida = trava.acquire(blocking=False)
+            if adquirida:
+                self._operacoes_projeto[raiz] = time.monotonic()
+            else:
+                inicio = self._operacoes_projeto.get(raiz)
+        if not adquirida:
+            duracao = (
+                f" há {int(time.monotonic() - inicio)}s"
+                if inicio is not None
+                else ""
+            )
+            return ResultadoGit(
+                ok=False,
+                saida="",
+                erro=(
+                    "Uma operação Git já está em andamento neste projeto"
+                    f"{duracao}. Aguarde o encerramento da operação atual."
+                ),
+            )
+        try:
+            return self._executar_com_trava(
+                args,
+                pasta=pasta,
+                env=env,
+                timeout=timeout,
+                preservar_saida=preservar_saida,
+                cancel_event=cancel_event,
+                input_data=input_data,
+                callback_progresso=callback_progresso,
+            )
+        finally:
+            with self._locks_projeto_guard:
+                self._operacoes_projeto.pop(raiz, None)
+                trava.release()
+
+    @staticmethod
+    def _chave_lock_projeto(pasta: str | None) -> str:
+        caminho = Path(pasta or os.getcwd()).resolve()
+        if caminho.is_file():
+            caminho = caminho.parent
+        raiz = next(
+            (
+                pai
+                for pai in (caminho, *caminho.parents)
+                if (pai / ".git").exists()
+            ),
+            caminho,
+        )
+        return os.path.normcase(str(raiz))
+
+    def _executar_com_trava(
+        self,
+        args: list[str],
+        pasta: str = None,
+        env: dict = None,
+        timeout: int = 60,
+        preservar_saida: bool = False,
+        cancel_event=None,
+        input_data: str | None = None,
+        callback_progresso=None,
     ) -> ResultadoGit:
         """Executa um comando git e retorna ResultadoGit."""
         try:
@@ -1687,7 +1775,8 @@ class GerenciadorGit:
                 "GIT_TERMINAL_PROMPT": "0",
             })
 
-            comando = [self._cmd_git()] + args
+            args_execucao = self._args_com_progresso(args)
+            comando = [self._cmd_git()] + args_execucao
             opcoes = opcoes_processo_sem_console(
                 stdin=(
                     subprocess.PIPE
@@ -1697,6 +1786,20 @@ class GerenciadorGit:
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
             )
+            if callback_progresso is not None or cancel_event is not None:
+                return self._executar_com_progresso(
+                    comando,
+                    args_execucao,
+                    pasta=pasta,
+                    ambiente=ambiente,
+                    timeout=timeout,
+                    input_data=input_data,
+                    preservar_saida=preservar_saida,
+                    cancel_event=cancel_event,
+                    callback_progresso=(
+                        callback_progresso or (lambda _evento: None)
+                    ),
+                )
             if cancel_event is not None:
                 if cancel_event.is_set():
                     return ResultadoGit(
@@ -1704,23 +1807,28 @@ class GerenciadorGit:
                         saida="",
                         erro="Operação cancelada pelo usuário.",
                     )
+                opcoes_processo = dict(opcoes)
+                if os.name == "nt":
+                    opcoes_processo["creationflags"] = (
+                        opcoes_processo.get("creationflags", 0)
+                        | subprocess.CREATE_NEW_PROCESS_GROUP
+                    )
+                else:
+                    opcoes_processo["start_new_session"] = True
                 processo = subprocess.Popen(
                     comando,
                     encoding="utf-8",
                     errors="replace",
                     cwd=pasta or os.getcwd(),
                     env=ambiente,
-                    **opcoes,
+                    **opcoes_processo,
                 )
                 limite = time.monotonic() + timeout
                 entrada = input_data
                 while True:
                     restante = limite - time.monotonic()
                     if restante <= 0:
-                        try:
-                            processo.kill()
-                        except OSError:
-                            pass
+                        self._encerrar_arvore_processo(processo)
                         processo.communicate()
                         return ResultadoGit(
                             ok=False,
@@ -1736,17 +1844,13 @@ class GerenciadorGit:
                     except subprocess.TimeoutExpired:
                         entrada = None
                         if cancel_event.is_set():
-                            try:
-                                processo.terminate()
-                            except OSError:
-                                pass
+                            self._encerrar_arvore_processo(processo)
                             try:
                                 processo.communicate(timeout=2)
                             except subprocess.TimeoutExpired:
-                                try:
-                                    processo.kill()
-                                except OSError:
-                                    pass
+                                self._encerrar_arvore_processo(
+                                    processo, forcado=True
+                                )
                                 processo.communicate()
                             return ResultadoGit(
                                 ok=False,
@@ -1792,6 +1896,268 @@ class GerenciadorGit:
         except Exception as e:
 
             return ResultadoGit(ok=False, saida="", erro=str(e))
+
+    @staticmethod
+    def _args_com_progresso(args: list[str]) -> list[str]:
+        """Ativa o progresso Git nas operações que o suportam."""
+        resultado = list(args)
+        indice = 0
+        while indice < len(resultado):
+            if resultado[indice] in {"-c", "--config-env"}:
+                indice += 2
+                continue
+            break
+        if (
+            indice < len(resultado)
+            and resultado[indice] in {"push", "pull", "fetch", "clone"}
+            and "--progress" not in resultado
+        ):
+            resultado.insert(indice + 1, "--progress")
+        return resultado
+
+    @staticmethod
+    def _estagio_progresso(args: list[str]) -> tuple[str, int]:
+        indice = 0
+        while indice < len(args):
+            if args[indice] in {"-c", "--config-env"}:
+                indice += 2
+                continue
+            break
+        comando = args[indice] if indice < len(args) else ""
+        if comando == "add":
+            return "Salvando versão (git add)", 35
+        if comando == "commit":
+            return "Salvando versão (git commit)", 75
+        if comando == "push":
+            return "Enviando (git push)", 35
+        if comando in {"pull", "fetch"}:
+            return "Baixando alterações (git pull/fetch)", 35
+        if comando == "clone":
+            return "Clonando repositório (git clone)", 20
+        return (f"Executando git {comando}" if comando else "Executando Git"), 10
+
+    @staticmethod
+    def _percentual_progresso_git(linha: str) -> int | None:
+        correspondencia = re.search(
+            r"(?:Counting|Enumerating|Compressing|Writing|Receiving|Resolving|"
+            r"Updating|Unpacking) objects:\s*(\d+)%",
+            linha,
+            re.IGNORECASE,
+        )
+        return int(correspondencia.group(1)) if correspondencia else None
+
+    def _executar_com_progresso(
+        self,
+        comando: list[str],
+        args: list[str],
+        pasta: str | None,
+        ambiente: dict,
+        timeout: int,
+        input_data: str | None,
+        preservar_saida: bool,
+        cancel_event,
+        callback_progresso,
+    ) -> ResultadoGit:
+        """Lê stdout/stderr em tempo real sem bloquear a thread chamadora."""
+        if cancel_event is not None and cancel_event.is_set():
+            return ResultadoGit(
+                ok=False,
+                saida="",
+                erro="Operação cancelada pelo usuário.",
+            )
+        opcoes = opcoes_processo_sem_console(
+            stdin=subprocess.PIPE if input_data is not None else subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        if os.name == "nt":
+            opcoes["creationflags"] = (
+                opcoes.get("creationflags", 0)
+                | subprocess.CREATE_NEW_PROCESS_GROUP
+            )
+        else:
+            opcoes["start_new_session"] = True
+
+        processo = subprocess.Popen(
+            comando,
+            encoding="utf-8",
+            errors="replace",
+            cwd=pasta or os.getcwd(),
+            env=ambiente,
+            **opcoes,
+        )
+        eventos = queue.Queue()
+        saidas = {"stdout": [], "stderr": []}
+        leitores = []
+
+        def _ler_fluxo(nome, fluxo):
+            linha = []
+            try:
+                while True:
+                    caractere = fluxo.read(1)
+                    if not caractere:
+                        break
+                    if caractere in "\r\n":
+                        if linha:
+                            eventos.put((nome, "".join(linha)))
+                            linha.clear()
+                    else:
+                        linha.append(caractere)
+                if linha:
+                    eventos.put((nome, "".join(linha)))
+            finally:
+                eventos.put((nome, None))
+
+        for nome in ("stdout", "stderr"):
+            leitor = threading.Thread(
+                target=_ler_fluxo,
+                args=(nome, getattr(processo, nome)),
+                daemon=True,
+            )
+            leitor.start()
+            leitores.append(leitor)
+
+        if input_data is not None:
+            def _escrever_entrada():
+                try:
+                    processo.stdin.write(input_data)
+                    processo.stdin.close()
+                except OSError:
+                    pass
+
+            threading.Thread(target=_escrever_entrada, daemon=True).start()
+
+        estagio, marco = self._estagio_progresso(args)
+        prazo = time.monotonic() + timeout
+        leitores_pendentes = len(leitores)
+        expirou = False
+        cancelado = False
+        terminou_normalmente = False
+
+        try:
+            callback_progresso({
+                "stage": estagio,
+                "percent": marco,
+                "estimated": True,
+                "line": "",
+            })
+            while leitores_pendentes or processo.poll() is None:
+                if cancel_event is not None and cancel_event.is_set():
+                    cancelado = True
+                    break
+                if time.monotonic() >= prazo:
+                    expirou = True
+                    break
+                try:
+                    nome, linha = eventos.get(timeout=0.1)
+                except queue.Empty:
+                    continue
+                if linha is None:
+                    leitores_pendentes -= 1
+                    continue
+                saidas[nome].append(linha)
+                percentual = self._percentual_progresso_git(linha)
+                if "\0" not in linha:
+                    callback_progresso({
+                        "stage": estagio,
+                        "percent": marco,
+                        "estimated": True,
+                        "transfer_percent": percentual,
+                        "line": linha,
+                    })
+            terminou_normalmente = not expirou and not cancelado
+        finally:
+            if not terminou_normalmente:
+                self._encerrar_arvore_processo(processo)
+            if processo.poll() is None:
+                try:
+                    processo.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    self._encerrar_arvore_processo(processo, forcado=True)
+                    try:
+                        processo.wait(timeout=2)
+                    except subprocess.TimeoutExpired:
+                        processo.kill()
+                        processo.wait()
+            for leitor in leitores:
+                leitor.join(timeout=2)
+            for fluxo in (processo.stdout, processo.stderr):
+                if fluxo:
+                    fluxo.close()
+
+        if expirou:
+            return ResultadoGit(
+                ok=False,
+                saida="",
+                erro="Operação demorou demais.",
+            )
+        if cancelado:
+            return ResultadoGit(
+                ok=False,
+                saida="",
+                erro=(
+                    "Operação cancelada pelo usuário. "
+                    "Confira o estado atual do Git antes de continuar."
+                ),
+            )
+        indice_comando = 0
+        while indice_comando < len(args):
+            if args[indice_comando] in {"-c", "--config-env"}:
+                indice_comando += 2
+                continue
+            break
+        if (
+            processo.returncode == 0
+            and indice_comando < len(args)
+            and args[indice_comando] in {"commit", "push", "pull", "clone"}
+        ):
+            estagio_final = (
+                estagio
+                if estagio.startswith("Salvando versão")
+                else f"{estagio} concluído"
+            )
+            callback_progresso({
+                "stage": estagio_final,
+                "percent": 100,
+                "estimated": True,
+                "line": "",
+            })
+        saida = "\n".join(saidas["stdout"])
+        erro = "\n".join(saidas["stderr"])
+        return ResultadoGit(
+            ok=processo.returncode == 0,
+            saida=saida if preservar_saida else saida.strip(),
+            erro=erro.strip(),
+        )
+
+    @staticmethod
+    def _encerrar_arvore_processo(processo, forcado: bool = False) -> None:
+        try:
+            if os.name == "nt":
+                subprocess.run(
+                    [
+                        "taskkill",
+                        "/PID",
+                        str(processo.pid),
+                        "/T",
+                        "/F",
+                    ],
+                    capture_output=True,
+                    timeout=5,
+                    **opcoes_processo_sem_console(capturar_saida=True),
+                )
+            else:
+                import signal
+
+                os.killpg(
+                    processo.pid,
+                    signal.SIGKILL if forcado else signal.SIGTERM,
+                )
+        except (OSError, subprocess.SubprocessError):
+            try:
+                processo.kill() if forcado else processo.terminate()
+            except OSError:
+                pass
 
     @staticmethod
     def _git_em_execucao() -> tuple[bool | None, str]:
@@ -2028,6 +2394,7 @@ class GerenciadorGit:
         pasta: str,
         token: str,
         cancel_event=None,
+        callback_progresso=None,
     ) -> "ResultadoGit":
         """Cria um histórico local novo, mantém os arquivos e substitui a branch remota.
 
@@ -2113,6 +2480,7 @@ class GerenciadorGit:
                 str(raiz),
                 token,
                 timeout=15,
+                callback_progresso=callback_progresso,
             )
             if not r_remoto.ok:
                 return False
@@ -2202,6 +2570,7 @@ class GerenciadorGit:
                 self._args_com_ignore_global(["add", "-A"], ignore_file),
                 str(raiz),
                 cancel_event=cancel_event,
+                callback_progresso=callback_progresso,
             )
             if not r_add.ok:
                 _restaurar_antigo()
@@ -2211,6 +2580,7 @@ class GerenciadorGit:
                 ["commit", "--no-edit", "-m", "Início limpo do histórico"],
                 str(raiz),
                 cancel_event=cancel_event,
+                callback_progresso=callback_progresso,
             )
             if not r_commit.ok:
                 _restaurar_antigo()
@@ -2221,6 +2591,7 @@ class GerenciadorGit:
                 str(raiz),
                 token,
                 cancel_event=cancel_event,
+                callback_progresso=callback_progresso,
             )
             if not r_push.ok:
                 # Um timeout pode acontecer depois de o GitHub já ter aceitado
@@ -2422,10 +2793,14 @@ class GerenciadorGit:
         return arquivos
 
     def arquivos_alterados_resultado(
-        self, pasta: str
+        self, pasta: str, callback_progresso=None
     ) -> tuple[list[dict], ResultadoGit]:
         """Retorna alterações e preserva erros do git status para a UI."""
-        r = self._executar(["status", "--porcelain"], pasta)
+        r = self._executar(
+            ["status", "--porcelain"],
+            pasta,
+            callback_progresso=callback_progresso,
+        )
         if not r.ok:
             return [], r
 
@@ -2493,6 +2868,7 @@ class GerenciadorGit:
         arquivos: list[str] = None,
         caminho_arquivo_ignore: str | None = None,
         cancel_event=None,
+        callback_progresso=None,
     ) -> ResultadoGit:
         """
         Equivalente a: git add [arquivos] + git commit -m mensagem
@@ -2510,6 +2886,7 @@ class GerenciadorGit:
             pasta,
             caminho_arquivo=ignore_file,
             cancel_event=cancel_event,
+            callback_progresso=callback_progresso,
         )
         if not removidos.ok:
             return removidos
@@ -2524,6 +2901,7 @@ class GerenciadorGit:
                 ),
                 pasta,
                 cancel_event=cancel_event,
+                callback_progresso=callback_progresso,
             )
             if not r_version.ok:
                 return r_version
@@ -2537,6 +2915,7 @@ class GerenciadorGit:
                     ),
                     pasta,
                     cancel_event=cancel_event,
+                    callback_progresso=callback_progresso,
                 )
                 if not r.ok:
 
@@ -2547,6 +2926,7 @@ class GerenciadorGit:
                 self._args_com_ignore_global(["add", "."], ignore_file),
                 pasta,
                 cancel_event=cancel_event,
+                callback_progresso=callback_progresso,
             )
             if not r.ok:
 
@@ -2558,6 +2938,7 @@ class GerenciadorGit:
             ["commit", "--no-edit", "-m", mensagem],
             pasta,
             cancel_event=cancel_event,
+            callback_progresso=callback_progresso,
         )
 
     def _validar_ignorados_pendentes(
@@ -2596,46 +2977,69 @@ class GerenciadorGit:
                 )
             commits = selecionados
 
-        bloqueados = {}
+        ignorados = set()
+        arquivos_acima_limite = {}
         for commit in commits:
             for item in commit.get("arquivos_bloqueados", []):
                 caminho = str(item.get("caminho", "")).strip()
-                if caminho:
-                    bloqueados.setdefault(caminho, set()).update(
-                        item.get("motivos", [])
-                    )
-            for item in (
-                *commit.get("arquivos_pesados", []),
-                *commit.get("pastas_pesadas", []),
-            ):
+                if caminho and any(
+                    motivo in {".gitignore", "Ignore Global"}
+                    for motivo in item.get("motivos", [])
+                ):
+                    ignorados.add(caminho)
+            ignorados.update(
+                str(caminho).strip()
+                for caminho in commit.get("arquivos_ignorados", [])
+                if str(caminho).strip()
+            )
+            for item in commit.get("arquivos_pesados", []):
                 caminho = str(item.get("caminho", "")).strip()
-                if caminho:
-                    bloqueados.setdefault(caminho, set()).add("acima de 100 MB")
-            for caminho in commit.get("arquivos_ignorados", []):
-                caminho = str(caminho or "").strip()
-                if caminho:
-                    bloqueados.setdefault(caminho, set()).add("Ignore Global")
-        if bloqueados:
+                tamanho = int(item.get("tamanho_bytes", 0) or 0)
+                if caminho and tamanho >= LIMITE_ARQUIVO_GIT_GRANDE_BYTES:
+                    anterior = arquivos_acima_limite.get(caminho, 0)
+                    arquivos_acima_limite[caminho] = max(anterior, tamanho)
+            for item in commit.get("arquivos_bloqueados", []):
+                caminho = str(item.get("caminho", "")).strip()
+                tamanho = int(item.get("tamanho_bytes", 0) or 0)
+                motivos = set(item.get("motivos", []))
+                if (
+                    caminho
+                    and not item.get("eh_pasta")
+                    and tamanho >= LIMITE_ARQUIVO_GIT_GRANDE_BYTES
+                    and any("100 MB" in motivo for motivo in motivos)
+                ):
+                    anterior = arquivos_acima_limite.get(caminho, 0)
+                    arquivos_acima_limite[caminho] = max(anterior, tamanho)
+
+        if arquivos_acima_limite:
             lista = "\n".join(
-                f"• {caminho}"
-                + (
-                    f" ({', '.join(sorted(motivos))})"
-                    if motivos else ""
+                f"• {caminho} — {tamanho:,} bytes"
+                for caminho, tamanho in sorted(
+                    arquivos_acima_limite.items(),
+                    key=lambda item: (-item[1], item[0].casefold()),
                 )
-                for caminho, motivos in list(sorted(bloqueados.items()))[:10]
             )
             return ResultadoGit(
                 ok=False,
                 saida="",
                 erro=(
-                    "Envio bloqueado: os commits pendentes incluem arquivos "
-                    "ignorados ou acima do limite de 100 MB:\n"
+                    "Envio bloqueado: arquivos individuais atingem o limite "
+                    "de 100 MiB:\n"
                     f"{lista}\n"
-                    "Removê-los do índice não apaga esses blobs dos commits "
-                    "anteriores. Use a ação de limpeza do histórico no painel Enviar."
+                    "Use a limpeza do histórico no painel Enviar para removê-los."
                 ),
             )
-        return ResultadoGit(ok=True, saida="", erro="")
+        aviso = ""
+        if ignorados:
+            lista = "\n".join(
+                f"• {caminho}" for caminho in sorted(ignorados)[:10]
+            )
+            aviso = (
+                "Aviso: os commits pendentes contêm arquivos listados no "
+                ".gitignore / Ignore Global"
+                + (f":\n{lista}" if lista else "")
+            )
+        return ResultadoGit(ok=True, saida=aviso, erro="")
 
     @staticmethod
     def _push_rejeitado_por_historico_divergente(erro: str) -> bool:
@@ -2775,6 +3179,7 @@ class GerenciadorGit:
         branch: str,
         cancel_event=None,
         hash_versao: str = "",
+        callback_progresso=None,
     ) -> ResultadoGit:
         rebase = self._executar_autenticado(
             [
@@ -2784,6 +3189,7 @@ class GerenciadorGit:
             pasta,
             token,
             cancel_event=cancel_event,
+            callback_progresso=callback_progresso,
         )
         if rebase.ok:
             return rebase
@@ -2808,6 +3214,7 @@ class GerenciadorGit:
             pasta,
             token,
             cancel_event=cancel_event,
+            callback_progresso=callback_progresso,
         )
         if fallback.ok:
             return fallback
@@ -2825,12 +3232,14 @@ class GerenciadorGit:
         branch: str,
         argumentos_push: list[str],
         cancel_event=None,
+        callback_progresso=None,
     ) -> ResultadoGit:
         primeiro_push = self._executar_autenticado(
             argumentos_push,
             pasta,
             token,
             cancel_event=cancel_event,
+            callback_progresso=callback_progresso,
         )
         if (
             primeiro_push.ok
@@ -2841,7 +3250,11 @@ class GerenciadorGit:
             return primeiro_push
 
         sincronizacao = self._baixar_para_sincronizacao(
-            pasta, token, branch, cancel_event=cancel_event
+            pasta,
+            token,
+            branch,
+            cancel_event=cancel_event,
+            callback_progresso=callback_progresso,
         )
         if not sincronizacao.ok:
             return sincronizacao
@@ -2850,6 +3263,7 @@ class GerenciadorGit:
             pasta,
             token,
             cancel_event=cancel_event,
+            callback_progresso=callback_progresso,
         )
         if not segundo_push.ok:
             return segundo_push
@@ -2868,6 +3282,7 @@ class GerenciadorGit:
         hash_versao: str,
         cancel_event=None,
         preferencia: str = "",
+        callback_progresso=None,
     ) -> ResultadoGit:
         """Rebaseia somente até a versão escolhida, sem mover a branch local."""
         fetch = self._executar_autenticado(
@@ -2875,6 +3290,7 @@ class GerenciadorGit:
             pasta,
             token,
             cancel_event=cancel_event,
+            callback_progresso=callback_progresso,
         )
         if not fetch.ok:
             return fetch
@@ -2954,6 +3370,7 @@ class GerenciadorGit:
                     caminho_temporario,
                     token,
                     cancel_event=cancel_event,
+                    callback_progresso=callback_progresso,
                 )
             else:
                 sincronizacao = self._executar_autenticado(
@@ -2961,6 +3378,7 @@ class GerenciadorGit:
                     caminho_temporario,
                     token,
                     cancel_event=cancel_event,
+                    callback_progresso=callback_progresso,
                 )
             if not sincronizacao.ok:
                 conflito = self._resultado_conflito_sincronizacao(
@@ -2984,6 +3402,7 @@ class GerenciadorGit:
                     caminho_temporario,
                     token,
                     cancel_event=cancel_event,
+                    callback_progresso=callback_progresso,
                 )
                 if not fallback.ok:
                     conflito = self._resultado_conflito_sincronizacao(
@@ -3005,6 +3424,7 @@ class GerenciadorGit:
                 caminho_temporario,
                 token,
                 cancel_event=cancel_event,
+                callback_progresso=callback_progresso,
             )
             if not push.ok:
                 resultado_final = push
@@ -3050,6 +3470,7 @@ class GerenciadorGit:
         preferencia: str,
         hash_versao: str = "",
         cancel_event=None,
+        callback_progresso=None,
     ) -> ResultadoGit:
         """Conclui o envio após a escolha explícita de um lado do conflito."""
         if preferencia not in {"local", "github"}:
@@ -3067,6 +3488,7 @@ class GerenciadorGit:
                 hash_versao,
                 cancel_event=cancel_event,
                 preferencia=preferencia,
+                callback_progresso=callback_progresso,
             )
 
         fetch = self._executar_autenticado(
@@ -3074,6 +3496,7 @@ class GerenciadorGit:
             pasta,
             token,
             cancel_event=cancel_event,
+            callback_progresso=callback_progresso,
         )
         if not fetch.ok:
             return fetch
@@ -3088,6 +3511,7 @@ class GerenciadorGit:
             pasta,
             token,
             cancel_event=cancel_event,
+            callback_progresso=callback_progresso,
         )
         if not rebase.ok:
             conflito = self._resultado_conflito_sincronizacao(pasta)
@@ -3097,6 +3521,7 @@ class GerenciadorGit:
             pasta,
             token,
             cancel_event=cancel_event,
+            callback_progresso=callback_progresso,
         )
         if not push.ok:
             return push
@@ -3113,8 +3538,9 @@ class GerenciadorGit:
         token: str,
         caminho_arquivo_ignore: str | None = None,
         cancel_event=None,
+        callback_progresso=None,
     ) -> ResultadoGit:
-        """Envia usando helper temporário, sem token na URL ou nos argumentos."""
+        """Envia usando autenticação GitHub via ambiente do subprocesso."""
         ignore_file, erro_ignore = self._arquivo_ignore_global(
             caminho_arquivo_ignore
         )
@@ -3141,6 +3567,7 @@ class GerenciadorGit:
             branch,
             ["push", "-u", "origin", branch],
             cancel_event=cancel_event,
+            callback_progresso=callback_progresso,
         )
         for tentativa in range(2):
             if r.ok or "Operação demorou demais" not in r.erro:
@@ -3161,6 +3588,7 @@ class GerenciadorGit:
                 pasta,
                 token,
                 cancel_event=cancel_event,
+                callback_progresso=callback_progresso,
             )
 
         return r
@@ -3172,6 +3600,7 @@ class GerenciadorGit:
         hash_versao: str,
         caminho_arquivo_ignore: str | None = None,
         cancel_event=None,
+        callback_progresso=None,
     ) -> ResultadoGit:
         """Envia a branch até um commit, sem reescrever o histórico remoto."""
         ignore_file, erro_ignore = self._arquivo_ignore_global(
@@ -3206,12 +3635,22 @@ class GerenciadorGit:
                 saida="",
                 erro="Não há uma ramificação local ativa para enviar.",
             )
-        primeiro_push = self._executar_autenticado(
-            ["push", "origin", f"{hash_versao}:{branch}"],
-            pasta,
-            token,
-            cancel_event=cancel_event,
-        )
+        argumentos_push = ["push", "origin", f"{hash_versao}:{branch}"]
+        if callback_progresso is None:
+            primeiro_push = self._executar_autenticado(
+                argumentos_push,
+                pasta,
+                token,
+                cancel_event=cancel_event,
+            )
+        else:
+            primeiro_push = self._executar_autenticado(
+                argumentos_push,
+                pasta,
+                token,
+                cancel_event=cancel_event,
+                callback_progresso=callback_progresso,
+            )
         if (
             primeiro_push.ok
             or not self._push_rejeitado_por_historico_divergente(
@@ -3225,6 +3664,7 @@ class GerenciadorGit:
             branch,
             hash_versao,
             cancel_event=cancel_event,
+            callback_progresso=callback_progresso,
         )
 
     def enviar_forcado(
@@ -3233,6 +3673,7 @@ class GerenciadorGit:
         token: str,
         caminho_arquivo_ignore: str | None = None,
         cancel_event=None,
+        callback_progresso=None,
     ) -> ResultadoGit:
         """git push --force origin <branch_atual>.
         Usa --force (não --force-with-lease) porque o ref local pode estar
@@ -3263,6 +3704,7 @@ class GerenciadorGit:
             pasta,
             token,
             cancel_event=cancel_event,
+            callback_progresso=callback_progresso,
         )
 
     def baixar_e_reenviar(
@@ -3270,12 +3712,17 @@ class GerenciadorGit:
         pasta: str,
         token: str,
         cancel_event=None,
+        callback_progresso=None,
     ) -> ResultadoGit:
         """Atualiza sem editor interativo e tenta publicar a branch local."""
         branch = self.branch_atual(pasta)
 
         r_pull = self._baixar_para_sincronizacao(
-            pasta, token, branch, cancel_event=cancel_event
+            pasta,
+            token,
+            branch,
+            cancel_event=cancel_event,
+            callback_progresso=callback_progresso,
         )
         if not r_pull.ok:
             return r_pull
@@ -3285,6 +3732,7 @@ class GerenciadorGit:
             pasta,
             token,
             cancel_event=cancel_event,
+            callback_progresso=callback_progresso,
         )
         if not push.ok:
             return push
@@ -3300,6 +3748,7 @@ class GerenciadorGit:
         pasta: str,
         token: str = "",
         cancel_event=None,
+        callback_progresso=None,
     ) -> ResultadoGit:
         """git pull --no-edit origin <branch_atual> sem abrir um editor."""
         branch = self.branch_atual(pasta)
@@ -3309,12 +3758,22 @@ class GerenciadorGit:
             pasta,
             token,
             cancel_event=cancel_event,
+            callback_progresso=callback_progresso,
         )
 
-    def baixar_projeto(self, url: str, destino: str, token: str) -> ResultadoGit:
-        """Clona preservando a URL original e usando helper temporário."""
+    def baixar_projeto(
+        self,
+        url: str,
+        destino: str,
+        token: str,
+        callback_progresso=None,
+    ) -> ResultadoGit:
+        """Clona com autenticação do ambiente, preservando a URL original."""
         return self._executar_autenticado(
-            ["clone", url, destino], None, token
+            ["clone", url, destino],
+            None,
+            token,
+            callback_progresso=callback_progresso,
         )
 
     def executar_autenticado(
@@ -3322,6 +3781,7 @@ class GerenciadorGit:
         args: list[str],
         pasta: str | None,
         token: str,
+        callback_progresso=None,
     ) -> ResultadoGit:
         """Executa uma operação Git adicional sem expor a credencial.
 
@@ -3329,7 +3789,12 @@ class GerenciadorGit:
         método específico (por exemplo, publicar uma tag) devem usar esta API
         em vez de montar URL/ambiente com token.
         """
-        return self._executar_autenticado(args, pasta, token)
+        return self._executar_autenticado(
+            args,
+            pasta,
+            token,
+            callback_progresso=callback_progresso,
+        )
 
     @staticmethod
     def _url_eh_github(url: str) -> bool:
@@ -3359,15 +3824,11 @@ class GerenciadorGit:
         args: list[str],
         pasta: str | None,
         token: str,
-        timeout: int = 60,
+        timeout: int = 300,
         cancel_event=None,
+        callback_progresso=None,
     ) -> ResultadoGit:
-        """Executa Git com uma credencial temporária isolada por operação.
-
-        O token fica somente no arquivo temporário do credential helper durante
-        o processo filho. Ele não entra na URL, nos argumentos nem no remoto
-        persistido em `.git/config`.
-        """
+        """Executa GitHub HTTPS com autenticação no ambiente do subprocesso."""
         usa_github = self._operacao_usa_github(args, pasta)
         if not usa_github:
             return self._executar(
@@ -3376,76 +3837,90 @@ class GerenciadorGit:
                 {"GIT_TERMINAL_PROMPT": "0"},
                 timeout=timeout,
                 cancel_event=cancel_event,
+                callback_progresso=callback_progresso,
             )
         from .git_config import config_github
 
         sessao = config_github()
         token = sessao.token if sessao.esta_logado() else ""
-
-        credencial_path = ""
-        try:
-            if token:
-                with tempfile.NamedTemporaryFile(
-                    mode="w",
-                    encoding="utf-8",
-                    prefix="hen_git_",
-                    suffix=".credentials",
-                    delete=False,
-                ) as credencial:
-                    credencial.write(
-                        "https://x-access-token:"
-                        f"{quote(token, safe='')}@github.com\n"
-                    )
-                    credencial_path = credencial.name
-                try:
-                    os.chmod(credencial_path, 0o600)
-                except OSError:
-                    pass
-
-            configuracoes = [
-                "-c",
-                "credential.helper=",
-                "-c",
-                "http.https://github.com/.extraheader=",
-                "-c",
-                "url.https://github.com/.insteadOf=git@github.com:",
-                "-c",
-                "url.https://github.com/.insteadOf=ssh://git@github.com/",
-            ]
-            if credencial_path:
-                configuracoes.extend([
-                    "-c",
-                    f'credential.helper=store --file="{credencial_path}"',
-                ])
-            resultado = self._executar(
-                [*configuracoes, *args],
-                pasta,
-                {"GIT_TERMINAL_PROMPT": "0"},
-                timeout=timeout,
-                cancel_event=cancel_event,
-            )
-            texto_credencial = quote(token, safe="") if token else ""
-            def _ocultar_credencial(texto: str) -> str:
-                texto = str(texto or "")
-                if token:
-                    texto = texto.replace(token, "[credencial omitida]")
-                if texto_credencial:
-                    texto = texto.replace(
-                        texto_credencial, "[credencial omitida]"
-                    )
-                return texto
-
+        if not token:
             return ResultadoGit(
-                ok=resultado.ok,
-                saida=_ocultar_credencial(resultado.saida),
-                erro=_ocultar_credencial(resultado.erro),
+                ok=False,
+                saida="",
+                erro="Nenhuma conta GitHub autenticada ativa.",
             )
-        finally:
-            if credencial_path:
-                try:
-                    os.unlink(credencial_path)
-                except OSError:
-                    pass
+
+        try:
+            config_count = int(os.environ.get("GIT_CONFIG_COUNT", "0"))
+        except ValueError:
+            return ResultadoGit(
+                ok=False,
+                saida="",
+                erro="GIT_CONFIG_COUNT contém um valor inválido.",
+            )
+        if config_count < 0:
+            return ResultadoGit(
+                ok=False,
+                saida="",
+                erro="GIT_CONFIG_COUNT não pode ser negativo.",
+            )
+
+        b64 = base64.b64encode(
+            f"x-access-token:{token}".encode("utf-8")
+        ).decode("ascii")
+        ambiente = {
+            "GIT_TERMINAL_PROMPT": "0",
+            "GCM_INTERACTIVE": "never",
+            "GIT_CONFIG_COUNT": str(config_count + 2),
+            f"GIT_CONFIG_KEY_{config_count}": "credential.helper",
+            f"GIT_CONFIG_VALUE_{config_count}": "",
+            f"GIT_CONFIG_KEY_{config_count + 1}": (
+                "http.https://github.com/.extraheader"
+            ),
+            f"GIT_CONFIG_VALUE_{config_count + 1}": (
+                f"AUTHORIZATION: basic {b64}"
+            ),
+        }
+        configuracoes_url = [
+            "-c",
+            "url.https://github.com/.insteadOf=git@github.com:",
+            "-c",
+            "url.https://github.com/.insteadOf=ssh://git@github.com/",
+        ]
+
+        def _ocultar_credencial(texto: str) -> str:
+            texto = str(texto or "")
+            return texto.replace(token, "[credencial omitida]").replace(
+                b64, "[credencial omitida]"
+            )
+
+        def _progresso_sem_credencial(evento):
+            if callback_progresso is None:
+                return
+            evento_seguro = dict(evento)
+            evento_seguro["line"] = _ocultar_credencial(
+                evento_seguro.get("line", "")
+            )
+            callback_progresso(evento_seguro)
+
+        resultado = self._executar(
+            [*configuracoes_url, *args],
+            pasta,
+            ambiente,
+            timeout=timeout,
+            cancel_event=cancel_event,
+            callback_progresso=(
+                _progresso_sem_credencial
+                if callback_progresso is not None
+                else None
+            ),
+        )
+
+        return ResultadoGit(
+            ok=resultado.ok,
+            saida=_ocultar_credencial(resultado.saida),
+            erro=_ocultar_credencial(resultado.erro),
+        )
 
     def historico(
         self,
@@ -3619,7 +4094,7 @@ class GerenciadorGit:
                 motivos = []
                 if detalhe_ignore:
                     motivos.append(detalhe_ignore.get("origem", ".gitignore"))
-                if tamanho > LIMITE_ARQUIVO_GIT_GRANDE_BYTES:
+                if tamanho >= LIMITE_ARQUIVO_GIT_GRANDE_BYTES:
                     motivos.append("> 100 MB")
                 if motivos:
                     versao["arquivos_bloqueados"].append({

@@ -1,4 +1,4 @@
-# _MOTORES_.EDITORES/Mult_Linguas/C_CPP/__init__.py
+# 📁 _MOTORES_/EDITORES/Mult_Linguas/C_CPP/__init__.py
 """
 CCppProvider — suporte para C e C++.
 

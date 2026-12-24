@@ -1,4 +1,4 @@
-# 📁 _MOTORES_/Git/a__git_ui_entrar.py
+# 📁 _MOTORES_/GITS/a__git_ui_entrar.py
 import threading
 from PySide6.QtCore import Qt, Signal, QTimer, QObject
 from PySide6.QtWidgets import (

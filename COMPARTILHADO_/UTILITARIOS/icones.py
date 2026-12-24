@@ -1,4 +1,4 @@
-# 📁 COMPARTILHADO_/icones.py
+# 📁 COMPARTILHADO_/UTILITARIOS/icones.py
 """
 Wrapper central para todos os ícones qtawesome da IDE hen.
 Lê as cores diretamente do tema ativo — basta chamar icone_tema()
@@ -24,4 +24,14 @@ def icone_tema(nome: str, tipo: str = "icone", **kwargs):
     if cor is None:
         cor = tema_global().cor(chave, COR_BTN_ICONE_TEXTO_qta)  # senão lê do tema
 
-    return qta.icon(nome, color=cor, **kwargs)
+    try:
+        return qta.icon(nome, color=cor, **kwargs)
+    except Exception:
+        # Alguns nomes mudaram entre versões de qtawesome/fontawesome.
+        # Nunca deixe um nome inválido quebrar a barra de status ou o painel.
+        try:
+            fallback = "mdi6.cog" if nome.startswith(("mdi.", "mdi6.")) else "fa5s.cog"
+            return qta.icon(fallback, color=cor, **kwargs)
+        except Exception:
+            from PySide6.QtGui import QIcon
+            return QIcon()

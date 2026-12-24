@@ -8,6 +8,7 @@ IMP-03: extração de _WorkerBase
 """
 from PySide6.QtCore import QObject
 from LOG_.log import log
+from ..cadeia_provedores import executar_cadeia, validar_modelo_config
 
 
 class _WorkerBase(QObject):
@@ -15,7 +16,7 @@ class _WorkerBase(QObject):
     Base para workers de IA não-streaming (Critico, Planejador, HenWorker).
 
     Interface esperada nas subclasses:
-      - self.config: dict         — provedor configurado
+      - self.config: dict ou lista de (prioridade, config)
       - self._mensagens() -> list — monta o payload de mensagens
       - Um Signal próprio para emitir o resultado
 
@@ -24,14 +25,42 @@ class _WorkerBase(QObject):
       self.meu_signal.emit(texto)
     """
 
+    papel = "auxiliar"
+
     def _chamar(self, max_tokens: int = 512, temperature: float = 0.2) -> str:
         """Chama a IA (rede ou Ollama) e retorna o texto da resposta.
-        Lança exceção em caso de falha — o caller deve capturar."""
-        if self.config.get("tipo") == "interna":
-            return self._ollama(max_tokens)
-        return self._rede(max_tokens, temperature)
+        Tenta cada provedor configurado com o mesmo payload de mensagens."""
+        candidatos = (
+            self.config
+            if isinstance(self.config, list)
+            else [(1, self.config)]
+        )
+        mensagens = self._mensagens()
 
-    def _rede(self, max_tokens: int, temperature: float) -> str:
+        def executar(config: dict, payload: list) -> str:
+            configuracao_anterior = self.config
+            self.config = config
+            try:
+                if self.config.get("tipo") == "interna":
+                    return self._ollama(max_tokens, payload)
+                return self._rede(max_tokens, temperature, payload)
+            finally:
+                self.config = configuracao_anterior
+
+        return executar_cadeia(
+            self.papel,
+            candidatos,
+            mensagens,
+            executar,
+            extrair_conteudo=lambda texto: texto,
+        )
+
+    def _rede(
+        self,
+        max_tokens: int,
+        temperature: float,
+        mensagens: list | None = None,
+    ) -> str:
         """Chama qualquer IA externa com API compatível com OpenAI."""
         from openai import OpenAI
         import re as _re
@@ -52,17 +81,22 @@ class _WorkerBase(QObject):
             or self.config.get("openrouter_key")
             or ""
         )
-        client = OpenAI(base_url=base_url, api_key=chave)
+        modelo = validar_modelo_config(self.config)
+        client = OpenAI(
+            base_url=base_url,
+            api_key=chave,
+            timeout=self.config.get("timeout", 120),
+        )
         resp = client.chat.completions.create(
-            model=self.config.get("modelo", ""),
-            messages=self._mensagens(),
+            model=modelo,
+            messages=mensagens if mensagens is not None else self._mensagens(),
             max_tokens=max_tokens,
             temperature=temperature,
             stream=False,
         )
         return resp.choices[0].message.content or ""
 
-    def _ollama(self, max_tokens: int) -> str:
+    def _ollama(self, max_tokens: int, mensagens: list | None = None) -> str:
         """Chama IA local via Ollama (protocolo próprio, sem streaming)."""
         import requests
 
@@ -74,9 +108,13 @@ class _WorkerBase(QObject):
         url  = f"{base.rstrip('/')}/api/chat"
         body = {
             "model":    self.config.get("modelo", "llama3"),
-            "messages": self._mensagens(),
+            "messages": mensagens if mensagens is not None else self._mensagens(),
             "stream":   False,
         }
-        r = requests.post(url, json=body, timeout=120)
+        r = requests.post(
+            url,
+            json=body,
+            timeout=self.config.get("timeout", 120),
+        )
         r.raise_for_status()
         return r.json().get("message", {}).get("content", "")

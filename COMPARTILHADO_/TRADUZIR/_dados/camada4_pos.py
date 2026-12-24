@@ -1,3 +1,4 @@
+# 📁 COMPARTILHADO_/TRADUZIR/_dados/camada4_pos.py
 """Compatibilidade: pós-processamento do tradutor oficial."""
 
 from _MOTORES_.TRADUTOR._dados.camada4_pos import (

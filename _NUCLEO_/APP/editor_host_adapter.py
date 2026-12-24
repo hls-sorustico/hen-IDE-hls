@@ -1,3 +1,4 @@
+# 📁 _NUCLEO_/APP/editor_host_adapter.py
 """Adaptador transitório da API atual da MainWindow para EditorHost.
 
 O adaptador é isolado do pacote ``_NUCLEO_.APP.Main_window`` para poder ser testado
@@ -108,6 +109,18 @@ class LegacyMainWindowEditorHost:
             if callable(garantir_visivel):
                 garantir_visivel()
         return None
+
+    def open_url(self, url: str) -> EditorActionResult:
+        navegador = getattr(self._window, "_navegador_host", None)
+        abrir = getattr(navegador, "abrir_url", None)
+        if not callable(abrir):
+            return CapabilityUnavailable(
+                "open_url", "O serviço do NAVEGADOR não está disponível."
+            )
+        resultado = abrir(url)
+        if isinstance(resultado, CapabilityUnavailable):
+            self.show_status(resultado.message, 5000, error=True)
+        return resultado
 
     def _editor_para_caminho(self, path: str):
         tabs = getattr(self._window, "tabs", None)
@@ -398,6 +411,23 @@ class LegacyMainWindowEditorHost:
 
         mostrar(message, timeout_ms)
         return None
+
+    def preparar_cabecalho_novo_arquivo(self, path: str, conteudo: str):
+        if not self._motor_ativo("SAC") or not self.project_path:
+            return None
+        try:
+            from _MOTORES_.SAC.formatar_codigo import (
+                preparar_cabecalho_novo_arquivo,
+            )
+
+            return preparar_cabecalho_novo_arquivo(
+                path, self.project_path, conteudo
+            )
+        except (ImportError, OSError, RuntimeError, UnicodeError, ValueError) as exc:
+            return CapabilityUnavailable(
+                "prepare_file_header",
+                f"Não foi possível preparar o cabeçalho SAC: {exc}",
+            )
 
     def anexar_contexto_chat(
         self,

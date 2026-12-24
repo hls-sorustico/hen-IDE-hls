@@ -2,7 +2,7 @@
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 hen IDE — Componente permanente _NUCLEO_.FILE_TREE
-Última atualização: 2026-11-24 (promoção para o núcleo)
+Última atualização: 2026-12-19 (linhas-guia da hierarquia configuráveis)
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 FILE_TREE é parte do núcleo e permanece carregada em todos os perfis. O pacote
@@ -54,7 +54,13 @@ foi dividido em submódulos para facilitar manutenção.
                          _WorkerTamanhoPasta(QObject) — calcula tamanho da
                                                     .venv recursivamente usando
                                                     os.scandir + pilha explícita
-                                                    (substituiu os.walk);
+                                                    (substituiu os.walk); thread
+                                                    e worker ficam retidos pelo
+                                                    módulo até finished, mesmo
+                                                    se o painel for destruído;
+                                                    emite caminho + tamanhos para
+                                                    conectar ao slot do painel
+                                                    sem lambda de captura;
                                                     mesmo padrão de nucleo_indice.py
 
   _modelo.py           Modelos Qt da árvore.
@@ -80,6 +86,23 @@ foi dividido em submódulos para facilitar manutenção.
                                                         compartilhada com painel
                                                       set_modo_staging(bool) — liga/
                                                         desliga modo staging
+                         _ArvoreArquivos         — QTreeView própria: _nivel() e
+                                                    drawBranches() usam
+                                                    _pais_ate_raiz(), que para a
+                                                    subida do pai também pelo
+                                                    caminho no modelo fonte. Evita
+                                                    contar um nível a mais quando o
+                                                    QModelIndex da raiz do proxy
+                                                    não é idêntico ao pai devolvido.
+                                                    O cabeçalho identifica a raiz;
+                                                    arquivos soltos nela recebem
+                                                    um ponto quando as guias estão
+                                                    ativas. Pastas não recebem o
+                                                    marcador de arquivo.
+                                                    O botão da barra da FileTree
+                                                    oculta/mostra todas as linhas-
+                                                    guia hierárquicas; as setas
+                                                    permanecem visíveis.
 
   painel.py            Classe principal PainelArquivos.
                        (ver seção RESPONSABILIDADES abaixo)
@@ -92,7 +115,10 @@ foi dividido em submódulos para facilitar manutenção.
   UI
     - Barra de topo: MenuRecenteProjeto com botões ajuda/expandir/colapsar
       injetados em _lay.insertWidget() (sem barra extra)
-    - barra_acoes com botões: ajuda / expandir / colapsar / filtrar /
+    - Cabeçalho mostra somente o nome do projeto; a raiz não vira uma
+      linha/pasta artificial dentro da árvore
+    - barra_acoes com botões: ajuda / expandir / colapsar /
+      guias hierárquicas / filtrar /
       "✓ Marcar tudo" / "□ Desmarcar tudo" (últimos dois ocultos por padrão,
       visíveis apenas no modo staging)
     - QTreeView com modelo _IconProvider + proxy _ProxyOrdem
@@ -119,6 +145,8 @@ foi dividido em submódulos para facilitar manutenção.
     - Desfazer (Ctrl+Z) — pilha _historico: delete/rename/colar
     - Restaurar item da lixeira — QFileDialog escolhe destino
     - Esvaziar lixeira — apaga permanentemente todos os itens
+    - Atalhos operacionais ficam no bloco "FileTree" de atalhos.json:
+      Shift+F1/F2, Ctrl+R/C/X/V/Z, Del, Enter e Space.
 
   Git — indicadores visuais
     - _disparar_git_status() → _WorkerGit em QThread a cada 5s
@@ -272,8 +300,10 @@ Desfazer (Ctrl+Z):
 - Rename é inline (_tree.edit) — sem QInputDialog popup
 - Apagar NUNCA deleta permanentemente — sempre vai para .hen/lixeira/
 - _cache_icones é global ao módulo _auxiliares — limpar ao trocar pack
-- Sem QShortcut Ctrl+Alt+± no FileTree — conflita com o gerenciador de atalhos
-  do editor (dobragem de código). Botões na barra substituem.
+- O bloco "FileTree" do atalhos.json registra apenas atalhos que dependem de
+  contexto: Ctrl+C/X/V/Z, Ctrl+R, Del, Shift+F1/F2, Enter e Space. Eles são
+  habilitados somente enquanto o foco estiver na árvore. Ctrl+Alt+± continua
+  reservado ao editor para dobragem de código.
 - _WorkerGit falha silenciosamente — sem .git = sem indicadores, sem erro
 
 
@@ -282,6 +312,8 @@ Desfazer (Ctrl+Z):
 ─────────────────────────────────────────────────────────────────
 
 - _WorkerGit é QObject (não QThread) — usar moveToThread() antes de start()
+- _WorkerTamanhoPasta também é retido no módulo até QThread.finished para que
+  destruir o painel não invalide o QObject enquanto rodar() ainda emite sinais
 - _ProxyOrdem._PRIORIDADE: {".venv": 0, ".hen": 1} — menor = mais acima
 - _IconProvider.data() verifica .venv e .hen antes do fallback de pasta
 - MenuRecenteProjeto._lay guarda o QHBoxLayout; botões são inseridos
@@ -294,3 +326,34 @@ Desfazer (Ctrl+Z):
   o tema do sistema operacional (Windows/Linux/Mac)
 - _eh_pasta_no_status() não usa os.path.isdir() para evitar acesso a disco
   em tempo de pintura — verifica prefixo no próprio dict _status_git
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+HISTÓRICO RECENTE
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+- 2026-12-18: _ArvoreArquivos._nivel()/drawBranches() usam _pais_ate_raiz(),
+  que reconhece a raiz também pelo caminho no modelo fonte. Corrige o recuo
+  dos arquivos da raiz em relação às pastas.
+- 2026-12-21: cabeçalho indica "Raiz do projeto · <nome>", com caminho completo
+  em estilo discreto e caminho completo no tooltip; removido o traço exclusivo
+  dos arquivos diretos da raiz e indentação reduzida de 16px para 12px. A raiz
+  não é um item artificial.
+- 2026-12-21: texto "Raiz do projeto ·" removido do cabeçalho; restaurada a
+  exibição anterior, somente com o nome do projeto (e tamanho total após o
+  cálculo assíncrono).
+- 2026-12-21: recuo da árvore reduzido para 8px; com as guias ligadas, uma
+  linha vertical discreta identifica a raiz e três pontos substituem o traço
+  nos arquivos diretos. Linha e pontos ficam dentro da condição do toggle;
+  setas e cálculo da hierarquia não mudaram.
+- 2026-12-21: correção de escopo: indentação geral restaurada para 12px. A
+  linha e os pontos aparecem somente em arquivos diretamente na raiz; apenas
+  o conteúdo e o realce desses arquivos recebem recuo visual 4px menor no
+  delegate. Pastas e subpastas mantêm o posicionamento e a animação existentes.
+- 2026-12-21: nos arquivos soltos da raiz, marcador simplificado para um ponto
+  único e removida a linha vertical extra. O recuo visual específico deles
+  passou a 8px; indentação global continua em 12px.
+
+- 2026-12-18 (reforço): _ArvoreArquivos._nivel() calcula o nível por
+  os.path.relpath(caminho, caminho_raiz) — 0 para filhos diretos da raiz,
+  1 para filhos de pasta — e só cai em _pais_ate_raiz() se o caminho não
+  existir. Garante que arquivos soltos da raiz fiquem alinhados às pastas
+  da raiz mesmo quando o parent() do proxy não é idêntico ao rootIndex().

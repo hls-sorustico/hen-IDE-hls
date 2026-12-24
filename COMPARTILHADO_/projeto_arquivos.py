@@ -1,3 +1,4 @@
+# 📁 COMPARTILHADO_/projeto_arquivos.py
 import json
 import re
 from pathlib import Path
@@ -14,7 +15,7 @@ _CONTEUDO_CORPO_MAIN = (
     "if __name__ == \"__main__\":\n"
     "    main()\n"
 )
-_CONTEUDO_MAIN_PADRAO = "# 📁 main.py\n\n\n" + _CONTEUDO_CORPO_MAIN
+_CONTEUDO_MAIN_PADRAO = _CONTEUDO_CORPO_MAIN
 
 
 def localizar_readme(pasta_projeto: str) -> Path | None:
@@ -164,8 +165,24 @@ def _limitar_descricao(texto: str) -> str:
     return prefixo.rstrip(" ,;:-") + "…"
 
 
-def _validar_templates(templates: list[dict]) -> None:
+def validar_templates_projeto(templates: list[dict]) -> None:
+    """Valida toda a árvore do template antes de qualquer escrita em disco."""
     caminhos: dict[str, str] = {}
+    nomes_reservados = {
+        "CON", "PRN", "AUX", "NUL",
+        *(f"COM{i}" for i in range(1, 10)),
+        *(f"LPT{i}" for i in range(1, 10)),
+    }
+
+    def nome_valido(nome: str) -> bool:
+        return bool(
+            nome
+            and nome not in {".", ".."}
+            and not any(caractere in nome for caractere in '<>:"/\\|?*')
+            and not any(ord(caractere) < 32 for caractere in nome)
+            and nome == nome.rstrip(" .")
+            and nome.split(".", 1)[0].upper() not in nomes_reservados
+        )
 
     def registrar(caminho: str, tipo: str) -> None:
         chave = caminho.casefold()
@@ -192,13 +209,7 @@ def _validar_templates(templates: list[dict]) -> None:
                 raise ValueError("O template contém um item inválido.")
 
             nome = str(item.get("nome", "")).strip()
-            if (
-                not nome
-                or nome in {".", ".."}
-                or "/" in nome
-                or "\\" in nome
-                or "\0" in nome
-            ):
+            if not nome_valido(nome):
                 raise ValueError(f"Nome de arquivo ou pasta inválido: {nome!r}")
 
             relativo = f"{pasta}/{nome}" if pasta else nome
@@ -215,9 +226,13 @@ def _validar_templates(templates: list[dict]) -> None:
                 extensao
                 and (
                     not extensao.startswith(".")
-                    or "/" in extensao
-                    or "\\" in extensao
-                    or "\0" in extensao
+                    or extensao != extensao.strip()
+                    or any(
+                        caractere in extensao
+                        for caractere in '<>:"/\\|?*'
+                    )
+                    or any(ord(caractere) < 32 for caractere in extensao)
+                    or extensao.endswith((" ", "."))
                     or extensao in {".", ".."}
                 )
             ):
@@ -237,12 +252,13 @@ def criar_arquivos_projeto(
     templates: list[dict],
     valores_template: dict[str, str] | None = None,
 ) -> str:
-    """Cria a árvore do template, substitui marcadores e retorna o primeiro Python."""
-    _validar_templates(templates)
+    """Cria a árvore do template, aplica cabeçalhos SAC e retorna o primeiro Python."""
+    validar_templates_projeto(templates)
     valores_template = valores_template or {}
     raiz = Path(pasta_projeto)
     raiz.mkdir(parents=True, exist_ok=True)
     primeiro_py: Path | None = None
+    arquivos_criados: list[Path] = []
 
     def criar_itens(base: Path, itens: list[dict]) -> None:
         nonlocal primeiro_py
@@ -275,9 +291,9 @@ def criar_arquivos_projeto(
                     if not conteudo.endswith("\n"):
                         arquivo.write("\n")
                 elif extensao.casefold() == ".py":
-                    arquivo.write(f"# 📁 {nome_arquivo}\n")
                     if primeiro_py is None:
                         arquivo.write(_CONTEUDO_CORPO_MAIN)
+            arquivos_criados.append(caminho)
 
             if extensao.casefold() == ".py" and primeiro_py is None:
                 primeiro_py = caminho
@@ -289,6 +305,13 @@ def criar_arquivos_projeto(
         caminho_main = raiz / "main.py"
         if not caminho_main.exists():
             caminho_main.write_text(_CONTEUDO_MAIN_PADRAO, encoding="utf-8")
+            arquivos_criados.append(caminho_main)
         primeiro_py = caminho_main
+
+    if arquivos_criados:
+        from _MOTORES_.SAC.formatar_codigo import aplicar_cabecalho_arquivo
+
+        for caminho in arquivos_criados:
+            aplicar_cabecalho_arquivo(caminho, raiz)
 
     return str(primeiro_py)

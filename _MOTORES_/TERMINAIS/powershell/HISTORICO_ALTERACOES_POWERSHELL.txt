@@ -1,0 +1,111 @@
+Historico de alteracoes do terminal PowerShell
+==============================================
+
+Este arquivo complementa ARQUITETURA_POWERSHELL.txt. Registra o que foi
+investigado e alterado na sessao, para ajudar em futuras manutencoes.
+O estado descrito corresponde aos commits listados ao final deste documento.
+
+1. Problema de redesenho e caracteres repetidos
+------------------------------------------------
+Sintoma:
+- Ao digitar no PowerShell, o texto podia aparecer duplicado ou fora da
+  posicao esperada durante os redesenhos do prompt/linha pelo PSReadLine.
+
+Investigacao e causa identificada:
+- Os registros analisados mostraram uma escrita por tecla e um unico envio
+  dos bytes do comando para a tarefa; nao indicaram duplicacao na entrada.
+- O PSReadLine reposiciona o cursor com sequencias ANSI CUP, por exemplo
+  CSI linha;coluna H ou f.
+- O parser do PTY nao convertia CUP em evento de movimento absoluto. Com isso,
+  a saida de redesenho era aplicada na posicao errada no documento visual.
+
+Correcao:
+- pty_backend.py agora reconhece CSI H/f e produz eventos de reposicionamento
+  absoluto do cursor.
+- powershell/output.py aplica a linha e a coluna do evento usando as dimensoes
+  do PTY, e preenche com espacos quando o cursor avanca alem do texto existente.
+- Foram preservados WinPTY e o fluxo de saida TTY; o objetivo foi corrigir a
+  renderizacao do terminal PowerShell, sem mudar o terminal Run.
+
+Resultado e limite de validacao:
+- Os rastros do Windows mostraram o evento move_cursor aplicado e o tamanho do
+  documento coerente com os caracteres digitados e com o comando da tarefa.
+- Os testes de PTY relevantes foram atualizados/executados no trabalho da
+  correcao.
+- A execucao observada usou main.py. O executavel empacotado ainda precisa ser
+  validado separadamente.
+
+2. Diagnosticos opcionais do terminal
+-------------------------------------
+Implementacao:
+- O registrador compartilhado fica em COMPARTILHADO_/terminal_diagnostics.py.
+- COMPARTILHADO_/__init__.py registra o alias legado
+  "terminal_diagnostics" para manter imports existentes do terminal.
+- A ponte terminal_diagnostics.py que ficava na raiz foi removida por ser
+  redundante. Os imports legados continuam funcionando depois que
+  COMPARTILHADO_ e carregado.
+
+Ativacao:
+- Por padrao, o diagnostico detalhado nao e coletado.
+- HEN_TERMINAL_DIAGNOSTICS=1 habilita eventos operacionais em JSONL no
+  diretorio temporario do sistema, com o PID no nome do arquivo.
+- HEN_TERMINAL_ANSI_TRACE=1 habilita o rastro de controles ANSI junto aos logs
+  padrao do aplicativo, quando o registro de arquivos de log esta ativo.
+- Cada variavel tambem pode receber um caminho de arquivo para direcionar a
+  gravacao. Valores como 0, false, no e off desabilitam a respectiva coleta.
+
+Conteudo, custo e cuidado:
+- Os arquivos sao gravados em disco conforme os eventos chegam; o historico
+  nao e mantido inteiro em memoria pela funcionalidade de diagnostico.
+- O rastro ANSI registra bytes de controle em hexadecimal, sem registrar o
+  texto comum do terminal.
+- O diagnostico detalhado pode registrar informacoes de entrada/comando e deve
+  ser usado com cuidado: nao o ative enquanto digita senhas ou outros dados
+  sensiveis.
+- Arquivos de diagnostico antigos nao sao apagados automaticamente.
+
+3. Texto e link do cabecalho
+---------------------------
+- O texto de copyright e o link exibidos pelo terminal foram centralizados em
+  CONFIGURA_/__init__.py nas constantes TEXTO_CABECALHO_TERMINAL e
+  LINK_CABECALHO_TERMINAL.
+- powershell/commands.py consome essas configuracoes ao montar o cabecalho.
+- O link continua sendo inserido como link clicavel; para mudar o texto ou o
+  endereco, edite as constantes de configuracao, nao o comando hardcoded.
+- O link foi atualizado para o README do repositorio henIDE.
+
+4. Outras alteracoes solicitadas na mesma sequencia
+---------------------------------------------------
+- Foram atualizados atalhos em CONFIGURA_/atalhos.json conforme as alteracoes
+  feitas pelo usuario (incluindo ctrl-@ e ctrl-*).
+- RESPOSTA_GEMINI.txt foi esvaziado conforme solicitado pelo usuario.
+- Essas alteracoes sao configuracoes/conteudo do usuario, nao fazem parte da
+  correcao do redesenho do PowerShell.
+
+5. Testes e verificacoes
+------------------------
+- Depois da remocao do shim da raiz: python -m unittest
+  tests.test_terminal_diagnostics — 12 testes passaram.
+- python -m py_compile foi executado nos modulos de diagnostico e no teste.
+- git diff --check passou.
+- O terminal Run e o executavel empacotado nao foram validados nesta sessao.
+- O terminal Run nao foi alterado como parte da correcao do PSReadLine.
+
+6. Commits relacionados
+-----------------------
+- 6da34d4 Preserve PowerShell TTY redraw output
+- c28e4e1 Write PowerShell ANSI trace to AppData logs
+- 93558eb Fix PowerShell PSReadLine cursor redraw
+- bd2f5dd Make terminal diagnostics opt-in
+- dc92d61 Move PowerShell terminal banner into config
+- 93812dc Fix README link in __init__.py
+- a25257b Update terminal header link and shortcuts
+- a50473b Remove redundant diagnostics root shim
+
+Ao retomar o trabalho:
+- Consultar tambem ARQUITETURA_POWERSHELL.txt para a responsabilidade atual
+  de cada modulo.
+- Para diagnosticar novamente o redraw, coletar logs com seguranca e verificar
+  primeiro que diagnostico esta habilitado apenas quando necessario.
+- Validar explicitamente o executavel empacotado se a mudanca precisar ser
+  confirmada fora da execucao por main.py.

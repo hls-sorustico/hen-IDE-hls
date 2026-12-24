@@ -1,8 +1,8 @@
-# 📁 _MOTORES_.TERMINAIS/_STATUS_MOTORES_/terminal.txt
+# 📁 _MOTORES_/TERMINAIS/_STATUS_TERMINAIS_.txt
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 hen IDE — Módulo _MOTORES_.TERMINAIS
-Última atualização: 2026-11-30 (PTY tolerante a handles inválidos e noconsole)
+Última atualização: 2026-12-18 (imports do AbaLogPip)
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 # STATUS DO MÓDULO
@@ -55,9 +55,9 @@ hen IDE — Módulo _MOTORES_.TERMINAIS
 
 ## IMPLEMENTADO
 
-  - EXECUTAVELExplorer ligado à aba Executável do painel inferior
+  - ExecutavelExplorer ligado à opção Executável da aba Dist
     · Painel grava nome/versão/ícone/arquivo inicial dentro do projeto ativo
-    · Build local usa a .venv do projeto e módulos _MOTORES_.EXECUTAVEL compatíveis
+    · Build local usa a .venv do projeto e módulos _MOTORES_.DISTRIBUIR compatíveis
     · Release gera workflow e build_ci.py autônomo dentro do projeto
     · Push usa a sessão segura do Git; sem token em URL/argumentos e sem force-push
     · Tag já existente no GitHub é recusada em vez de sobrescrita
@@ -92,10 +92,8 @@ hen IDE — Módulo _MOTORES_.TERMINAIS
     AutocompleteExplorer — painel visual para autocomplete.json (Ctrl+6).
     Seção ambiente (pasta_venv, site_packages) + snippets (add/remove).
 
-  - _MOTORES_.TERMINAIS/nucleo_explorer.py
-    NucleoExplorer — painel visual para nucleo.json (Ctrl+7).
-    7 seções: formatador, diagnóstico, índice, ambiente, ia,
-    documentador (QPlainTextEdit), exportar (checkboxes).
+  - sac.json — configurações globais do SAC, aberto com Ctrl+7 no
+    JsonExplorer genérico; os controles visuais ficam na aba SAC > Configurações.
 
   - _MOTORES_.TERMINAIS/prompt_nucleo_explorer.py  [NOVO — Sessão 28 / IMP-D]
     PromptNucleoExplorer(QWidget) — editor visual para nucleo_prompts.json (Ctrl+0).
@@ -118,7 +116,7 @@ hen IDE — Módulo _MOTORES_.TERMINAIS
   - thema.json          → ThemaExplorer          (ícone: mdi.palette-outline)
   - atalhos.json        → AtalhoExplorer         (ícone: mdi.keyboard-outline)
   - autocomplete.json   → AutocompleteExplorer   (ícone: mdi.auto-fix)
-  - nucleo.json         → NucleoExplorer         (ícone: mdi.cog-outline)
+  - sac.json            → JsonExplorer genérico  (Ctrl+7)
   - configurar.json     → ConfigurarExplorer     (ícone: mdi.tune-vertical)
   - executavel.json     → ExecutavelExplorer     (ícone: mdi.file-cog-outline)
   - qualquer outro .json → JsonExplorer genérico
@@ -265,15 +263,15 @@ hen IDE — Módulo _MOTORES_.TERMINAIS
 ✅ executavel_explorer.py: _iniciar_release()/_proxima_etapa_release() —
    fila de git add -f/commit/tag -f/push via ProcessoThread; substitui o
    antigo Z__EXECUTAVEL/EXECUTAVEL_REPOSITORIO.py (pasta removida)
-✅ EXECUTAVEL_explorer.py: git add -f agora inclui build_ci_rel
+✅ executavel_explorer.py: git add -f agora inclui build_ci_rel
    (.hen/EXECUTAVEL/build_ci.py) gerado dentro do projeto do usuário,
-   em vez de forçar a pasta _MOTORES_.EXECUTAVEL (só existe no repo da IDE)
+   em vez de forçar a pasta _MOTORES_.DISTRIBUIR (só existe no repo da IDE)
 ⚠️  Primeiro teste real de release: build passou no Actions, "Publicar
    release" falhou com 403 "Resource not accessible by integration" —
    corrigido adicionando permissions: contents: write no release.yml
-   gerado (ver _MOTORES_.EXECUTAVEL / PENTE_FINO/PT_EXEC_RELESE.txt para detalhe)
+   gerado (ver _MOTORES_.DISTRIBUIR / PENTE_FINO/PT_EXEC_RELESE.txt para detalhe)
 ⚠️  Confirmado (usuário identificou): o script de build do Actions só
-   funcionava lançando a própria IDE, por importar de _MOTORES_.EXECUTAVEL/ —
+   funcionava lançando a própria IDE, por importar de _MOTORES_.DISTRIBUIR/ —
    corrigido com um gerador novo (gerador_build_ci.py) que escreve uma
    cópia autossuficiente do script dentro de cada projeto lançado
 
@@ -338,3 +336,12 @@ hen IDE — Módulo _MOTORES_.TERMINAIS
 ✅ terminal_tab_widget.py: abrir_aba_prompt_nucleo() — abre/foca PromptNucleoExplorer
 ✅ main_window/mixin_layout.py: abrir_prompt_nucleo() → terminal_tabs.abrir_aba_prompt_nucleo()
 ✅ main_window/base.py: QShortcut(Ctrl+0) + item "Prompts Núcleo" no menu Configurações
+
+
+--- 2026-12-18: Imports do AbaLogPip ---
+✅ aba_log_pip.py: adicionados imports de FONTE_MONO, COR_CINZA_TEXTO e
+   COR_SINTAXE_VARIAVEL_ESPECIAL (CONFIGURA_) e tema_global
+   (CONFIGURA_.gerenciador_tema).
+   Motivo: AbaLogPip() quebrava com NameError em open_pip_log, chamado pelo
+   menu "Instalar via pip" do validador de imports (o erro subia até o
+   eventFilter do editor).

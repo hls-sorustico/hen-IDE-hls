@@ -1,4 +1,4 @@
-# 📁 _NUCLEO_.APP/dialogo_novo_projeto.py
+# 📁 _NUCLEO_/APP/Boas_Vindas/dialogo_novo_projeto.py
 """
 Componentes do fluxo de criação e dos templates de novos projetos da hen IDE.
 """
@@ -8,6 +8,7 @@ import subprocess
 import sys
 import time
 import uuid
+from dataclasses import dataclass
 from PySide6.QtCore import Qt, QObject, QThread, Signal, QTimer
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
@@ -43,6 +44,7 @@ from COMPARTILHADO_.projeto_arquivos import (
     nome_diretorio_valido,
     salvar_metadados_projeto,
     sugerir_nome_diretorio,
+    validar_templates_projeto,
 )
 from COMPARTILHADO_.THREAD.thread_segura import _ThreadSegura
 from COMPARTILHADO_.THREAD.diagnostico_workers import ensure_task, event
@@ -66,6 +68,29 @@ def _tema_cor(chave: str, fallback: str) -> str:
         return fallback
 
 
+def _mostrar_popup_erro_criacao(parent, mensagem: str) -> None:
+    dialogo = QMessageBox(
+        QMessageBox.Critical,
+        "Não foi possível criar o projeto",
+        mensagem,
+        QMessageBox.Ok,
+        parent,
+    )
+    dialogo.setModal(True)
+    dialogo.setDefaultButton(QMessageBox.Ok)
+    dialogo.exec()
+
+
+@dataclass(frozen=True)
+class _DadosCriacaoProjeto:
+    nome_diretorio: str
+    nome_projeto: str
+    descricao: str
+    destino: str
+    python: str
+    templates: list[dict]
+
+
 # ──────────────────────────────────────────────────────────────────────────────
 # Thread: cria a .venv
 # ──────────────────────────────────────────────────────────────────────────────
@@ -73,12 +98,16 @@ def _tema_cor(chave: str, fallback: str) -> str:
 class _CriadorVenv(_ThreadSegura):
     concluido = Signal(str)
     erro      = Signal(str)
+    cancelado = Signal(str)
     progresso = Signal(str)
 
     def __init__(self, caminho: str, python_exe: str):
         super().__init__()
         self._caminho    = caminho
         self._python_exe = python_exe
+        self._proc = None
+        self._resultado = None
+        self._erro = ""
         ensure_task(self, "VENV")
         event(
             "TARGET_BOUND",
@@ -102,32 +131,71 @@ class _CriadorVenv(_ThreadSegura):
                 [self._python_exe, "-m", "venv", venv_path],
                 **opcoes_processo_sem_console(),
             )
+            self._proc = proc
             self.progresso.emit(
                 "Aguardando o Python concluir a criação do ambiente..."
             )
             _log("_CriadorVenv.run", "Popen lançado — aguardando proc.wait(timeout=120)")
-            try:
-                proc.wait(timeout=120)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait()
-                _log("_CriadorVenv.run", "TIMEOUT — processo morto")
-                self.erro.emit("Criação do .venv demorou demais (>2 min).")
+            limite = time.monotonic() + 120
+            while proc.poll() is None:
+                if self.isInterruptionRequested():
+                    self.cancelar()
+                    self._resultado = "cancelado"
+                    self.cancelado.emit(self._caminho)
+                    event("RESULT_EMITTED", "VENV", _task, obj=self, success=False,
+                          cancelled=True)
+                    return
+                if time.monotonic() >= limite:
+                    proc.kill()
+                    proc.wait()
+                    _log("_CriadorVenv.run", "TIMEOUT — processo morto")
+                    self._resultado = "erro"
+                    self._erro = "Criação do .venv demorou demais (>2 min)."
+                    self.erro.emit(self._erro)
+                    return
+                try:
+                    proc.wait(timeout=0.05)
+                except subprocess.TimeoutExpired:
+                    continue
+            if self.isInterruptionRequested():
+                self._resultado = "cancelado"
+                self.cancelado.emit(self._caminho)
+                event("RESULT_EMITTED", "VENV", _task, obj=self, success=False,
+                      cancelled=True)
                 return
             _log("_CriadorVenv.run", f"concluído — returncode={proc.returncode}")
             if proc.returncode == 0:
+                self._resultado = "concluido"
                 self.concluido.emit(self._caminho)
                 event("RESULT_EMITTED", "VENV", _task, obj=self, success=True)
             else:
-                self.erro.emit(f"python -m venv falhou (código {proc.returncode}).")
+                self._resultado = "erro"
+                self._erro = f"python -m venv falhou (código {proc.returncode})."
+                self.erro.emit(self._erro)
                 event("RESULT_EMITTED", "VENV", _task, obj=self, success=False,
                       returncode=proc.returncode)
         except Exception as e:
             _log("_CriadorVenv.run", f"EXCEÇÃO: {e}")
-            self.erro.emit(str(e))
+            self._resultado = "erro"
+            self._erro = str(e)
+            self.erro.emit(self._erro)
             event("ERROR", "VENV", _task, obj=self, error=str(e))
         finally:
             event("RUN_EXIT", "VENV", _task, obj=self)
+
+    def cancelar(self) -> None:
+        proc = getattr(self, "_proc", None)
+        if proc is None:
+            return
+        if proc.poll() is None:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+            try:
+                proc.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                pass
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Thread: busca Pythons no sistema
@@ -1430,7 +1498,14 @@ class _PainelNovoProjetoLegado(QWidget):
 
             return
 
+        try:
+            validar_templates_projeto(templates)
+        except ValueError as exc:
+            _mostrar_popup_erro_criacao(self, str(exc))
+            return
+
         caminho = os.path.join(destino, nome_diretorio)
+        self._caminho_existia_antes_criacao = os.path.exists(caminho)
 
         if os.path.exists(caminho):
             resp = QMessageBox.question(
@@ -1492,6 +1567,14 @@ class _PainelNovoProjetoLegado(QWidget):
         )
         from LOG_.log import log
         log.warning(f"[PainelNovoProjeto] venv falhou: {msg}")
+
+    def _reativar_apos_cancelamento(self) -> None:
+        self._btn_criar.setEnabled(True)
+        self._campo_diretorio.setReadOnly(False)
+        self._campo_nome_projeto.setReadOnly(False)
+        self._campo_descricao_projeto.setReadOnly(False)
+        self._area_progresso.setVisible(False)
+        self._label_resultado.setText("")
 
 
 class DialogoConteudoTemplate(QDialog):
@@ -1989,12 +2072,13 @@ class PainelNovoProjeto(QWidget):
         """Compatibilidade do antigo botão: solicita validação à JanelaPicker."""
         self.solicitar_criacao.emit()
 
-    def criar_agora(self) -> None:
+    def validar_dados_criacao(self) -> _DadosCriacaoProjeto:
+        """Retorna um snapshot validado sem criar arquivos nem iniciar workers."""
         nome_diretorio = self._campo_diretorio.text().strip()
         nome_projeto = self._campo_nome_projeto.text().strip()
         descricao_projeto = self._campo_descricao_projeto.text().strip()
-        python = self._python_selecionado
-
+        destino = self._destino.strip()
+        python = self._python_selecionado.strip()
         erros = []
         if not nome_diretorio:
             erros.append("• Informe o nome do diretório.")
@@ -2005,7 +2089,7 @@ class PainelNovoProjeto(QWidget):
             )
         if not nome_projeto:
             erros.append("• Informe o nome do projeto.")
-        if not self._destino or not os.path.isdir(self._destino):
+        if not destino or not os.path.isdir(destino):
             erros.append("• Escolha uma pasta de destino válida na Configuração.")
         if self._exigir_python and not python:
             erros.append("• Selecione ou informe um interpretador Python.")
@@ -2013,10 +2097,34 @@ class PainelNovoProjeto(QWidget):
             erros.append(f"• Interpretador não encontrado:\n  {python}")
 
         if erros:
-            QMessageBox.warning(self, "Campos obrigatórios", "\n".join(erros))
-            return
+            raise ValueError("\n".join(erros))
 
-        caminho = os.path.join(self._destino, nome_diretorio)
+        templates = self._templates_provider()
+        validar_templates_projeto(templates)
+        return _DadosCriacaoProjeto(
+            nome_diretorio=nome_diretorio,
+            nome_projeto=nome_projeto,
+            descricao=descricao_projeto,
+            destino=destino,
+            python=python,
+            templates=templates,
+        )
+
+    def _mostrar_erro_criacao(self, mensagem: str) -> None:
+        _mostrar_popup_erro_criacao(self, mensagem)
+
+    def criar_agora(
+        self, dados: _DadosCriacaoProjeto | None = None
+    ) -> bool:
+        try:
+            dados = dados or self.validar_dados_criacao()
+        except ValueError as exc:
+            self._mostrar_erro_criacao(str(exc))
+            return False
+
+        nome_diretorio = dados.nome_diretorio
+        caminho = os.path.join(dados.destino, nome_diretorio)
+        self._caminho_existia_antes_criacao = os.path.exists(caminho)
         if os.path.exists(caminho):
             resposta = QMessageBox.question(
                 self,
@@ -2026,26 +2134,24 @@ class PainelNovoProjeto(QWidget):
                 QMessageBox.No,
             )
             if resposta != QMessageBox.Yes:
-                return
+                return False
 
         try:
             primeiro_py = criar_arquivos_projeto(
                 caminho,
-                self._templates_provider(),
-                {"nome": nome_projeto, "descricao": descricao_projeto},
+                dados.templates,
+                {"nome": dados.nome_projeto, "descricao": dados.descricao},
             )
             salvar_metadados_projeto(
                 caminho,
-                nome=nome_projeto,
-                descricao=descricao_projeto,
+                nome=dados.nome_projeto,
+                descricao=dados.descricao,
             )
         except (OSError, ValueError) as exc:
-            QMessageBox.critical(
-                self,
-                "Não foi possível criar o projeto",
-                f"Falha ao gravar os arquivos do projeto:\n{exc}",
+            self._mostrar_erro_criacao(
+                f"Falha ao gravar os arquivos do projeto:\n{exc}"
             )
-            return
+            return False
 
         self._main_py = primeiro_py
         self._caminho_projeto = caminho
@@ -2055,7 +2161,8 @@ class PainelNovoProjeto(QWidget):
         self._campo_descricao_projeto.setReadOnly(True)
         self._area_progresso.setVisible(True)
         self._label_resultado.setText("")
-        self.criar_projeto.emit(nome_diretorio, self._destino, python)
+        self.criar_projeto.emit(nome_diretorio, dados.destino, dados.python)
+        return True
 
     def _ao_venv_criado(self, caminho: str) -> None:
         self._label_progresso.setText("✔  Ambiente virtual criado.")
@@ -2071,3 +2178,11 @@ class PainelNovoProjeto(QWidget):
             "Projeto aberto sem .venv — configure o ambiente manualmente."
         )
         _log("_ao_venv_erro", f"venv falhou: {msg}")
+
+    def _reativar_apos_cancelamento(self) -> None:
+        self._btn_criar.setEnabled(True)
+        self._campo_diretorio.setReadOnly(False)
+        self._campo_nome_projeto.setReadOnly(False)
+        self._campo_descricao_projeto.setReadOnly(False)
+        self._area_progresso.setVisible(False)
+        self._label_resultado.setText("")

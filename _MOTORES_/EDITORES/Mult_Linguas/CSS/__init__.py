@@ -1,12 +1,11 @@
-# _MOTORES_.EDITORES/Mult_Linguas/CSS/__init__.py
+# 📁 _MOTORES_/EDITORES/Mult_Linguas/CSS/__init__.py
 """
 CSSProvider — suporte para CSS/SCSS/SASS/LESS.
 
 Realce: reutiliza RealceSintaxeJS (cores de seletores, propriedades e valores).
-Outline: 'none' — tree_js não captura sintaxe CSS; outline CSS planejado para futuro.
+Outline: seletores e grupos @media/@supports em árvore CSS.
 Execução: can_run=False — arquivos CSS não são executáveis diretamente.
 
-Pendente futuro: 'tree_css' extraindo seletores, @keyframes, @media, @mixin.
 """
 from __future__ import annotations
 import re
@@ -23,7 +22,7 @@ class CSSProvider(LanguageProvider):
     extensions    = ['.css', '.scss', '.sass', '.less']
     name          = 'CSS'
 
-    outline_mode  = 'none'
+    outline_mode  = 'tree_css'
     lint          = False
     autocomplete  = 'none'
 

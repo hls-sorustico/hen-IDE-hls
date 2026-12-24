@@ -1,3 +1,4 @@
+# 📁 _NUCLEO_/APP/search_host_adapter.py
 """Adaptador da MainWindow para os serviços do contrato SearchHost."""
 
 from _NUCLEO_.contratos import CapabilityUnavailable, EditorActionResult

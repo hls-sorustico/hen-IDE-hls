@@ -31,7 +31,7 @@ Zero hex hardcoded nos widgets principais.
 **Menus e AppData**
 Todo QMenu → `henContextMenu`. Todo caminho de AppData → `from _APPDATA_ import appdata`.
 
-## BUG ATIVO documentado
-`SqliteSaver.from_conn_string()` retorna `_GeneratorContextManager` em vez de objeto usável.
-Resultado: grafo LangGraph fica None → pipeline linear assume automaticamente.
-Fix de 3 linhas documentado em `_DOC_IAS.txt` — pendente de aplicação.
+## CHECKPOINTER SQLITE
+Use `sqlite3.connect(..., check_same_thread=False)` e passe o `SqliteSaver(conn)`
+diretamente ao grafo. Não use `SqliteSaver.from_conn_string()` como objeto
+executável: na versão integrada essa API retorna um gerenciador de contexto.

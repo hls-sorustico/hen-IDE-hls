@@ -1,12 +1,13 @@
-# 📁 _MOTORES_.TERMINAIS/Mult_Terminais/html_visor.py
+# 📁 _MOTORES_/TERMINAIS/Mult_Terminais/html_visor.py
 """
 HTMLVisorTerminal — painel de execução dedicado para arquivos HTML.
 
 Abre quando o usuário pressiona F1 em um .html/.htm.
-Não roda processo — abre o arquivo no navegador padrão do sistema.
+Não roda processo — abre o preview no NAVEGADOR interno via host do NÚCLEO.
 
 Recursos:
-  - Botão "Abrir no navegador" → QDesktopServices.openUrl (file://)
+  - Botão principal abre a página pelo NAVEGADOR interno
+  - Ação separada abre no sistema após clique explícito
   - Toggle "Auto-atualizar" → QFileSystemWatcher dispara reabertura no browser
     a cada salvamento detectado
   - Log de eventos (hora, status, erros)
@@ -18,14 +19,8 @@ from PySide6.QtCore import (
     QSize,
     Qt,
     QTimer,
-    QUrl,
 )
-from PySide6.QtGui import (
-    QColor,
-    QDesktopServices,
-    QTextCharFormat,
-    QTextCursor,
-)
+from PySide6.QtGui import QColor, QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import (
     QCheckBox,
     QHBoxLayout,
@@ -40,7 +35,6 @@ from PySide6.QtWidgets import (
 from CONFIGURA_ import FONTE_MONO
 from COMPARTILHADO_.UTILITARIOS.icones import icone_tema
 from CONFIGURA_.gerenciador_tema import tema_global
-from LOG_.log import log
 
 class HTMLVisorTerminal(QWidget):
     """
@@ -52,11 +46,14 @@ class HTMLVisorTerminal(QWidget):
       3. set_arquivo(novo) reutiliza a aba para outro .html.
     """
 
-    def __init__(self, arquivo: str = "", parent=None) -> None:
+    def __init__(
+        self, arquivo: str = "", parent=None, navegador_host=None
+    ) -> None:
         super().__init__(parent)
         # _nome é lido por TerminalTabWidget para identificar a aba
         self._nome    = 'HTML'
         self._arquivo = arquivo
+        self._navegador_host = navegador_host
         self._watcher = QFileSystemWatcher(self)
         self._watcher.fileChanged.connect(self._ao_arquivo_mudar)
 
@@ -129,6 +126,14 @@ class HTMLVisorTerminal(QWidget):
         hbtn.addWidget(self._btn_abrir)
         vc.addLayout(hbtn)
 
+        self._btn_abrir_externo = QPushButton("Abrir externamente")
+        self._btn_abrir_externo.setFixedHeight(30)
+        self._btn_abrir_externo.clicked.connect(self.abrir_externamente)
+        hbtn_externo = QHBoxLayout()
+        hbtn_externo.setAlignment(Qt.AlignCenter)
+        hbtn_externo.addWidget(self._btn_abrir_externo)
+        vc.addLayout(hbtn_externo)
+
         # Toggle auto-atualizar
         self._chk_auto = QCheckBox("♻  Auto-atualizar no navegador ao salvar")
         self._chk_auto.toggled.connect(self._ao_toggle_auto)
@@ -197,6 +202,11 @@ class HTMLVisorTerminal(QWidget):
             f"QCheckBox::indicator:unchecked {{ border: 1px solid {txt2}; border-radius: 2px; background: {fundo}; }}"
             f"QCheckBox::indicator:checked   {{ border: 1px solid {acento}; border-radius: 2px; background: {fundo2}; }}"
         )
+        self._btn_abrir_externo.setStyleSheet(
+            f"QPushButton {{ background: transparent; color: {txt2}; "
+            f"border: 1px solid {txt2}; padding: 4px 14px; border-radius: 4px; }}"
+            f"QPushButton:hover {{ color: {acento}; border-color: {acento}; }}"
+        )
         self._lbl_status.setStyleSheet(
             f"font-size: 10px; color: {txt2}; background: transparent;"
         )
@@ -225,28 +235,61 @@ class HTMLVisorTerminal(QWidget):
         QTimer.singleShot(80, self.abrir_no_navegador)
 
     def abrir_no_navegador(self) -> None:
-        """Abre o arquivo HTML no navegador padrão do sistema."""
+        """Abre o HTML no navegador interno usando um servidor local temporário."""
         if not self._arquivo or not os.path.isfile(self._arquivo):
             self._log(f"Arquivo não encontrado: {self._arquivo or '(nenhum)'}", erro=True)
-
             return
 
-        url = QUrl.fromLocalFile(self._arquivo)
-        ok  = QDesktopServices.openUrl(url)
+        abrir = getattr(self._navegador_host, "abrir_arquivo_html", None)
+        if not callable(abrir):
+            self._log(
+                "O serviço de preview HTML do NÚCLEO não está disponível.",
+                erro=True,
+            )
+            return
+        resultado = abrir(self._arquivo)
+        if resultado is not None:
+            self._log(
+                getattr(resultado, "message", "Falha ao abrir no NAVEGADOR interno."),
+                erro=True,
+            )
+            return
 
         from datetime import datetime
         hora = datetime.now().strftime("%H:%M:%S")
+        self._lbl_status.setText(f"Solicitado ao NAVEGADOR interno: {hora}")
+        self._log(
+            f"[{hora}]  Preview interno solicitado: {os.path.basename(self._arquivo)}"
+        )
 
-        if ok:
-            self._lbl_status.setText(f"Última abertura: {hora}")
-            self._log(f"[{hora}]  Aberto no navegador: {os.path.basename(self._arquivo)}")
-        else:
-            self._log(f"[{hora}]  Falha ao abrir no navegador.", erro=True)
-            log.erro(f"HTMLVisorTerminal: QDesktopServices.openUrl falhou — {self._arquivo}")
+    def abrir_externamente(self) -> None:
+        """Abre o arquivo no sistema após ação explícita do usuário."""
+        abrir = getattr(
+            self._navegador_host, "abrir_arquivo_html_externo", None
+        )
+        if not callable(abrir):
+            self._log(
+                "O serviço de abertura externa do NÚCLEO não está disponível.",
+                erro=True,
+            )
+            return
+        resultado = abrir(self._arquivo)
+        if resultado is not None:
+            self._log(
+                getattr(resultado, "message", "Falha ao abrir externamente."),
+                erro=True,
+            )
+            return
+        self._log(f"Aberto externamente: {os.path.basename(self._arquivo)}")
 
     def parar(self) -> None:
         """Chamado pelo TerminalTabWidget ao fechar a aba."""
         self._parar_watch()
+        encerrar = getattr(
+            self._navegador_host, "encerrar_preview_html", None
+        )
+        if callable(encerrar):
+            encerrar()
 
     def atualizar_tema(self, _tema: dict = None) -> None:
         """Chamado pela MainWindow ao trocar tema — reaplica todas as cores."""

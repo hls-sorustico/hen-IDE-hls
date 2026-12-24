@@ -1,4 +1,4 @@
-# _MOTORES_/SAC/sac_ia.py
+# 📁 _MOTORES_/SAC/sac_ia.py
 """
 Módulo centralizado de chamadas à IA para o SAC.
 

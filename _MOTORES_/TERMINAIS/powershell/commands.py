@@ -1,15 +1,65 @@
+# 📁 _MOTORES_/TERMINAIS/powershell/commands.py
 """Responsabilidades de commands do terminal PowerShell."""
+
+from functools import partial
 
 from ._shared import *
 
 
 class CommandsMixin:
-    def enviar_comando(self, cmd: str):
+    def enviar_comando(
+        self,
+        cmd: str,
+        *,
+        source: str = "command",
+        trace_id: str | None = None,
+    ):
         from _MOTORES_.TERMINAIS.pty_backend import codificar_linha_comando
+        from COMPARTILHADO_.terminal_diagnostics import (
+            registrar_evento,
+            registrar_evento_operacional,
+        )
 
         if cmd.strip():
             self._ultimo_comando       = cmd
             self._ultimo_cmd_executado = cmd
+        task_id = (
+            getattr(self, "_task_trace_id", None)
+            if source == "task"
+            else None
+        )
+        trace_id = trace_id or task_id
+        registrar_evento(
+            "powershell",
+            "command_submit",
+            session_id=getattr(self, "_terminal_id", None),
+            mode=getattr(self._pty_backend, "mode", None),
+            task_id=task_id,
+            source=source,
+            command=cmd,
+        )
+        registrar_evento_operacional(
+            "powershell",
+            "command_submit",
+            session_id=getattr(self, "_terminal_id", None),
+            task_id=task_id,
+            trace_id=trace_id,
+            source=source,
+            mode=getattr(self._pty_backend, "mode", None),
+            command_chars=len(cmd),
+        )
+
+        def escrever_rastreado(payload):
+            source_anterior = getattr(self, "_terminal_write_source", None)
+            trace_anterior = getattr(self, "_terminal_write_trace_id", None)
+            self._terminal_write_source = source
+            self._terminal_write_trace_id = trace_id
+            try:
+                return self._pty_backend.escrever(payload)
+            finally:
+                self._terminal_write_source = source_anterior
+                self._terminal_write_trace_id = trace_anterior
+
         if self._pty_backend and self._pty_backend.mode == "qprocess":
             marcador = f"__HEN_CMD_DONE_{uuid.uuid4().hex}__"
             self._qprocess_prompt_marker = marcador
@@ -19,11 +69,9 @@ class CommandsMixin:
                 f'Write-Output ("{marcador}" + (Get-Location).Path)'
             )
             payload = f"{comando}\n{complemento}" if comando else complemento
-            self._pty_backend.escrever(
-                codificar_linha_comando(payload, tty=False)
-            )
+            escrever_rastreado(codificar_linha_comando(payload, tty=False))
             return
-        self._pty_backend.escrever(
+        escrever_rastreado(
             codificar_linha_comando(cmd, tty=self._pty_backend.is_tty())
         )
 
@@ -174,11 +222,16 @@ class CommandsMixin:
         self.console.clear()
         self._resetar_saida_terminal()
         if self._projeto_para_mostrar:
+            from CONFIGURA_ import (
+                LINK_CABECALHO_TERMINAL,
+                TEXTO_CABECALHO_TERMINAL,
+            )
+
             self._write_colored(
-                "Copyright (C) Microsoft Corporation. All rights reserved.\n\n",
+                f"{TEXTO_CABECALHO_TERMINAL}\n\n",
                 self._cor_texto
             )
-            self._inserir_ansi("https://github.com/hen-riqls/hen_IDE/blob/main/README.md\n")
+            self._inserir_ansi(f"{LINK_CABECALHO_TERMINAL}\n")
             self._write_colored("─" * 60 + "\n\n", "#444444")
             nome_proj = os.path.basename(self._projeto_para_mostrar)
             venv_txt  = "  [.venv ✓]" if self._venv_ativo else "  [sem .venv]"
@@ -212,10 +265,29 @@ class CommandsMixin:
         self._mark_input_start()
         # ── hook de tarefa: envia o comando pendente após setup ──────────
         if self._comando_tarefa:
-            from PySide6.QtCore import QTimer
             _cmd = self._comando_tarefa
             self._comando_tarefa = ""
-            QTimer.singleShot(80, lambda: self.enviar_comando(_cmd))
+            from COMPARTILHADO_.terminal_diagnostics import (
+                registrar_evento_operacional,
+            )
+
+            registrar_evento_operacional(
+                "powershell",
+                "task_command_scheduled",
+                session_id=getattr(self, "_terminal_id", None),
+                task_id=getattr(self, "_task_trace_id", None),
+                source="setup_complete",
+                command_chars=len(_cmd),
+            )
+            self._agendar_callback_sessao(
+                80,
+                partial(
+                    self.enviar_comando,
+                    _cmd,
+                    source="task",
+                    trace_id=getattr(self, "_task_trace_id", None),
+                ),
+            )
 
 
     def _encontrar_arquivo_projeto(self, nome: str) -> str:

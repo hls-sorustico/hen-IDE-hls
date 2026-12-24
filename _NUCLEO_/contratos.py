@@ -1,3 +1,4 @@
+# 📁 _NUCLEO_/contratos.py
 """Contratos independentes de Qt usados nas fronteiras entre módulos.
 
 Este arquivo não importa a MainWindow nem widgets. Os adaptadores de cada
@@ -184,6 +185,10 @@ class EditorHost(Protocol):
         """Abre e solicita a execução de um arquivo específico."""
         ...
 
+    def open_url(self, url: str) -> EditorActionResult:
+        """Encaminha uma URL HTTP(S) ao NAVEGADOR pelo núcleo."""
+        ...
+
     def start_debug(self) -> EditorActionResult:
         """Solicita uma sessão de depuração para o editor ativo."""
         ...
@@ -341,8 +346,10 @@ class IntelligenceHost(Protocol):
         path: str | None,
         lines: tuple[int, int] | None = None,
         content: str | None = None,
+        diagnostics: list[dict] | None = None,
+        modified: bool = False,
     ) -> EditorActionResult:
-        """Sincroniza o chip sugerido do arquivo/seleção ativa do editor."""
+        """Sincroniza o arquivo ativo, seleção e diagnósticos do editor."""
         ...
 
     def anexar_contexto_chat(
@@ -357,10 +364,8 @@ class IntelligenceHost(Protocol):
         """Anexa contexto à próxima mensagem e abre o chat se necessário."""
         ...
 
-    def obter_contexto_pagina_ativa(
-        self,
-    ) -> Mapping[str, str] | CapabilityUnavailable:
-        """Obtém contexto web somente quando a IA solicita explicitamente."""
+    def solicitar_contexto_pagina_ativa(self) -> EditorActionResult:
+        """Pede ao navegador uma captura assíncrona após ação explícita."""
         ...
 
     def open_file(self, path: str) -> EditorActionResult:
@@ -424,15 +429,20 @@ class IntelligenceHost(Protocol):
     ) -> EditorActionResult:
         ...
 
-    def obter_contexto_pagina_ativa(
-        self,
-    ) -> Mapping[str, str] | CapabilityUnavailable:
-        """Obtém contexto web somente quando a IA solicita explicitamente."""
-        ...
-
-
 class NavegadorHost(Protocol):
     """Serviços do núcleo expostos ao painel de navegador integrado."""
+
+    def obter_preferencias_navegador(
+        self,
+    ) -> dict[str, bool | str] | CapabilityUnavailable:
+        """Lê as preferências neutras do navegador."""
+        ...
+
+    def definir_preferencia_navegador(
+        self, chave: str, valor: bool | str
+    ) -> EditorActionResult:
+        """Persiste uma preferência pelo gerenciador neutro do núcleo."""
+        ...
 
     def abrir_url(
         self, url: str, nova_aba: bool = False
@@ -440,10 +450,32 @@ class NavegadorHost(Protocol):
         """Abre um endereço na aba web atual ou cria uma nova."""
         ...
 
-    def obter_contexto_pagina_ativa(
-        self,
-    ) -> Mapping[str, str] | CapabilityUnavailable:
-        """Retorna ``url``, ``titulo`` e ``conteudo_texto`` da página ativa."""
+    def abrir_url_externo(self, url: str) -> EditorActionResult:
+        """Abre um endereço HTTP(S) validado no navegador do sistema."""
+        ...
+
+    def abrir_url_local_dev(self, url: str) -> EditorActionResult:
+        """Abre ou atualiza uma origem de desenvolvimento sem ativar a aba."""
+        ...
+
+    def abrir_url_de_terminal(self, url: str) -> EditorActionResult:
+        """Encaminha cliques HTTP(S) dos terminais ao navegador apropriado."""
+        ...
+
+    def abrir_arquivo_html(self, path: str) -> EditorActionResult:
+        """Serve um HTML local por HTTP temporário e abre-o internamente."""
+        ...
+
+    def abrir_arquivo_html_externo(self, path: str) -> EditorActionResult:
+        """Abre um HTML local no sistema após ação explícita do usuário."""
+        ...
+
+    def encerrar_preview_html(self) -> EditorActionResult:
+        """Encerra o servidor temporário do preview HTML local."""
+        ...
+
+    def solicitar_contexto_pagina_ia(self) -> EditorActionResult:
+        """Solicita uma captura da página após ação explícita do usuário."""
         ...
 
     def show_status(
@@ -548,7 +580,7 @@ class EnvironmentHost(Protocol):
 
 
 class ExecutableHost(Protocol):
-    """Serviços do núcleo e dos motores vizinhos usados pelo motor EXECUTAVEL."""
+    """Serviços do núcleo e dos motores vizinhos usados pelo motor DISTRIBUIR."""
 
     @property
     def project_path(self) -> str | None:
@@ -633,7 +665,7 @@ class ExecutableHost(Protocol):
         project_path: str,
         authenticated: bool = False,
     ) -> GitCommandResult | CapabilityUnavailable:
-        """Executa Git pelo motor GITS sem expor credenciais ao motor EXECUTAVEL."""
+        """Executa Git pelo motor GITS sem expor credenciais ao motor DISTRIBUIR."""
         ...
 
 

@@ -1,4 +1,4 @@
-# 📁 _NUCLEO_.APP/janela_flutuante.py
+# 📁 _NUCLEO_/APP/janela_flutuante.py
 """
 JanelaEditorFlutuante — janela OS independente criada quando o usuário
 arrasta uma aba para fora da barra de abas.

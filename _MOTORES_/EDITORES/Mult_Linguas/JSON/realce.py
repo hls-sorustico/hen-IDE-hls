@@ -1,4 +1,4 @@
-# 📁 _MOTORES_.EDITORES/Funcionalidades/realce_sintaxe_json.py
+# 📁 _MOTORES_/EDITORES/Mult_Linguas/JSON/realce.py
 """
 Realce de sintaxe JSONC — JSON with Comments.
 Suporta:

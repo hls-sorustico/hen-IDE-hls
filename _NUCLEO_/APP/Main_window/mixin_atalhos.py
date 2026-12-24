@@ -1,3 +1,4 @@
+# 📁 _NUCLEO_/APP/Main_window/mixin_atalhos.py
 """MixinAtalhos — atalhos de edição/navegação do editor.
 
 Parte do pacote main_window/ — ver main_window/__init__.py.
@@ -53,6 +54,7 @@ from PySide6.QtCore import QEvent, QRectF
 from PySide6.QtCore import Qt, QTimer, QSize, QThread, Signal, QSettings
 from ..tab_widget import TabWidget
 from ..terminal_tab_widget import TerminalTabWidget
+from _NUCLEO_.contratos import CapabilityUnavailable
 
 from CONFIGURA_.gerenciador_atalhos import GerenciadorAtalhos
 from CONFIGURA_.gerenciador_tema import tema_global
@@ -141,6 +143,91 @@ class MixinAtalhos:
 
     Mixin combinado em MainWindow — depende dos atributos criados por
     MainWindowBase.__init__/_montar_ui (self.tabs, self.painel_arquivos, etc.)."""
+
+    def _filetree_contexto(self):
+        painel = getattr(self, "painel_arquivos", None)
+        if painel is None:
+            return None, None, None
+        try:
+            indice = painel._tree.currentIndex()
+            caminho = (
+                painel._model.filePath(painel._proxy.mapToSource(indice))
+                if indice.isValid()
+                else ""
+            )
+        except (AttributeError, RuntimeError):
+            caminho = ""
+        if caminho:
+            import os
+            pasta = (
+                os.path.dirname(caminho)
+                if os.path.isfile(caminho)
+                else caminho
+            )
+        else:
+            pasta = getattr(painel, "_caminho_atual", None)
+        return painel, caminho, pasta
+
+    def filetree_novo_arquivo(self):
+        painel, _, pasta = self._filetree_contexto()
+        if painel is not None and pasta:
+            painel._criar_arquivo(pasta)
+
+    def filetree_nova_pasta(self):
+        painel, _, pasta = self._filetree_contexto()
+        if painel is not None and pasta:
+            painel._criar_pasta(pasta)
+
+    def filetree_renomear(self):
+        painel, caminho, _ = self._filetree_contexto()
+        if painel is not None and caminho:
+            painel._renomear(caminho)
+
+    def filetree_copiar(self):
+        painel, caminho, _ = self._filetree_contexto()
+        if painel is not None and caminho:
+            painel._copiar(caminho)
+
+    def filetree_recortar(self):
+        painel, caminho, _ = self._filetree_contexto()
+        if painel is not None and caminho:
+            painel._recortar(caminho)
+
+    def filetree_colar(self):
+        painel, _, _ = self._filetree_contexto()
+        if painel is not None:
+            painel._colar()
+
+    def filetree_apagar(self):
+        painel, _, _ = self._filetree_contexto()
+        if painel is not None:
+            painel._apagar_selecionados()
+
+    def filetree_desfazer(self):
+        painel, _, _ = self._filetree_contexto()
+        if painel is not None:
+            painel._desfazer()
+
+    def filetree_abrir(self):
+        painel, caminho, _ = self._filetree_contexto()
+        if painel is None or not caminho:
+            return
+        import os
+        if os.path.isfile(caminho):
+            painel._notificar_arquivo_aberto(caminho)
+        elif os.path.isdir(caminho):
+            indice = painel._tree.currentIndex()
+            if painel._tree.isExpanded(indice):
+                painel._tree.collapse(indice)
+            else:
+                painel._tree.expand(indice)
+
+    def filetree_abrir_previa(self):
+        painel, caminho, _ = self._filetree_contexto()
+        if painel is not None and caminho:
+            import os
+            if os.path.isfile(caminho):
+                painel.arquivo_clicado_simples.emit(caminho)
 
     def desfazer(self):
         e = self.tabs.get_current_editor()
@@ -406,6 +493,43 @@ class MixinAtalhos:
         self.statusBar().showMessage(
             "Formatador indisponível para o editor atual.", 5000
         )
+
+    def _executar_acao_sac(self, nome_metodo: str):
+        """Mostra o painel SAC e executa uma ação do projeto atual."""
+        if not getattr(self, "current_project_path", None):
+            self.statusBar().showMessage(
+                "Abra um projeto antes de executar esta ação do SAC.", 5000
+            )
+            return
+
+        paineis = getattr(self, "painel_abas_inferiores", None)
+        mostrar_sac = getattr(paineis, "mostrar_sac", None)
+        if not callable(mostrar_sac):
+            self.statusBar().showMessage(
+                "Os painéis inferiores não estão disponíveis.", 5000
+            )
+            return
+
+        resultado = mostrar_sac()
+        if isinstance(resultado, CapabilityUnavailable):
+            self.statusBar().showMessage(resultado.message, 5000)
+            return
+
+        painel_sac = getattr(self, "_painel_sac", None)
+        painel_projeto = getattr(painel_sac, "_projeto", None)
+        acao = getattr(painel_projeto, nome_metodo, None)
+        if not callable(acao):
+            self.statusBar().showMessage(
+                "A ação solicitada do SAC não está disponível.", 5000
+            )
+            return
+        acao()
+
+    def sac_atualizar_cabecalhos(self):
+        self._executar_acao_sac("_atualizar_cabecalhos")
+
+    def sac_formatar_projeto(self):
+        self._executar_acao_sac("_formatar")
 
     # ══════════════════════════════════════════════════════════════════
 

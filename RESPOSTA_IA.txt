@@ -1,0 +1,294 @@
+HEN IDE — REGISTRO DE ALTERAÇÕES PARA CONTINUIDADE
+Atualizado em: 21/12/2026
+
+Escopo geral
+------------
+As alterações abaixo são para a hen IDE desktop em Python/PySide6. Não foi
+criado aplicativo web ou mobile.
+
+1. Criação de projeto e painel lateral direito
+----------------------------------------------
+Criação de projeto:
+- Reforçada a validação de nomes, extensões e arquivos/pastas definidos nos
+  modelos predefinidos. Extensões informadas sem o ponto inicial devem ser
+  identificadas antes da criação, em vez de produzir um projeto incompleto.
+- Em caso de estrutura inválida, a criação deve apresentar erro compreensível
+  para o usuário corrigir os dados.
+- A criação da venv pode ser cancelada; o subprocesso é interrompido. A pasta
+  só é removida se tiver sido criada pela tentativa cancelada.
+
+Painel lateral direito:
+- Adicionada a opção persistente "Sem imagem" para ocultar a imagem do painel.
+
+Validação registrada na tarefa:
+- Compilação Python passou.
+- A suíte mais ampla teve três falhas em verificações de cabeçalhos SAC; foram
+  registradas como preexistentes e não foram alteradas nesta tarefa.
+
+2. QR Code nos menus de contexto dos editores
+---------------------------------------------
+- Adicionada opção para gerar QR Code pelo menu de contexto do editor normal
+  e do editor hen.
+- A seleção atual pode iniciar o conteúdo; também é possível inserir/editar
+  texto, URL ou telefone antes de gerar o QR Code e salvar em PNG.
+- Utilitário: COMPARTILHADO_/UTILITARIOS/qr_code.py.
+- Testes específicos do QR Code e compilação passaram.
+- A publicação `0eda4f0` incluiu essa funcionalidade; o commit também continha
+  outras alterações preexistentes no workspace.
+
+3. Edição básica de imagens
+---------------------------
+- Reformulado o visualizador de imagens em
+  _MOTORES_/TERMINAIS/visualizador_imagem.py.
+- Adicionada área "Editar imagem" com texto no topo/centro/rodapé, família,
+  tamanho, cor e alinhamento da fonte, além de recorte, rotação,
+  desfazer/refazer, impressão e "Salvar como".
+- Salvar como preserva o arquivo original.
+- Testes de UI não foram executados porque PySide6 não estava instalado no
+  ambiente utilizado. Compilação Python e git diff --check passaram.
+- Commit enviado: c9042af.
+
+4. Raiz e indentação do FileTree
+--------------------------------
+- A raiz real continua sendo o rootIndex da árvore; não foi criada uma pasta
+  artificial "Raiz".
+- O cabeçalho identifica discretamente "Raiz do projeto · <nome>" e mantém o
+  caminho completo no tooltip. O prefixo visual é menos destacado que o nome.
+- Indentação reduzida de 16 px para 12 px.
+- Removido o traço horizontal extra que aparecia somente nos arquivos
+  diretamente na raiz. As guias da hierarquia real e as setas das pastas
+  permanecem.
+- Ao fechar/limpar o projeto, o tooltip antigo também é limpo.
+- Documentação atualizada em _NUCLEO_/FILE_TREE/_DOC_FILETREE_.txt.
+- Teste direcionado: 3 testes passaram. Compilação e git diff --check passaram.
+- Commit enviado: 56424f7.
+- A aparência final ainda deve ser conferida na IDE.
+
+Estado de publicação e limites
+------------------------------
+- As alterações acima foram enviadas para origin/main nos commits citados.
+- Para o FileTree, a árvore de trabalho foi verificada limpa após o push.
+- Os testes estáticos/compilação não substituem a validação visual em Qt.
+- Não confundir os ambientes virtuais: venv de desenvolvimento da IDE,
+  venv do projeto do usuário e _venv_hen_ global têm finalidades distintas.
+
+5. Distribuição: Executável, Release e APK
+------------------------------------------
+- Renomeado o motor de `_MOTORES_/EXECUTAVEL/` para
+  `_MOTORES_/DISTRIBUIR/`. O ID canônico agora é `DISTRIBUIR`; o alias
+  `EXECUTAVEL` foi mantido para compatibilidade com perfis e seleções antigas.
+- A aba inferior externa de distribuição chama-se `Dist`. A composição atual
+  do painel inferior é Git / Dist / IATree / SAC; dentro de Dist ficam
+  Executável / Release / APK.
+- Os widgets de interface estão em `_MOTORES_/TERMINAIS/`:
+  `painel_dist.py` agrupa as três subtabs; `painel_executavel.py` e
+  `painel_release.py` são os painéis de configuração; `painel_apk.py` é apenas
+  um placeholder. `painel_dist.py` é um contêiner auxiliar, não uma quarta
+  opção mostrada ao usuário.
+- A lógica de build desktop local e publicação continua no motor
+  `_MOTORES_/DISTRIBUIR/`. Executável gera/testa o aplicativo desktop; Release
+  publica o executável pelo GitHub Actions. Release é o fluxo de publicação,
+  não uma plataforma separada.
+- A futura opção APK será para o usuário da IDE empacotar um projeto Android
+  compatível, não para empacotar a própria hen IDE. A IDE continua voltada a
+  Windows/desktop.
+- Criados os documentos
+  `_MOTORES_/TERMINAIS/_DOC_PAINEL_APK_.txt`,
+  `_MOTORES_/TERMINAIS/_DOC_PAINEL_DIST_.txt` e
+  `_MOTORES_/TERMINAIS/_DOC_PAINEL_EXECUTAVEL_.txt`, com referências
+  atualizadas em `_DOC_TERMINAIS_.txt` e
+  `_MOTORES_/DISTRIBUIR/_DOC_DISTRIBUIR_.txt`.
+- O documento de APK registra que não existe build Android implementado.
+  Para projetos Python/PySide6, a ferramenta considerada é
+  `pyside6-android-deploy`; requisitos documentados incluem host Linux/macOS,
+  Python 3.10+, JDK 17+, Android SDK, NDK r28c
+  (`28.2.13676358`) e wheels Android compatíveis de PySide6/Shiboken. Buildozer
+  e Cython são instalados no ambiente da ferramenta. WSL no Windows permanece
+  uma possibilidade a validar, não uma garantia de suporte.
+- SDK/NDK e wheels Android são componentes grandes; a documentação recomenda
+  não embuti-los no instalador da IDE. Permanecem em aberto a estratégia de
+  provisionamento/cache, execução do build e suporte a tipos de projeto além
+  de PySide6. Não instalar/configurar toolchain nem enviar projetos a runners
+  remotos sem decisão e consentimento explícitos.
+- Adicionada barra de progresso indeterminada no cabeçalho do terminal do
+  build Executável. Ela fica ativa durante o pipeline local e some quando a
+  operação termina; indica atividade, não percentual, pois o fluxo atual do
+  PyInstaller não fornece progresso percentual confiável. A barra não aparece
+  no Release. APK não foi alterado.
+- Validação da barra: 6 testes direcionados passaram; `py_compile` e
+  `git diff --check` passaram. Os testes direcionados não substituem teste
+  visual com PySide6.
+- Commits enviados para `origin/main`: `c69056c` (renomeação e organização
+  Dist), `c89f3a3` (documentação dos painéis) e `fc4b26e` (progresso do build
+  local).
+
+6. Terminal PowerShell, WinPTY e encerramento seguro
+----------------------------------------------------
+- Corrigido o redesenho do texto digitado no terminal PowerShell. Backspace e
+  DEL agora são interpretados pelo parser ANSI como movimento do cursor para a
+  esquerda, em vez de serem ignorados. Isso evita que o PSReadLine reapresente
+  partes antigas da linha e pareça duplicar ou embaralhar comandos digitados.
+- A implementação ficou em `_MOTORES_/TERMINAIS/pty_backend.py`, no parser
+  `TerminalOutputParser.feed()`.
+- A renderização do QTextEdit também passou a processar o evento
+  `move_column_delta`; a linha atual é movida corretamente sem inserir texto
+  duplicado.
+- Os callbacks assíncronos do terminal PowerShell deixaram de usar
+  `QTimer.singleShot()` isolado diretamente nos mixins. Foram substituídos por
+  `_agendar_callback_sessao()` em `input.py`, `output.py` e `commands.py`.
+- Esses timers ficam associados à sessão, são controlados por
+  `_timers_sessao_adiados` e são cancelados por `_cancelar_callbacks_sessao()`
+  antes da remoção/destruição do widget.
+- Melhorada a ordem de encerramento do WinPTY:
+  1. a thread leitora recebe o sinal de parada;
+  2. o processo recebe interrupção/encerramento solicitado;
+  3. o IDE aguarda o tempo configurado;
+  4. a thread leitora finaliza a leitura;
+  5. somente depois o handle nativo WinPTY é fechado.
+- Criado `_winpty_close_pending` para impedir que o handle seja fechado quando
+  a thread leitora ainda estiver dentro de `read()`. `_fechar_winpty()` define
+  essa pendência antes de começar a esperar a thread, evitando uma corrida
+  entre a detecção de encerramento e o sinal.
+- Criado `_winpty_handle_closed` com lock para evitar dois fechamentos
+  concorrentes do mesmo handle nativo.
+- Erros de leitura esperados durante shutdown passaram a ser registrados como
+  debug/suprimidos quando `_closed` ou `_reader_stop` estiver ativo. Não devem
+  mais aparecer como erro operacional normal após o fechamento da aba.
+- O cenário conhecido de `WinError 10053` deixa de fechar o handle nativo
+  diretamente enquanto `read()` continua ativo. O encerramento agora espera
+  ou adia o fechamento até a thread leitora sair.
+- Atualizada a documentação em `_MOTORES_/TERMINAIS/_DOC_TERMINAIS_.txt`.
+- Foram acrescentados testes focados em `tests/test_terminais_pty.py` para:
+  Backspace/DEL no parser;
+  fechamento do handle WinPTY somente após a thread leitora terminar;
+  preservação de uma linha digitada durante um redraw de PSReadLine.
+- Validação executada neste ambiente:
+  os testes focados do parser e do fechamento WinPTY passaram;
+  `py_compile` passou para os módulos e testes alterados;
+  `git diff --check` passou.
+- Limitação registrada: não foi possível reproduzir o Qt/PySide6 nem o processo
+  PowerShell do Windows neste workspace Linux. Também não há aqui a venv
+  original da IDE em `D:\_PROJETOS\hen-IDE\.venv`.
+- A suíte completa `tests.test_terminais_pty` não ficou totalmente verde neste
+  ambiente Linux por dependência ausente de `PySide6` e por verificações
+  legadas que não encontram métodos/formatos já alterados no workspace.
+  Esses resultados não substituem a validação do executável no Windows.
+- Commit enviado: `7e682a4` — `Fix PowerShell terminal redraw and shutdown`.
+
+7. Chat/Agente HEN-IA: provedores, resposta vazia e ferramentas
+---------------------------------------------------------------
+- Solicitado pelo relatório real de 20/12/2026: o planejador recebeu
+  `openrouter/fre`, um ID de modelo inválido, em vários provedores do papel
+  Planer. Isso fez a cadeia esgotar os botões configurados sem identificar
+  claramente a configuração inválida.
+- Solicitado também evitar que uma resposta vazia de
+  `openai/gpt-4o-mini` fosse tratada como sucesso, que o planejador recomesse
+  o ciclo após uma ferramenta concluída e que `main.py` fosse regravado
+  repetidamente.
+- Em `_MOTORES_/INTELIGENCIA_ARTIFICIAL/Ias/cadeia_provedores.py`, foi
+  acrescentada validação do model ID antes do envio ao provedor. Modelo vazio,
+  com espaços, barras externas ou barras duplicadas é identificado como
+  configuração inválida antes da chamada.
+- A cadeia passou a reconhecer explicitamente respostas como `is not a valid
+  model ID`, `invalid model ID`, `model_not_found`, `model not found`, `unknown
+  model` e `model does not exist`. O erro é registrado como modelo inválido e
+  o próximo provedor válido é tentado.
+- Quando todos os provedores falham, a mensagem final da cadeia informa todos
+  os provedores tentados e distingue falha comum de ID de modelo inválido.
+- Em `ias_works.py` e `ias_worker_base.py`, o modelo é obtido pela validação
+  central antes da criação da requisição externa. Isso evita enviar IDs locais
+  obviamente inválidos diretamente ao OpenRouter.
+- Resposta vazia não é considerada sucesso. Foi preservada a política já
+  registrada no projeto: após uma resposta vazia, o provedor atual pode ser
+  tentado uma única vez; após essa nova tentativa continuar vazia, o turno
+  termina claramente com uma mensagem de erro e nenhuma ferramenta é
+  executada.
+- A repetição automática não acontece sem limite. A chave
+  `_tentativa_resposta_vazia` é reiniciada por turno e limitada a uma nova
+  tentativa no mesmo provedor.
+- Em `ias_orquestrador.py`, a retomada após uma ferramenta concluída passa a
+  marcar `_retomada_pos_ferramenta=True`. O fluxo seguinte vai diretamente à
+  IA principal/à continuação da tarefa sem executar o planejador novamente
+  naquele mesmo ciclo já concluído.
+- No fluxo legado, a retomada pula `_iniciar_planer()`. No fluxo com grafo,
+  `usar_planejador` é desativado na rodada de retomada, evitando que o nó
+  planejador recomece o pipeline após o resultado da ferramenta.
+- Em `_MOTORES_/INTELIGENCIA_ARTIFICIAL/Ias/ferramentas/ias_ferramentas.py`,
+  `criar_arquivo()` compara o conteúdo antes de gravar. Quando o arquivo já
+  existe e o conteúdo é byte a byte igual, o método retorna sucesso de
+  operação sem alteração, sem fazer backup e sem regravar o arquivo.
+- Arquivo novo continua sendo criado normalmente. Arquivo existente com
+  conteúdo diferente continua exigindo backup e gravação; o arquivo não é
+  apagado ou movido pela comparação.
+- O filtro `filtrar_tarefas_repetidas()` continua bloqueando operação persistente
+  já concluída no mesmo turno. Operações como CRIAR/EDITAR/PATCH/DEL são
+  identificadas pela tarefa exata; conteúdo diferente não é confundido com
+  repetição idêntica.
+- Em `ias_handlers.py`, o cancelamento pelo usuário define o encerramento do
+  loop autônomo e limpa a barreira/fila da ferramenta. A entrega cancelada não
+  marca uma operação como concluída e não retoma outra geração.
+- Falhas reais de ferramenta continuam chegando ao histórico como resultado
+  com `ok=False`; uma resposta vazia não substitui esse resultado real.
+- A barreira entre planejador, ferramenta e retomada da IA foi reforçada para
+  não converter simples ausência de texto em conclusão de alteração.
+- Foram preservadas as políticas anteriores do relatório oficial:
+  timeout não inicia fallback automático para outros provedores;
+  erro de crédito/orçamento simultâneo não repete o turno no mesmo provedor;
+  erro local de httpx/OpenAI não inicia fallback para outros provedores;
+  erro de limite de prompt reduz o contexto nas tentativas permitidas.
+- Componentes alterados nesta correção:
+  `_MOTORES_/INTELIGENCIA_ARTIFICIAL/Ias/cadeia_provedores.py`;
+  `_MOTORES_/INTELIGENCIA_ARTIFICIAL/Ias/agentes/ias_worker_base.py`;
+  `_MOTORES_/INTELIGENCIA_ARTIFICIAL/Ias/agentes/ias_works.py`;
+  `_MOTORES_/INTELIGENCIA_ARTIFICIAL/Ias/agentes/ias_orquestrador.py`;
+  `_MOTORES_/INTELIGENCIA_ARTIFICIAL/Ias/agentes/ias_handlers.py`;
+  `_MOTORES_/INTELIGENCIA_ARTIFICIAL/Ias/ferramentas/ias_ferramentas.py`.
+- Também foram incluídas no mesmo conjunto publicado correções relacionadas ao
+  travamento/concorrência de Git:
+  `_MOTORES_/GITS/c__git_ui_projeto/_projeto.py`;
+  `_MOTORES_/GITS/git_gerente.py`;
+  `tests/test_git_ignore_global_feature.py`.
+- Validações executadas:
+  11 testes focados de cadeia/fallback passaram;
+  os testes focados de resposta vazia e bloqueio de ferramenta repetida
+  passaram;
+  os três testes direcionados de lock/cancelamento/status do Git passaram;
+  todos os arquivos Python modificados passaram por análise sintática;
+  `git diff --check` passou;
+  uma verificação de fallback com `openrouter/fre` confirmou que o primeiro
+  provedor inválido passa ao próximo provedor;
+  uma verificação de `criar_arquivo("main.py", conteúdo igual)` confirmou que
+  timestamp e backups não mudam.
+- Limitações registradas:
+  não foi possível reproduzir o fluxo integrado em PySide6 neste workspace;
+  não foi confirmado que todos os modelos externos emitirão chamadas
+  estruturadas de forma consistente;
+  não foi confirmado que o loop não recomeçará em todas as combinações de
+  grafo, ferramentas e provedores sem um teste real no aplicativo;
+  a suite completa do arquivo Git teve uma falha no limite exato de 100 MiB:
+  um arquivo exatamente no limite foi listado junto ao arquivo acima do limite;
+  esse caso não foi alterado nesta correção.
+- Resultado esperado no fluxo real:
+  `openrouter/fre` não será considerado um provedor bem-sucedido;
+  resposta vazia não marcará ferramenta concluída;
+  `main.py` idêntico não será regravado automaticamente;
+  operação já concluída não deverá ser enviada novamente no mesmo ciclo;
+  conclusão de ferramenta continua a IA, mas não reinicia o planejamento.
+- Commit enviado para `origin/main`: `634170a` —
+  `Fix Git project locking and empty AI retries`.
+
+8. FileTree: pontilhado e guia visual da raiz
+--------------------------------------------
+- Em `_NUCLEO_/FILE_TREE/_modelo.py`, `_ArvoreArquivos.drawBranches()` agora
+  desenha uma linha vertical discreta de referência e três pontos pequenos nos
+  arquivos diretamente na raiz. Ambos são renderizados somente quando as
+  linhas-guia estão ativadas; as guias convencionais das pastas internas e as
+  setas permanecem independentes.
+- Em `_NUCLEO_/FILE_TREE/painel.py`, a indentação foi reduzida de 12px para
+  8px para aproximar os itens da lateral. O cálculo da profundidade por
+  `_nivel()` e `_pais_ate_raiz()` não foi alterado.
+- Animação, modelo/proxy, filtros, seleção e navegação não foram modificados.
+- Documentação e `tests/test_filetree_root_indicator.py` atualizados.
+- Validação: 3 testes direcionados, `compileall` e `git diff --check` passaram.
+  PySide6 não está instalado neste ambiente; a validação visual/Qt deve ser
+  feita na IDE.

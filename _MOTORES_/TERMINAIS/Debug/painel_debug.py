@@ -1,4 +1,4 @@
-# 📁 _MOTORES_.TERMINAIS/Debug/painel_debug.py
+# 📁 _MOTORES_/TERMINAIS/Debug/painel_debug.py
 """
 Painel de controle do depurador integrado da hen IDE.
 

@@ -1,3 +1,4 @@
+# 📁 COMPARTILHADO_/processos/streams_seguras.py
 """Protege os streams padrão em processos GUI iniciados sem console."""
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-# _MOTORES_/SAC/sac_gerador_docstrings.py
+# 📁 _MOTORES_/SAC/sac_gerador_docstrings.py
 """
 Gera docstrings Google em português para funções e classes sem documentação.
 

@@ -1,4 +1,4 @@
-# 📁 _MOTORES_.TERMINAIS/ui.py
+# 📁 _MOTORES_/TERMINAIS/ui.py
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QPlainTextEdit
 from CONFIGURA_.gerenciador_configurar import config_global

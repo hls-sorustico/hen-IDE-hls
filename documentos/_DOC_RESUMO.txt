@@ -1,15 +1,47 @@
-# hen-basic/nucleo/_DOC_RESUMO.txt
+# 📁 documentos/_DOC_RESUMO.txt
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
   hen IDE — RESUMO DE ESTADO
-  Última atualização: 2026-11-30 (tradutor oficial e integração desktop)
+  Última atualização: 2026-12-24 (DISTRIBUIR: build Release via spec)
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+ÚLTIMA SESSÃO — 2026-12-24 (DISTRIBUIR: build Release via spec)
+─────────────────────────────────────────────────────────────
+• O Release gera `.hen/release/build/<nome>.spec` e executa PyInstaller com o
+  caminho do spec, mantendo os argumentos de dados/imports fora da linha de
+  comando, que excedia o limite do Windows em projetos grandes.
+• `pyinstaller-versionfile` agora recebe `--source-format yaml`, o arquivo
+  YAML posicional e `--outfile` nos fluxos Local e Release.
+• A detecção genérica de extensões nativas e a coleta com PyInstaller permanecem
+  no `.spec` Local e no `build_ci.py` do Release; o relatório também deduplica
+  dependências por nome preservando ordem.
+• 39 testes focados do DISTRIBUIR, `compileall` e `git diff --check` passaram.
+  O teste Windows do Release confirmou a detecção nativa, mas o Actions falhou
+  depois por linha de comando longa e argumento incorreto do versionfile.
+  Após a correção que gera `.spec`, falta repetir um build real no Actions.
+
+ÚLTIMA SESSÃO — 2026-12-23 (integração NAVEGADOR, Etapas A–C)
+─────────────────────────────────────────────────────────────
+• NAVEGADOR, TERMINAIS e IA integram-se por sinais/contratos do núcleo; não há
+  import direto entre motores. Configuração neutra define uso interno,
+  detecção local automática, links de terminal e buscador padrão.
+• Run e PowerShell encaminham detecções de localhost/127.0.0.1/0.0.0.0 e cliques
+  HTTP(S) ao núcleo. URLs locais são normalizadas e reusam a aba em segundo
+  plano; cliques priorizam o navegador interno e só recorrem ao externo quando
+  ele está indisponível ou por ação explícita.
+• "Enviar página para IA" solicita captura assíncrona explícita. O núcleo limita
+  texto (12.000), HTML (8.000), console (4.000/50 mensagens) e o JSON agregado
+  (24.000 caracteres); anexa à próxima mensagem e foca a IA sem enviá-la.
+• 34 testes focados e compilação Python passaram; o script JavaScript também
+  passou na verificação sintática. PySide6/shiboken6 ausentes impedem validação
+  visual. A busca ampla de adaptadores manteve uma falha fora do escopo em
+  test_executable_host_adapter.py (git_installed retornou True).
 
 ÚLTIMA SESSÃO — 2026-11-30 (tradutor offline oficial)
 ────────────────────────────────────────────────────
 • O motor oficial está em `_MOTORES_/TRADUTOR/`; os imports antigos continuam
   disponíveis em `COMPARTILHADO_/TRADUZIR/`. Os perfis padrão ativam TRADUTOR.
-• A preferência `traducao_ativa` é persistida no `configurar.json`; a barra de
-  status alterna PT-BR/EN e atualiza os componentes registrados sem reinício.
+• A ativação do TRADUTOR é definida pelo perfil/seleção de motores da sessão;
+  `configurar.json` e a barra de status não alteram esse estado.
 • GITS, build/release, terminais e mensagens de editor usam a API oficial.
   Avisos Qt e crashes mantêm o texto técnico original e acrescentam tradução.
 • A restauração de `configurar.json` usa `CONFIGURA_/defaults/configurar.json`.
@@ -111,12 +143,15 @@ _NUCLEO_/APP/Main_window/ ✅ perfis de boot e composição dos motores opcionai
 _MOTORES_/EDITORES/       ✅ carregamento sob demanda; indexador com interrupção cooperativa
 _MOTORES_/GITS/           ✅ sem dependência de FILE_TREE; Git continua opcional
                           ⏳ validação funcional com conta GitHub real no Windows
-_MOTORES_/EXECUTAVEL/     ✅ dependência de TERMINAIS e subprocessos sem console
-                           ⏳ teste ponta a ponta em Windows/GitHub e pacote congelado
+_MOTORES_/DISTRIBUIR/     ✅ módulos selecionados e extensões nativas incluídos;
+                           Release via .spec e versionfile YAML; 39 testes focados
+                           ⏳ repetir build real no GitHub Actions após a correção
 _MOTORES_/TERMINAIS/      ✅ carregamento sob demanda, fallback QProcess e Winpty defensivo
 _MOTORES_/BUSCAS/         ✅ carregamento sob demanda; opcional conforme perfil
 _MOTORES_/_VENV_HEn_/    ✅ import e símbolo exportado corrigidos
 _MOTORES_/INTELIGENCIA_ARTIFICIAL/ ✅ perfil, host, HenTree e abas inferiores integrados
+_MOTORES_/NAVEGADOR/      ✅ Etapas A–C; contexto IA explícito e assíncrono pelo núcleo
+_NUCLEO_/APP/             ✅ contratos e adaptadores para Navegador ↔ terminais/IA
 COMPARTILHADO_/       ✅ helper central define streams e flags sem console
 main.py              ✅ roteamento por --projeto e bootstrap de streams seguros
 

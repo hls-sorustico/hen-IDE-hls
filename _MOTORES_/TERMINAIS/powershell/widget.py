@@ -1,3 +1,4 @@
+# 📁 _MOTORES_/TERMINAIS/powershell/widget.py
 """Widget principal e composição dos mixins do terminal PowerShell."""
 
 from ._shared import *
@@ -6,6 +7,8 @@ from .commands import CommandsMixin
 from .output import OutputMixin
 from .input import InputMixin
 from .servers import ServersMixin
+
+from _NUCLEO_.APP.terminal_local_url_scanner import TerminalLocalUrlScanner
 
 
 class PowerShellTerminalWidget(
@@ -19,12 +22,16 @@ class PowerShellTerminalWidget(
     navegar_para_erro = Signal(str, int)
     abrir_arquivo_solicitado = Signal(str)
     aviso_backend = Signal(str)
+    url_local_servidor_detectada = Signal(str)
+    url_web_solicitada = Signal(str)
 
     def __init__(
         self,
         parent=None,
         project_path: str = None,
         terminal_host=None,
+        task_command: str = "",
+        task_id: str | None = None,
     ):
         from _MOTORES_.TERMINAIS.pty_backend import (
             TerminalOutputParser,
@@ -33,6 +40,11 @@ class PowerShellTerminalWidget(
 
         super().__init__(parent)
         self._terminal_host = terminal_host
+        self._task_trace_id = task_id
+        self._terminal_trace_sequence = 0
+        self._terminal_trace_event_id = None
+        self._terminal_write_source = None
+        self._terminal_write_trace_id = None
 
         self._tema          = tema_global().dados()
         self._cor_fundo     = _cor(self._tema, "terminal", "fundo",          padrao="#000000")
@@ -44,7 +56,13 @@ class PowerShellTerminalWidget(
         self.project_path = project_path
         self._input_start = 0
         self._terminal_id = str(uuid.uuid4())[:8]   # ID unico desta sessao
+        from COMPARTILHADO_.terminal_diagnostics import inicializar_rastro_ansi
+
+        self._ansi_trace_ativo = (
+            inicializar_rastro_ansi(self._terminal_id) is not None
+        )
         self._servidores_rastreados: list = []       # cache local
+        self._scanner_url_local = TerminalLocalUrlScanner()
         self._links_erro:    list[tuple[int, int, str, int]] = []
         self._links_url:     list[tuple[int, int, str]]       = []
         self._links_caminho: list[tuple[int, int, str]]       = []
@@ -57,7 +75,7 @@ class PowerShellTerminalWidget(
         self._buffer_setup          = ""
         self._projeto_para_mostrar  = ""
         self._venv_ativo            = False
-        self._comando_tarefa        = ""   # comando a enviar após o setup concluir
+        self._comando_tarefa        = task_command
         self._setup_concluido       = False  # guard: _mostrar_header_limpo já executou
         self._setup_iniciado        = False  # guard: set_project_path já foi disparado
         self._aguardando_prompt_natural  = False  # IMP-01: aguarda prompt natural do PS após HEN_SETUP_OK
@@ -69,12 +87,15 @@ class PowerShellTerminalWidget(
         self._fallback_qprocess_setup_pendente = False
         self._qprocess_prompt_marker = None
         self._qprocess_prompt_buffer = ""
+        self._sessao_encerrando = False
+        self._timers_sessao_adiados: set[QTimer] = set()
         self._setup_watchdog = QTimer(self)
         self._setup_watchdog.setSingleShot(True)
         self._setup_watchdog.setInterval(2500)
         self._setup_watchdog.timeout.connect(self._ao_timeout_setup)
         self._armar_watchdog_setup()
         self.aviso_backend.connect(self._avisar_fallback_sem_tty)
+        self.destroyed.connect(self.encerrar_sessao)
         self.process = None
         self._stdout_decoder = novo_decodificador_utf8()
         self._stderr_decoder = novo_decodificador_utf8()
@@ -82,6 +103,11 @@ class PowerShellTerminalWidget(
         self._terminal_output_parser = TerminalOutputParser()
         self._terminal_output_line_start = 0
         self._terminal_output_column = 0
+        self._terminal_output_screen_row_origin = None
+        self._terminal_pty_rows = 24
+        self._terminal_pty_columns = 80
+        self._ansi_trace_pending = b""
+        self._ansi_trace_in_osc = False
         self._pty_input_buffer = ""
         self._pty_input_cursor = 0
 
@@ -234,18 +260,34 @@ class PowerShellTerminalWidget(
 
         self.console = QTextEdit()
         self.console.setReadOnly(False)
+        self.console.document().contentsChange.connect(
+            self._registrar_alteracao_documento
+        )
         self._aplicar_estilo()
         self.console.installEventFilter(self)
         self.console.viewport().installEventFilter(self)
         layout.addWidget(self.console)
 
+    def _registrar_alteracao_documento(self, posicao, removidos, adicionados):
+        from COMPARTILHADO_.terminal_diagnostics import registrar_evento
+
+        cursor = self.console.textCursor()
+        registrar_evento(
+            "powershell",
+            "document_change",
+            session_id=self._terminal_id,
+            position=posicao,
+            chars_removed=removidos,
+            chars_added=adicionados,
+            cursor=cursor.position(),
+            input_start=self._input_start,
+            document_tail=self.console.toPlainText()[-500:],
+        )
+
 
     def _copiar_ps(self):
-        if self.console.textCursor().hasSelection():
-            self.console.copy()
-        else:
-            self.console.selectAll()
-            self.console.copy()
+        self.console.selectAll()
+        self.console.copy()
 
 
     def _aplicar_estilo(self):
@@ -371,6 +413,11 @@ class PowerShellTerminalWidget(
 
     def showEvent(self, event):
         super().showEvent(event)
-        QTimer.singleShot(0, self.console.setFocus)
+        self._agendar_callback_sessao(0, self._focar_console)
+
+    def _focar_console(self):
+        console = getattr(self, "console", None)
+        if not self._sessao_encerrando and _qobject_valido(console):
+            console.setFocus()
 
 

@@ -1,4 +1,4 @@
-# 📁 _MOTORES_.TERMINAIS/__init__.py
+# 📁 _MOTORES_/TERMINAIS/__init__.py
 
 from _MOTORES_.TERMINAIS.terminal_powershell import PowerShellTerminalWidget
 from _MOTORES_.TERMINAIS.terminal_run import RunOutputWidget

@@ -1,10 +1,39 @@
-# 📁 _MOTORES_.EDITORES/_STATUS_MOTORES_/EDITORES.txt
+# 📁 _MOTORES_/EDITORES/_STATUS_EDITOR_.txt
 
 ════════════════════════════════════════════════════════════════════════════════
   MÓDULO: _MOTORES_.EDITORES
   Documento: _STATUS_MOTORES_/EDITORES.txt
-  Gerado em: 2026-06-16 · Última atualização: 2026-11-30 (noconsole e cancelamento do indexador)
+  Gerado em: 2026-06-16 · Última atualização: 2026-12-19 (autocomplete de imports e venv)
 ════════════════════════════════════════════════════════════════════════════════
+
+   [Autocomplete após import e exports de pacotes — 2026-12-19]
+   ✅ O autocomplete não descarta mais consultas quando o cursor está no espaço
+      após `import`, `from pacote import` ou itens separados por vírgula.
+   ✅ Teste integrado com Jedi encontrou exports de `__init__.py` e submódulo
+      dentro de `site-packages` da virtualenv simulada do projeto.
+   ⚠️ Interface Qt e executável Windows continuam pendentes de validação neste
+      ambiente sem PySide6/Windows.
+
+   [Realce de imports não usados — 2026-12-19]
+   ✅ F401 não aparece mais como aviso/sublinhado de linha; somente o nome do
+      alias não usado fica esmaecido, sem alterar os demais aliases do import.
+   ✅ Testes focados validam aliases múltiplos, alias renomeado, import dotted e
+      conversão de colunas UTF-8 do AST.
+   ⚠️ Interface Qt e comportamento visual não foram validados aqui porque
+      PySide6 não está instalado.
+
+   [Navegação de imports em build congelado — 2026-12-18]
+   ✅ IrParaDefinicao procura módulos Python na `.venv` do projeto, incluindo
+      `site-packages` padrão, e consulta o Python do projeto para outros caminhos
+      de import sem importar/instanciar a dependência.
+   ✅ Fontes internas do projeto, módulos `.py` da biblioteca padrão e
+      dependências com fonte podem abrir em aba; a extração temporária `_MEIPASS`
+      não é usada como origem editável.
+   ✅ Módulos nativos/frozen sem `.py`/`.pyi` mostram indisponibilidade de fonte.
+      A checagem de hover não inicia subprocessos.
+   ✅ Seis testes focados e compileall passaram.
+   ⚠️ PySide6 e Windows não estão disponíveis neste ambiente; a navegação visual
+      e o `.exe` real ainda precisam de validação no desktop Windows.
 
    [Auditoria noconsole e encerramento do indexador — 2026-11-30]
    ✅ Processos auxiliares de Git e autocomplete declaram stdin/stdout/stderr;
@@ -50,6 +79,8 @@
   ✅ Aplicação de tema via tema_global() em todos os componentes
   ✅ API ir_para_linha(), conectar_outline(), conectar_barra_status()
   ✅ Linting assíncrono via _ThreadLint (pyflakes/flake8) com debounce
+  ✅ Imports Python não usados são esmaecidos em cinza neutro individualmente
+     por alias; abas de arquivos fora do projeto usam a cor de destaque do tema
   ✅ _ThreadInstalador(QThread) — pip install em background sem bloquear a UI;
      usa subprocess.Popen com leitura linha a linha; emite progresso(str) em
      tempo real para a status bar da MainWindow; emite concluido(bool, str) ao terminar
@@ -551,3 +582,60 @@ Sessão — Desacoplamento pelo contrato EditorHost
    pytest também não está instalado; a suíte unittest completa reportou
    falhas em testes não relacionados ao Editor (metadados de build e paths
    .hen/.hen).
+
+--- 2026-12-18: Realce reutilizado, usages em worker e correção do quick-fix ---
+✅ Editor/__init__.py: highlighter reaproveitado quando o provider não muda
+   (_realce_provider); instalação inicial sem rehighlight duplicado.
+✅ Editor/__init__.py: usages do CodeLens/calha consultados em background com
+   _RunnableUsages/_SinaisUsages (QRunnable no pool); resultado aplicado por
+   _aplicar_usages na thread da UI com checagem de caminho; limpeza em
+   encerrar_threads_bg. Medido pelo usuário: ~45ms de consulta sem travar a UI.
+✅ Editor/__init__.py: _avaliar_e_mostrar_quick_fix() voltou a obter o popup
+   (_popup_quick_fix) e validar com shiboken6.isValid; corrigido NameError
+   "nome 'popup' não está definido" e restaurado super().leaveEvent(event)
+   no leaveEvent (estava no fim de _abrir_arquivo_hen).
+
+--- 2026-12-18: Setas do diff rolam o visualizador ---
+✅ Funcionalidades/barra_status.py: _navegar_mudanca_git() chama
+   viewer.ir_para_linha(destino) quando o diff está aberto — antes só movia o
+   cursor do editor coberto pelo visualizador (só os números da barra mudavam).
+✅ Editor/_diff_viewer.py: ir_para_linha(linha) escolhe o painel visível
+   (coluna única _codigo ou lado a lado _depois); _PainelCodigoDiff.
+   ir_para_linha_atual() acha a linha pelo _numeros_depois, com fallback para
+   linhas removidas/fora do fim, e centraliza com setTextCursor + centerCursor.
+
+--- 2026-12-18: Um popup só e quick-fix de import do projeto ---
+✅ Autocomplete/quick_fix.py:
+   • Novo nome_valido() — identificador simples (rejeita lixo colado, ex.: "os\nimport").
+   • Novo modulo_em_projeto() e resolver_import_do_projeto(): procura função/
+     classe no Indexador (buscar_definicao), com varredura AST de reserva;
+     gera "from modulo import Nome" (ou "import modulo" se for arquivo/pacote
+     do projeto). Definição no próprio arquivo não gera import.
+   • PopupQuickFix.mostrar(..., stmt_import=...): o botão mostra e insere o
+     import resolvido (import X ou from X import Y), sem duplicar.
+✅ Editor/__init__.py (_avaliar_e_mostrar_quick_fix):
+   • Nome indefinido: stdlib/.venv → "import X"; senão procura no projeto →
+     "from modulo import X"; só oferece instalar se não existir em lugar nenhum.
+   • Import inválido: se o módulo existe (stdlib/.venv/projeto) não mostra popup
+     (era falso positivo); se não existe, oferece instalar.
+✅ Mult_Linguas/Python/validador.py:
+   • Removido o installEventFilter do viewport — o QMenu "Instalar via pip" não
+     abre mais junto com o PopupQuickFix. Um único popup (o PopupQuickFix).
+   • Fallback regex (_regex, _localizar_modulo_na_linha, _verificar_por_regex)
+     usa padrão de identificador [A-Za-z_][\w.]*: linha com "\n" literal
+     ("import os\nimport tkinter...") extrai "os" e não "os\nimport".
+✅ Autocomplete/quick_fix.py (_ao_instalar_concluido): instalação pelo popup
+   agora lê stdout+stderr do pip, grava o pacote (nome + versão) em
+   .hen/pacots_instal.json via hen_pacotes_util.registrar() — o mesmo JSON do
+   Gerenciador de Pacotes e do terminal — e chama
+   host.refresh_package_manager() para atualizar a aba Pacotes.
+✅ Quick-fix (quick_fix.py + Editor/__init__.py), 2026-12-18:
+   • usado_como_modulo(): undefined name só oferece "Instalar" quando o nome
+     aparece com ponto na linha (requests.get(), os.path) — erro de digitação
+     (prin, minha_funcao) não gera oferta de instalar.
+   • resolver_stmt_modulo_projeto(): módulo em subpasta vira "from pasta import
+     utils" / "from a.b import utils"; na raiz continua "import utils".
+     Prefere o mais perto do arquivo atual.
+   • Pip do PopupQuickFix agora abre a aba de log (open_pip_log), lê a saída
+     em tempo real (MergedChannels + readyRead), chama ao_concluir() e grava
+     versão + refresh do painel de Pacotes.

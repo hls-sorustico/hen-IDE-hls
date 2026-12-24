@@ -1,4 +1,4 @@
-# _MOTORES_/SAC/sac_documentador.py
+# 📁 _MOTORES_/SAC/sac_documentador.py
 """
 Gera documentação do projeto pasta por pasta.
 
@@ -555,7 +555,7 @@ class DocumentadorProjeto(QObject):
 
         # Monta o arquivo
         cabecalho = destino_nome or f"{pasta_rel}/_STATUS_{pasta_rel.replace('/', '_')}.txt"
-        txt  = f"# 📁 {cabecalho}\n"
+        txt  = f"# {cabecalho}\n"
         txt += f"{linha1}\n"
         txt += f"  {pasta_rel} — STATUS DO MÓDULO\n"
         txt += f"  Última atualização: {agora} ({_MARCADOR} hen IDE)\n"

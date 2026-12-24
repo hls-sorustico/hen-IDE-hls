@@ -1,4 +1,5 @@
-"""Estado global do tradutor, sem dependência de Qt."""
+# 📁 _MOTORES_/TRADUTOR/_estado.py
+"""Estado global em memória do tradutor, compartilhado por todas as superfícies."""
 
 from __future__ import annotations
 
@@ -15,7 +16,7 @@ def traducao_ativa() -> bool:
 
 
 def definir_traducao_ativa(ativo: bool) -> None:
-    """Altera o estado em memória; a persistência pertence à configuração."""
+    """Ativa ou desativa a tradução para todas as superfícies da sessão."""
     if not isinstance(ativo, bool):
         raise TypeError("traducao_ativa precisa ser bool.")
     global _ativo

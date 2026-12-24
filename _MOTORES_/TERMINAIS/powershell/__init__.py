@@ -1,3 +1,4 @@
+# 📁 _MOTORES_/TERMINAIS/powershell/__init__.py
 """Implementação modular do terminal PowerShell com fachada estável."""
 
 from .widget import PowerShellTerminalWidget

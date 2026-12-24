@@ -1,26 +1,23 @@
-# 📁 _MOTORES_.TERMINAIS/Tarefas/tarefas_explorer.py
+# 📁 _MOTORES_/TERMINAIS/Tarefas/tarefas_explorer.py
 """
-TarefasExplorer — painel visual para edição de tarefas F2-F10.
+TarefasExplorer — painel visual para edição de tarefas com atalhos.
 
-Cada tarefa é um card expansível com:
-  ─ Cabeçalho (sempre visível):
-      [▼/▲]  [ComboBox atalho]  [nome]  ─────────  [▶ executar]  [✕ remover]
-  ─ Corpo (expandido):
-      Árvore real estilo file-tree (VS Code):
-        F2 — nome
-         │
-         ├─▸ Executar um comando        (colapsado)
-         ├─▾ Arquivo Python (.py)       (expandido → mostra campos recuados)
-         │     │
-         │     ├─ Arquivo: ...
-         │     └─ Argumentos: ...
-         ├─▸ Arquivo PowerShell (.ps1)  (colapsado)
-         └─▸ Abrir pasta                (colapsado)
+Cada tarefa é uma árvore expansível no estilo da Árvore de Arquivos
+(FileTree): setas desenhadas, linhas de guia e abertura animada.
 
-      Abaixo da árvore (comum a qualquer tipo escolhido):
-      Diretório:  [$PROJETO ───────────────]
-      Descrição:  [texto livre]
-      [□ Mostrar terminal]   [□ Pausar ao terminar]
+  ▼ [atalho] [nome da tarefa]                [▶] [✕]   ← raiz da tarefa
+    ├─▼ O que esse atalho vai fazer?
+    │   ├─▸ Executar um comando
+    │   ├─▼ Executar um arquivo Python (.py)
+    │   │   └─ Arquivo / Argumentos / dica
+    │   ├─▸ Executar um arquivo PowerShell (.ps1)
+    │   └─▸ Abrir uma pasta
+    ├─▼ Diretório
+    │   └─ $PROJETO / dica
+    ├─▼ Descrição
+    │   └─ campo de texto
+    └─▼ Opções
+        └─ [□ Mostrar terminal] [□ Pausar ao terminar]
 
 Tipos de ação disponíveis:
   "Executar comando"     → campo "Comando" livre
@@ -48,17 +45,21 @@ import json
 import os
 import re
 import subprocess
-from PySide6.QtCore import Qt, QSize
+from PySide6.QtCore import Qt, QSize, Signal, QRectF
+from PySide6.QtGui import (
+    QBrush, QColor, QFont, QKeySequence, QLinearGradient, QPainter, QPen,
+)
 from PySide6.QtWidgets import (
-    QButtonGroup, QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel,
+    QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel,
     QLineEdit, QPushButton, QScrollArea, QSizePolicy,
     QVBoxLayout, QWidget,
 )
 
-from CONFIGURA_ import PASTA_TAREFAS, TAREFAS_FKEYS
+from CONFIGURA_ import ATALHO_EXECUTAR, PASTA_TAREFAS, TAREFAS_FKEYS
 from CONFIGURA_.gerenciador_tema import tema_global
 from LOG_.log import log
 from COMPARTILHADO_.UTILITARIOS.icones import icone_tema
+from COMPARTILHADO_.UTILITARIOS.arvore_visual import NoArvore
 from _NUCLEO_.contratos import CapabilityUnavailable
 from COMPARTILHADO_.ajuda import criar_botao_ajuda
 from COMPARTILHADO_.ajuda.conteudos import tarefas as _ajuda_tarefas
@@ -76,81 +77,170 @@ _TIPOS_LABEL = {chave: label for label, chave in _TIPOS_ACAO if chave}
 
 _FKEYS_EXIB = [k.upper() for k in TAREFAS_FKEYS]  # ["F2","F3",...,"F10"]
 
+
+def _paleta() -> dict:
+    """Cores do painel — mesma paleta da Árvore de Arquivos (painel_arquivos)."""
+    t = tema_global()
+    return {
+        "fundo":      t.cor("painel_arquivos.fundo", t.cor("editor.fundo", "#0a0a0a")),
+        "fundo_meio": t.cor("painel_arquivos.fundo_grad_meio", ""),
+        "fundo_fim":  t.cor("painel_arquivos.fundo_grad_fim", ""),
+        "texto":      t.cor("painel_arquivos.texto", "#e0e0e0"),
+        "fraco":      t.cor("painel_arquivos.texto_fraco", "#888888"),
+        "destaque":   t.cor("painel_arquivos.cabecalho_texto",
+                            t.cor("painel_arquivos.texto_destaque", "#4a90d9")),
+        "borda":      t.cor("painel_arquivos.item_selecionado", "#264f78"),
+        "hover":      t.cor("painel_arquivos.item_hover",
+                            t.cor("interface.fundo_item_hover", "#1a1a2e")),
+        "selecionado": t.cor("painel_arquivos.item_selecionado", "#264f78"),
+        "input":      t.cor("interface.inputs", t.cor("editor.fundo", "#0a0a0a")),
+        "calha":      t.cor("editor.fundo_calha", "#020202"),
+    }
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+class _LinhaGalho(QWidget):
+    """Linha clicável de um galho — mesmo visual de item da Árvore de Arquivos."""
+
+    clicada = Signal()
+
+    def __init__(self, texto: str, destaque: bool = False, parent=None):
+        super().__init__(parent)
+        self._texto = texto
+        self._destaque = bool(destaque)
+        self._selecionado = False
+        self._hover = False
+        self.setFixedHeight(26)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+
+    def definir_selecionado(self, selecionado: bool) -> None:
+        selecionado = bool(selecionado)
+        if selecionado != self._selecionado:
+            self._selecionado = selecionado
+            self.update()
+
+    def enterEvent(self, event):
+        self._hover = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self._hover = False
+        self.update()
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.clicada.emit()
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def paintEvent(self, event):
+        p = _paleta()
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        caixa = self.rect().adjusted(0, 1, -2, -1)
+
+        if self._selecionado:
+            fundo = QColor(p["selecionado"])
+            fundo.setAlpha(100)
+            borda = QColor(p["destaque"])
+            borda.setAlpha(105)
+            painter.setBrush(fundo)
+            painter.setPen(QPen(borda, 1))
+            painter.drawRoundedRect(caixa, 6, 6)
+            indicador = QRectF(caixa.left() + 1, caixa.top() + 4, 3,
+                               max(8, caixa.height() - 8))
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(p["destaque"]))
+            painter.drawRoundedRect(indicador, 1.5, 1.5)
+        elif self._hover:
+            fundo = QColor(p["hover"])
+            fundo.setAlpha(90)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(fundo)
+            painter.drawRoundedRect(caixa, 6, 6)
+
+        fonte = QFont(self.font())
+        fonte.setPixelSize(11)
+        fonte.setBold(self._destaque or self._selecionado)
+        painter.setFont(fonte)
+        if self._selecionado:
+            cor = p["texto"]
+        elif self._destaque:
+            cor = p["destaque"]
+        else:
+            cor = p["texto"] if self._hover else p["fraco"]
+        painter.setPen(QColor(cor))
+        painter.drawText(
+            caixa.adjusted(8, 0, -6, 0),
+            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+            self._texto,
+        )
+        painter.end()
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 class _CardTarefa(QWidget):
     """
-    Card individual de uma tarefa — expansível.
+    Card individual de uma tarefa — árvore expansível (padrão FileTree).
     """
 
     def __init__(self, dados: dict, idx: int, parent=None):
         super().__init__(parent)
         self._dados  = dados
         self._idx    = idx
-        self._aberto = True
         self._construir()
         self._aplicar_dados(dados)
 
     # ── Construção ────────────────────────────────────────────────────────
 
-    # ⚠️  função grande (207 linhas)
     def _construir(self):
-        t      = tema_global()
-        fundo  = t.cor("grafo.no_fundo",   "#0d1a0d")
-        borda  = t.cor("grafo.no_borda",   "#1a3a1a")
-        verde  = t.cor("grafo.no_texto",   "#4ec994")
-        texto  = t.cor("interface.texto",  "#e0e0e0")
-        inp    = t.cor("interface.inputs", "#070f0a")
+        p      = _paleta()
+        borda  = p["borda"]
+        texto  = p["texto"]
+        inp    = p["input"]
 
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding,
+                           QSizePolicy.Policy.Maximum)
 
         raiz = QVBoxLayout(self)
         raiz.setContentsMargins(0, 0, 0, 0)
         raiz.setSpacing(0)
 
-        # ── Frame externo com borda ───────────────────────────────────────
-        frame = QFrame()
-        frame.setFrameShape(QFrame.StyledPanel)
-        # f"QFrame {{ border: 1px solid {borda}; border-radius: 5px; background: {fundo}; }}" # subtitulos
-        frame.setStyleSheet(
-            f"QFrame {{ border: transparent; background: transparent; }}"
-        )
-        lay_frame = QVBoxLayout(frame)
-        lay_frame.setContentsMargins(0, 0, 0, 0)
-        lay_frame.setSpacing(0)
-        raiz.addWidget(frame)
+        # ── Raiz da árvore: cabeçalho da tarefa ───────────────────────────
+        self._raiz = NoArvore(0, eh_ultimo=False, parent=self)
+        raiz.addWidget(self._raiz)
 
-        # ── Cabeçalho ─────────────────────────────────────────────────────
         self._cab = QWidget()
-        self._cab.setFixedHeight(34)
-        self._cab.setStyleSheet(f"background: transparent;  border: 1px solid {borda}; border-radius: 4px; ")
-        self._cab.setCursor(Qt.PointingHandCursor)
-        self._cab.mousePressEvent = lambda _: self._toggle()
+        self._cab.setStyleSheet("background: transparent; border: none;")
+        self._cab.setMinimumHeight(34)
         lay_cab = QHBoxLayout(self._cab)
-        lay_cab.setContentsMargins(8, 0, 6, 0)
+        lay_cab.setContentsMargins(4, 3, 4, 3)
         lay_cab.setSpacing(6)
-
-        self._btn_toggle = QPushButton("▼")
-        self._btn_toggle.setFixedSize(0, 18)
-        self._btn_toggle.setFixedSize(0, 18)
-        self._btn_toggle.setStyleSheet(
-            f"QPushButton {{ background: transparent; color: {verde}; border: none; font-size: 10px; }}"
-        )
-        self._btn_toggle.clicked.connect(self._toggle)
-        lay_cab.addWidget(self._btn_toggle)
 
         # ComboBox atalho
         self._cb_atalho = QComboBox()
         self._cb_atalho.addItems(_FKEYS_EXIB)
-        self._cb_atalho.setFixedWidth(54)
+        self._cb_atalho.setEditable(True)
+        self._cb_atalho.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+        self._cb_atalho.setFixedWidth(118)
         self._cb_atalho.setFixedHeight(24)
-        self._cb_atalho.setStyleSheet(self._estilo_combo(verde, borda, fundo))
+        self._cb_atalho.setToolTip(
+            "Escolha uma tecla F ou digite um atalho, por exemplo Ctrl+Alt+K"
+        )
+        self._cb_atalho.setCurrentText("F2")
+        self._cb_atalho.setStyleSheet(self._estilo_combo(p["destaque"], borda, inp))
         lay_cab.addWidget(self._cb_atalho)
 
         # Nome
         self._ed_nome = QLineEdit()
         self._ed_nome.setPlaceholderText("Nome da tarefa")
         self._ed_nome.setFixedHeight(24)
-        self._ed_nome.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self._ed_nome.setSizePolicy(QSizePolicy.Policy.Expanding,
+                                    QSizePolicy.Policy.Fixed)
         self._ed_nome.setStyleSheet(self._estilo_input(inp, texto, borda))
         lay_cab.addWidget(self._ed_nome)
 
@@ -161,8 +251,8 @@ class _CardTarefa(QWidget):
         btn_run.setFixedSize(24, 24)
         btn_run.setToolTip("Executar agora")
         btn_run.setStyleSheet(
-            "QPushButton { background: transparent; border: none; }"
-            "QPushButton:hover { background: rgba(78,201,148,.15); border-radius: 3px; }"
+            "QPushButton { background: transparent; border: none; border-radius: 3px; }"
+            f"QPushButton:hover {{ background: {p['hover']}; }}"
         )
         btn_run.clicked.connect(self._executar)
         lay_cab.addWidget(btn_run)
@@ -174,85 +264,67 @@ class _CardTarefa(QWidget):
         btn_del.setFixedSize(24, 24)
         btn_del.setToolTip("Remover tarefa")
         btn_del.setStyleSheet(
-            "QPushButton { background: transparent; border: none; }"
-            "QPushButton:hover { background: rgba(248,112,112,.15); border-radius: 3px; }"
+            "QPushButton { background: transparent; border: none; border-radius: 3px; }"
+            f"QPushButton:hover {{ background: {p['hover']}; }}"
         )
         btn_del.clicked.connect(self._solicitar_remocao)
         lay_cab.addWidget(btn_del)
-        lay_frame.addWidget(self._cab)
+        self._raiz.adicionar_conteudo(self._cab)
 
-        # ── Corpo ─────────────────────────────────────────────────────────
-        self._corpo = QWidget()
-        self._corpo.setObjectName("card_body")
-        self._corpo.setStyleSheet(f"QWidget#card_body {{ background: transparent; border: 1px solid {borda}; }}")
-        lay_corpo = QVBoxLayout(self._corpo)
-        lay_corpo.setContentsMargins(12, 8, 12, 10)
-        lay_corpo.setSpacing(6)
-
-        # ── árvore real: TODO campo do card é galho da mesma raiz. ──────────
-        # "O que vai fazer", "Diretório", "Descrição" e "Opções" são 4
-        # galhos IRMÃOS, no mesmo nível de recuo, com a mesma linha de
-        # conexão — nenhum deles pode virar barra solta sem recuo/linha.
-
-        # ── Galho 1: "O que essa tecla vai fazer?" ──────────────────────────
-        container_tipos = QWidget()
-        lay_tipos = QVBoxLayout(container_tipos)
-        lay_tipos.setContentsMargins(0, 0, 0, 0)
-        lay_tipos.setSpacing(2)
-
-        self._btn_tipo   = {}
-        self._area_galho = {}   # tipo -> QWidget (área de campos daquele galho)
-        self._wrap_galho = {}   # tipo -> QWidget (linha + área, o que é mostrado/escondido)
-        self._lay_area_galho = {}  # tipo -> QVBoxLayout interno da área
-        self._grupo_tipo = QButtonGroup(self)
-        self._grupo_tipo.setExclusive(True)
-
-        for label, chave in _TIPOS_ACAO:
-            if chave == "":
-                continue
-            btn = QPushButton(f"▸  {label}")
-            btn.setCheckable(True)
-            btn.setMinimumHeight(28)
-            btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-            btn.setCursor(Qt.PointingHandCursor)
-            btn.setStyleSheet(self._estilo_galho_linha(verde, texto, False))
-            btn.clicked.connect(lambda _, k=chave: self._escolher_tipo(k))
-            self._grupo_tipo.addButton(btn)
-            self._btn_tipo[chave] = btn
-            lay_tipos.addWidget(btn)
-
-            area = QWidget()
-            lay_area = QVBoxLayout(area)
-            lay_area.setContentsMargins(0, 4, 0, 4)
-            lay_area.setSpacing(4)
-            self._area_galho[chave] = area
-            self._lay_area_galho[chave] = lay_area
-
-            wrap = self._ramo(area, borda)
-            wrap.setVisible(False)
-            self._wrap_galho[chave] = wrap
-            lay_tipos.addWidget(wrap)
-
-        # dica contextual — muda de texto conforme a ação escolhida
-        self._lbl_dica = QLabel("")
-        self._lbl_dica.setWordWrap(True)
-        self._lbl_dica.setStyleSheet("color: #5a8a6a; font-size: 10px;")
-        lay_tipos.addWidget(self._lbl_dica)
-
-        lay_corpo.addWidget(self._galho_raiz("O que essa tecla vai fazer?", container_tipos, verde, borda))
-
-        self._tipo_atual = ""
-
-        # campos dinâmicos (instâncias únicas, movidas entre os galhos conforme o tipo)
+        # ── Campos dinâmicos (criados uma vez, movidos entre os galhos) ───
         self._ed_comando    = self._linha("Comando:",    "python $ARQUIVO", inp, texto, borda, vars_btn=True)
         self._ed_arquivo    = self._linha("Arquivo:",    "caminho/do/arquivo.py", inp, texto, borda)
         self._ed_args       = self._linha("Argumentos:", "--argumento valor", inp, texto, borda, vars_btn=True)
         self._ed_pasta_path = self._linha("Pasta:",      "caminho/da/pasta", inp, texto, borda, vars_btn=True)
 
-        # ── Galho 2: "Diretório" (mesmo recuo/linha do galho 1) ─────────────
+        self._lbl_dica = QLabel("")
+        self._lbl_dica.setWordWrap(True)
+
+        # ── Galho 1: "O que esse atalho vai fazer?" ──────────────────────
+        self._no_tipos = self._raiz.novo_filho(eh_ultimo=False)
+        self._linha_tipos = _LinhaGalho("O que esse atalho vai fazer?", destaque=True)
+        self._linha_tipos.clicada.connect(self._no_tipos.alternar)
+        self._no_tipos.adicionar_conteudo(self._linha_tipos)
+
+        self._btn_tipo   = {}   # chave -> _LinhaGalho
+        self._no_tipo    = {}   # chave -> NoArvore (linha do tipo)
+        self._area_galho = {}   # chave -> QWidget (área de campos)
+        self._lay_area_galho = {}  # chave -> QVBoxLayout
+        self._wrap_galho = {}   # chave -> NoArvore (folha dos campos)
+
+        tipos_validos = [(lbl, ch) for lbl, ch in _TIPOS_ACAO if ch]
+        for i, (label, chave) in enumerate(tipos_validos):
+            ultimo = (i == len(tipos_validos) - 1)
+            no_t = self._no_tipos.novo_filho(eh_ultimo=ultimo)
+            linha = _LinhaGalho(label, destaque=False)
+            linha.clicada.connect(lambda _=None, k=chave: self._escolher_tipo(k))
+            no_t.adicionar_conteudo(linha)
+            self._btn_tipo[chave] = linha
+            self._no_tipo[chave] = no_t
+
+            area = QWidget()
+            area.setStyleSheet("background: transparent;")
+            lay_area = QVBoxLayout(area)
+            lay_area.setContentsMargins(2, 2, 6, 4)
+            lay_area.setSpacing(4)
+            self._area_galho[chave] = area
+            self._lay_area_galho[chave] = lay_area
+
+            wrap = no_t.novo_filho(eh_ultimo=True, centro=14)
+            wrap.adicionar_conteudo(area)
+            wrap.definir_aberto(True, animar=False)
+            self._wrap_galho[chave] = wrap
+
+        # ── Galho 2: "Diretório" ──────────────────────────────────────────
+        self._no_dir = self._raiz.novo_filho(eh_ultimo=False)
+        self._linha_dir = _LinhaGalho("Diretório", destaque=True)
+        self._linha_dir.clicada.connect(self._no_dir.alternar)
+        self._no_dir.adicionar_conteudo(self._linha_dir)
+
         dir_content = QWidget()
+        dir_content.setStyleSheet("background: transparent;")
         lay_dir = QVBoxLayout(dir_content)
-        lay_dir.setContentsMargins(0, 0, 0, 0)
+        lay_dir.setContentsMargins(2, 2, 6, 4)
         lay_dir.setSpacing(4)
         self._ed_diretorio = self._linha("", "$PROJETO", inp, texto, borda, vars_btn=True)
         lay_dir.addWidget(self._ed_diretorio["widget"])
@@ -261,136 +333,89 @@ class _CardTarefa(QWidget):
             "outro lugar, apague e digite o caminho completo da pasta."
         )
         self._lbl_dica_dir.setWordWrap(True)
-        self._lbl_dica_dir.setStyleSheet("color: #666; font-size: 9px;")
+        self._lbl_dica_dir.setStyleSheet(f"color: {p['fraco']}; font-size: 9px; background: transparent;")
         lay_dir.addWidget(self._lbl_dica_dir)
-        self._galho_diretorio = self._galho_raiz("Diretório", dir_content, verde, borda)
-        lay_corpo.addWidget(self._galho_diretorio)
+        self._wrap_dir = self._no_dir.novo_filho(eh_ultimo=True, centro=14)
+        self._wrap_dir.adicionar_conteudo(dir_content)
+        self._wrap_dir.definir_aberto(True, animar=False)
 
-        # ── Galho 3: "Descrição" (mesmo recuo/linha) ────────────────────────
+        # ── Galho 3: "Descrição" ──────────────────────────────────────────
+        self._no_desc = self._raiz.novo_filho(eh_ultimo=False)
+        self._linha_desc = _LinhaGalho("Descrição", destaque=True)
+        self._linha_desc.clicada.connect(self._no_desc.alternar)
+        self._no_desc.adicionar_conteudo(self._linha_desc)
+
         desc_content = QWidget()
+        desc_content.setStyleSheet("background: transparent;")
         lay_desc = QVBoxLayout(desc_content)
-        lay_desc.setContentsMargins(0, 0, 0, 0)
+        lay_desc.setContentsMargins(2, 2, 6, 4)
         lay_desc.setSpacing(4)
         self._ed_descricao = self._linha("", "Descrição opcional", inp, texto, borda)
         lay_desc.addWidget(self._ed_descricao["widget"])
-        self._galho_descricao = self._galho_raiz("Descrição", desc_content, verde, borda)
-        lay_corpo.addWidget(self._galho_descricao)
+        self._wrap_desc = self._no_desc.novo_filho(eh_ultimo=True, centro=14)
+        self._wrap_desc.adicionar_conteudo(desc_content)
+        self._wrap_desc.definir_aberto(True, animar=False)
 
-        # ── Galho 4: "Opções" (mesmo recuo/linha) ───────────────────────────
+        # ── Galho 4: "Opções" ─────────────────────────────────────────────
+        self._no_opc = self._raiz.novo_filho(eh_ultimo=True)
+        self._linha_opc = _LinhaGalho("Opções", destaque=True)
+        self._linha_opc.clicada.connect(self._no_opc.alternar)
+        self._no_opc.adicionar_conteudo(self._linha_opc)
+
         opc_content = QWidget()
+        opc_content.setStyleSheet("background: transparent;")
         lay_opc = QVBoxLayout(opc_content)
-        lay_opc.setContentsMargins(0, 0, 0, 0)
+        lay_opc.setContentsMargins(2, 2, 6, 4)
         lay_opc.setSpacing(6)
         self._chk_mostrar = QCheckBox("Mostrar terminal")
         self._chk_mostrar.setChecked(True)
-        self._chk_mostrar.setStyleSheet("color: #999; font-size: 10px;")
+        self._chk_mostrar.setStyleSheet(f"color: {p['fraco']}; font-size: 10px; background: transparent;")
         lay_opc.addWidget(self._chk_mostrar)
         self._chk_pausar = QCheckBox("Pausar ao terminar")
-        self._chk_pausar.setStyleSheet("color: #999; font-size: 10px;")
+        self._chk_pausar.setStyleSheet(f"color: {p['fraco']}; font-size: 10px; background: transparent;")
         lay_opc.addWidget(self._chk_pausar)
-        self._galho_opcoes = self._galho_raiz("Opções", opc_content, verde, borda)
-        lay_corpo.addWidget(self._galho_opcoes)
+        self._wrap_opc = self._no_opc.novo_filho(eh_ultimo=True, centro=14)
+        self._wrap_opc.adicionar_conteudo(opc_content)
+        self._wrap_opc.definir_aberto(True, animar=False)
 
         # galhos 2/3/4 só fazem sentido depois que um tipo foi escolhido
-        self._campos_pos_escolha = [
-            self._galho_diretorio,
-            self._galho_descricao,
-            self._galho_opcoes,
-        ]
+        self._campos_pos_escolha = [self._no_dir, self._no_desc, self._no_opc]
 
-        lay_frame.addWidget(self._corpo)
+        # estado inicial: raiz e seção de tipos abertas (sem animação)
+        self._raiz.definir_aberto(True, animar=False)
+        self._no_tipos.definir_aberto(True, animar=False)
         self._escolher_tipo("")
-
-    # ── Árvore: helpers visuais ──────────────────────────────────────────
-
-    def _galho_raiz(self, titulo: str, corpo: QWidget, verde: str, borda: str) -> QWidget:
-        """
-        Monta um galho de 1º nível saindo direto da raiz do card (tecla +
-        nome): título em cima, conteúdo recuado embaixo — ligados por uma
-        linha vertical, exatamente como qualquer outro galho da árvore.
-        Usado por igual em "O que essa tecla vai fazer?", "Diretório",
-        "Descrição" e "Opções" — nenhum campo do card fica de fora dessa
-        estrutura.
-        """
-        conteudo = QWidget()
-        lay = QVBoxLayout(conteudo)
-        lay.setContentsMargins(0, 4, 0, 0)
-        lay.setSpacing(4)
-        lbl = QLabel(titulo)
-        lbl.setStyleSheet(f"color: {verde}; font-size: 10px; font-weight: bold;")
-        lay.addWidget(lbl)
-        lay.addWidget(self._ramo(corpo, borda))
-
-        return self._ramo(conteudo, verde)
-
-    @staticmethod
-    def _ramo(conteudo: QWidget, cor: str) -> QWidget:
-        """
-        Envolve `conteudo` com uma linha vertical contínua à esquerda,
-        estilo file-tree (VS Code): o traço acompanha a altura total do
-        conteúdo, ligando o pai a todos os filhos recuados.
-        """
-        w = QWidget()
-        lay = QHBoxLayout(w)
-        lay.setContentsMargins(8, 0, 0, 0)
-        lay.setSpacing(8)
-        linha = QFrame()
-        linha.setFixedWidth(2)
-        linha.setStyleSheet(f"background: {cor}; border: none; border-radius: 1px;")
-        linha.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.MinimumExpanding)
-        lay.addWidget(linha)
-        lay.addWidget(conteudo)
-
-        return w
-
-    @staticmethod
-    def _estilo_galho_linha(verde: str, texto: str, selecionado: bool) -> str:
-        if selecionado:
-
-            return (
-
-                f"QPushButton {{ background: transparent; color: {texto}; "
-                f"border: none; border-radius: 4px; font-size: 11px; font-weight: bold; "
-                f"text-align: left; padding: 6px 10px; }}"
-            )
-
-        return (
-
-            f"QPushButton {{ background: transparent; color: #6a7a6a; border: none; "
-            f"border-radius: 4px; font-size: 11px; text-align: left; padding: 6px 10px; }}"
-            f"QPushButton:hover {{ background: rgba(255,255,255,.05); color: {texto}; }}"
-        )
 
     # ── Campos dinâmicos ─────────────────────────────────────────────────
 
-    # ⚠️  função grande (57 linhas)
     def _linha(self, label: str, placeholder: str, inp, texto, borda, vars_btn: bool = False) -> dict:
         """Cria linha label + QLineEdit [+ botão de variáveis], retorna dict."""
         w = QWidget()
+        w.setStyleSheet("background: transparent;")
         lay = QHBoxLayout(w)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(4)
         if label:
             lbl = QLabel(label)
             lbl.setFixedWidth(72)
-            lbl.setStyleSheet("color: #666; font-size: 10px;")
+            lbl.setStyleSheet(f"color: {_paleta()['fraco']}; font-size: 10px; background: transparent;")
             lay.addWidget(lbl)
         ed = QLineEdit()
         ed.setPlaceholderText(placeholder)
         ed.setFixedHeight(24)
-        ed.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        ed.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         ed.setStyleSheet(self._estilo_input(inp, texto, borda))
         lay.addWidget(ed)
         if vars_btn:
-            _t_v = tema_global()
-            _verde_v = _t_v.cor("grafo.no_texto", "#4ec994")
-            _fundo_v = _t_v.cor("grafo.no_fundo", "#0d1a0d")
-            _borda_v = _t_v.cor("grafo.no_borda", "#2a4a2a")
-            _hover_v = _t_v.cor("interface.fundo_item_hover", "#1a3a1a")
+            _p_v = _paleta()
+            _verde_v = _p_v["destaque"]
+            _fundo_v = _p_v["input"]
+            _borda_v = _p_v["borda"]
+            _hover_v = _p_v["hover"]
             btn_v = QPushButton("Variáveis  ▾")
             btn_v.setFixedHeight(24)
             btn_v.setMinimumWidth(92)
-            btn_v.setCursor(Qt.PointingHandCursor)
+            btn_v.setCursor(Qt.CursorShape.PointingHandCursor)
             btn_v.setToolTip(
                 "Clique pra inserir uma variável no campo:\n"
                 "$PYTHON — Python do venv\n"
@@ -432,58 +457,69 @@ class _CardTarefa(QWidget):
         "pasta":      "Escolha a pasta que quer abrir no explorador de arquivos do sistema.",
     }
 
+    @staticmethod
+    def _mover(lay, widget: QWidget) -> None:
+        lay.addWidget(widget)
+        widget.setVisible(True)
+
     def _escolher_tipo(self, tipo: str):
         self._tipo_atual = tipo
 
         # tira os campos dinâmicos de onde quer que estejam (galho anterior)
-        for chave, lay_area in self._lay_area_galho.items():
+        for lay_area in self._lay_area_galho.values():
             while lay_area.count():
                 item = lay_area.takeAt(0)
-                if item and item.widget():
-                    item.widget().setParent(None)
+                w = item.widget() if item else None
+                if w is not None:
+                    w.setParent(None)
 
         # recoloca os campos certos dentro do galho escolhido
         if tipo == "comando":
-            self._lay_area_galho["comando"].addWidget(self._ed_comando["widget"])
+            self._mover(self._lay_area_galho["comando"], self._ed_comando["widget"])
         elif tipo == "python":
-            self._lay_area_galho["python"].addWidget(self._ed_arquivo["widget"])
-            self._lay_area_galho["python"].addWidget(self._ed_args["widget"])
+            lay = self._lay_area_galho["python"]
+            self._mover(lay, self._ed_arquivo["widget"])
+            self._mover(lay, self._ed_args["widget"])
         elif tipo == "powershell":
-            self._lay_area_galho["powershell"].addWidget(self._ed_arquivo["widget"])
+            self._mover(self._lay_area_galho["powershell"], self._ed_arquivo["widget"])
         elif tipo == "pasta":
-            self._lay_area_galho["pasta"].addWidget(self._ed_pasta_path["widget"])
+            self._mover(self._lay_area_galho["pasta"], self._ed_pasta_path["widget"])
 
         self._lbl_dica.setText(self._DICAS.get(tipo, ""))
+        self._lbl_dica.setStyleSheet(
+            f"color: {_paleta()['fraco']}; font-size: 10px; background: transparent;"
+        )
+        if tipo:
+            self._mover(self._lay_area_galho[tipo], self._lbl_dica)
+        else:
+            self._lbl_dica.setParent(None)
 
-        # abre o galho escolhido (▾, destacado), fecha os demais (▸, apagado)
-        for chave, btn in self._btn_tipo.items():
+        # o tipo escolhido abre a seta (▼) e os demais ficam fechados (▶)
+        for chave, linha in self._btn_tipo.items():
             selecionado = (chave == tipo)
-            btn.setChecked(selecionado)
-            seta = "▾" if selecionado else "▸"
-            btn.setText(f"{seta}  {_TIPOS_LABEL[chave]}")
-            _t_e = tema_global()
-            btn.setStyleSheet(self._estilo_galho_linha(
-                _t_e.cor("grafo.no_texto", "#4ec994"),
-                _t_e.cor("interface.texto", "#e0e0e0"),
-                selecionado,
-            ))
-            self._wrap_galho[chave].setVisible(selecionado)
+            linha.definir_selecionado(selecionado)
+            self._no_tipo[chave].definir_aberto(selecionado)
 
-        # campos comuns (diretório, descrição, checkboxes) só aparecem
+        # campos comuns (diretório, descrição, opções) só aparecem
         # depois que um tipo foi escolhido
         for campo in getattr(self, "_campos_pos_escolha", []):
             campo.setVisible(tipo != "")
 
-    # ── Toggle ────────────────────────────────────────────────────────────
+    # ── Toggle / expandir / colapsar ──────────────────────────────────────
 
     def _toggle(self):
-        self._aberto = not self._aberto
-        self._corpo.setVisible(self._aberto)
-        self._btn_toggle.setText("▼" if self._aberto else "▶")
-        self.adjustSize()
-        p = self.parent()
-        if p:
-            p.adjustSize()
+        self._raiz.alternar()
+
+    def expandir_tudo(self):
+        self._raiz.definir_aberto(True, animar=False)
+        self._no_tipos.definir_aberto(True, animar=False)
+        for chave, no in self._no_tipo.items():
+            no.definir_aberto(chave == self._tipo_atual, animar=False)
+        for no in (self._no_dir, self._no_desc, self._no_opc):
+            no.definir_aberto(True, animar=False)
+
+    def colapsar_tudo(self):
+        self._raiz.definir_aberto(False, animar=False)
 
     # ── Leitura / escrita de dados ────────────────────────────────────────
 
@@ -493,7 +529,10 @@ class _CardTarefa(QWidget):
             idx_atalho = TAREFAS_FKEYS.index(atalho)
         except ValueError:
             idx_atalho = 0
-        self._cb_atalho.setCurrentIndex(idx_atalho)
+        if atalho:
+            self._cb_atalho.setCurrentText(atalho.upper())
+        else:
+            self._cb_atalho.setCurrentIndex(idx_atalho)
         self._ed_nome.setText(d.get("nome", ""))
 
         tipo = d.get("tipo", "")
@@ -515,7 +554,7 @@ class _CardTarefa(QWidget):
         """Retorna o dict da tarefa atual, ou None se vazio."""
         nome    = self._ed_nome.text().strip()
         tipo    = self._tipo_atual
-        atalho  = TAREFAS_FKEYS[self._cb_atalho.currentIndex()]
+        atalho  = self._cb_atalho.currentText().strip()
 
         comando = ""
         arquivo = ""
@@ -535,7 +574,6 @@ class _CardTarefa(QWidget):
             comando = f"explorer {pasta_p}" if os.name == "nt" else f"xdg-open {pasta_p}"
 
         if not tipo or (not nome and not comando):
-
             return None
 
         dados = {
@@ -564,7 +602,6 @@ class _CardTarefa(QWidget):
     def _executar(self):
         d = self.coletar()
         if not d:
-
             return
 
         try:
@@ -584,23 +621,19 @@ class _CardTarefa(QWidget):
         p = self.parent()
         while p:
             if isinstance(p, TarefasExplorer):
-
                 return p
-
             p = p.parent() if hasattr(p, "parent") else None
-
         return None
 
     # ── Estilos ───────────────────────────────────────────────────────────
 
     @staticmethod
     def _estilo_combo(verde, borda, fundo):
-        t = tema_global()
-        fundo_lista = t.cor("grafo.no_fundo", "#0d1a0d")
-        hover       = t.cor("interface.fundo_item_hover", "#1a2e1a")
+        p = _paleta()
+        fundo_lista = p["input"]
+        hover       = p["hover"]
 
         return (
-
             f"QComboBox {{ background: {fundo}; color: {verde}; border: 1px solid {borda}; "
             f"border-radius: 3px; padding: 2px 6px; font-size: 11px; font-weight: bold; }}"
             f"QComboBox::drop-down {{ border: none; width: 16px; }}"
@@ -610,20 +643,19 @@ class _CardTarefa(QWidget):
 
     @staticmethod
     def _estilo_input(fundo, texto, borda):
-        foco = tema_global().cor("interface.borda_foco", "#3a7a3a")
+        foco = tema_global().cor("interface.borda_foco", _paleta()["destaque"])
 
         return (
-
             f"QLineEdit {{ background: {fundo}; color: {texto}; border: 1px solid {borda}; "
             f"border-radius: 3px; padding: 2px 6px; font-size: 11px; }}"
             f"QLineEdit:focus {{ border-color: {foco}; }}"
         )
 
+
 # ─────────────────────────────────────────────────────────────────────────────
 class TarefasExplorer(QWidget):
     """Painel visual para edição e execução de tarefas.json."""
 
-    # 💡 modo_opc = Literal["projeto"] ← defina os valores válidos
     def __init__(
         self,
         caminho: str,
@@ -641,101 +673,194 @@ class TarefasExplorer(QWidget):
 
     # ── UI principal ──────────────────────────────────────────────────────
 
-    # ⚠️  função grande (93 linhas)
     def _construir_ui(self):
-        t      = tema_global()
-        fundo  = t.cor("interface.fundo",        "#070706")
-        texto  = t.cor("interface.texto",        "#e0e0e0")
-        painel = t.cor("interface.fundo_painel", "#0d0d0d")
-        verde  = t.cor("grafo.no_texto",         "#4ec994")
-        borda  = t.cor("grafo.no_borda",         "#1a3a1a")
-        fundo_no = t.cor("grafo.no_fundo",       "#0d1a0d")
-        hover  = t.cor("interface.fundo_item_hover",     "#1a2e1a")
-        selecionado = t.cor("interface.fundo_item_selecionado", "#1f3d1f")
+        p        = _paleta()
+        calha    = p["calha"]
+        fraco    = p["fraco"]
+        destaque = p["destaque"]
 
-        self.setStyleSheet(f"background: {fundo}; color: {texto};")
+        self.setStyleSheet(
+            "QWidget { background-color: transparent; }"
+            f"QLabel {{ color: {fraco}; }}"
+        )
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
-        # ── Cabeçalho ─────────────────────────────────────────────────────
-        # Barra única: nada de título repetido (a aba já mostra o nome) e
-        # nada de emoji — botões-ícone iguais aos de terminal_run.py /
-        # terminal_powershell.py (icone_tema + tooltip no hover).
-        cab = QWidget()
-        cab.setFixedHeight(36)
-        cab.setStyleSheet(f"background: {painel};")
-        lay_cab = QHBoxLayout(cab)
-        lay_cab.setContentsMargins(10, 0, 8, 0)
-        lay_cab.setSpacing(10)
+        # ── Barra de topo (28px, mesmo padrão da Árvore de Arquivos) ───────
+        self._barra_topo = QWidget()
+        self._barra_topo.setFixedHeight(28)
+        self._barra_topo.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self._barra_topo.setStyleSheet(f"background: {calha};")
+        lay_topo = QHBoxLayout(self._barra_topo)
+        lay_topo.setContentsMargins(5, 2, 5, 2)
+        lay_topo.setSpacing(3)
 
-        lbl_vars = QLabel(
-            "Variáveis:  $PYTHON   $PROJETO   $ARQUIVO   $VENV   $TAREFAS"
+        self._lbl_icone_topo = QLabel()
+        self._lbl_icone_topo.setPixmap(
+            icone_tema("mdi.lightning-bolt-outline").pixmap(14, 14)
         )
-        lbl_vars.setStyleSheet(f"color: {t.cor('interface.texto_fraco', '#7094A1')}; font-size: 10px;")
-        lay_cab.addWidget(lbl_vars)
-        lay_cab.addStretch()
+        self._lbl_icone_topo.setStyleSheet("background: transparent;")
+        lay_topo.addWidget(self._lbl_icone_topo)
 
-        btn_add = QPushButton("+ Adicionar Tarefa")
-        btn_add.setFixedHeight(24)
-        btn_add.setStyleSheet(
-            f"QPushButton {{ background: {fundo_no}; color: {verde}; "
-            f"border: 1px solid {borda}; border-radius: 3px; font-size: 11px; }}"
-            f"QPushButton:hover {{ background: {hover}; }}"
+        self._lbl_titulo = QLabel(
+            "Tarefas Globais" if self._modo == "global" else "Tarefas Locais"
         )
-        btn_add.clicked.connect(self._adicionar)
-        lay_cab.addWidget(btn_add)
-
-        _estilo_icone = (
-            "QPushButton { background: transparent; border: none; }"
-            "QPushButton:hover { background: rgba(255,255,255,0.07); border-radius: 3px; }"
+        self._lbl_titulo.setStyleSheet(
+            f"color: {destaque}; font-size: 13px; font-weight: bold; "
+            "background: transparent;"
         )
+        lay_topo.addWidget(self._lbl_titulo)
+        lay_topo.addStretch(1)
+        layout.addWidget(self._barra_topo)
 
-        btn_pasta = QPushButton()
-        btn_pasta.setIcon(icone_tema("mdi.folder-open-outline"))
-        btn_pasta.setIconSize(QSize(14, 14))
-        btn_pasta.setFixedSize(22, 22)
-        btn_pasta.setToolTip(f"Abrir pasta de tarefas\n{PASTA_TAREFAS}")
-        btn_pasta.setStyleSheet(_estilo_icone)
-        btn_pasta.clicked.connect(self._abrir_pasta)
-        lay_cab.addWidget(btn_pasta)
+        # ── Barra de ações (botões-ícone, como na Árvore de Arquivos) ─────
+        barra_acoes = QHBoxLayout()
+        barra_acoes.setContentsMargins(2, 1, 2, 1)
+        barra_acoes.setSpacing(2)
 
-        btn_ajuda = criar_botao_ajuda(
-            _ajuda_tarefas.texto, titulo="Como usar Tarefas (F2–F10)",
-            tooltip="Como usar tarefas", parent=self,
+        self._btn_ajuda = criar_botao_ajuda(
+            _ajuda_tarefas.texto, titulo="Como usar Tarefas",
+            tooltip="Ajuda — como usar tarefas", parent=self,
         )
-        lay_cab.addWidget(btn_ajuda)
+        barra_acoes.addWidget(self._btn_ajuda)
 
-        btn_salvar = QPushButton("Salvar")
-        btn_salvar.setFixedSize(70, 24)
-        btn_salvar.setStyleSheet(
-            f"QPushButton {{ background: {selecionado}; color: {verde}; "
-            f"border: 1px solid {borda}; border-radius: 3px; font-size: 11px; }}"
-            f"QPushButton:hover {{ background: {hover}; }}"
+        self._btn_pasta = self._criar_botao_icone(
+            "mdi.folder-open-outline",
+            f"Abrir pasta de tarefas\n{PASTA_TAREFAS}",
+            self._abrir_pasta,
         )
-        btn_salvar.clicked.connect(self._salvar)
-        lay_cab.addWidget(btn_salvar)
-        layout.addWidget(cab)
+        barra_acoes.addWidget(self._btn_pasta)
 
-        # ── Scroll com os cards ───────────────────────────────────────────
+        self._btn_expandir = self._criar_botao_icone(
+            "mdi.arrow-expand-all", "Expandir tudo", self._expandir_tudo,
+        )
+        barra_acoes.addWidget(self._btn_expandir)
+
+        self._btn_colapsar = self._criar_botao_icone(
+            "mdi.arrow-collapse-all", "Colapsar tudo", self._colapsar_tudo,
+        )
+        barra_acoes.addWidget(self._btn_colapsar)
+
+        self._btn_add = self._criar_botao_icone(
+            "mdi.plus",
+            "Adicionar tarefa (máx. 9 — F2 a F10)",
+            self._adicionar,
+        )
+        barra_acoes.addWidget(self._btn_add)
+
+        self._btn_salvar = self._criar_botao_icone(
+            "mdi.content-save-outline",
+            "Salvar tarefas.json",
+            self._salvar,
+        )
+        barra_acoes.addWidget(self._btn_salvar)
+
+        barra_acoes.addStretch(1)
+        self._lbl_vars = QLabel("$PYTHON   $PROJETO   $ARQUIVO   $VENV   $TAREFAS")
+        self._lbl_vars.setStyleSheet(
+            f"color: {fraco}; font-size: 10px; background: transparent;"
+        )
+        barra_acoes.addWidget(self._lbl_vars)
+        layout.addLayout(barra_acoes)
+
+        # ── Scroll com as árvores de tarefas ──────────────────────────────
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.NoFrame)
-        scroll.setStyleSheet(f"QScrollArea {{ background: {fundo}; border: none; }}")
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
+        self._scroll = scroll
 
         self._corpo = QWidget()
-        self._corpo.setStyleSheet(f"background: {fundo};")
+        self._corpo.setStyleSheet("background: transparent;")
         self._lay_corpo = QVBoxLayout(self._corpo)
-        self._lay_corpo.setContentsMargins(10, 10, 10, 10)
-        self._lay_corpo.setSpacing(8)
+        self._lay_corpo.setContentsMargins(6, 6, 8, 10)
+        self._lay_corpo.setSpacing(6)
         self._lay_corpo.addStretch()
         scroll.setWidget(self._corpo)
         layout.addWidget(scroll)
 
+        self._aplicar_tema()
+
+    def _criar_botao_icone(self, icone: str, tooltip: str, slot) -> QPushButton:
+        btn = QPushButton()
+        btn.setFixedSize(20, 20)
+        btn.setIcon(icone_tema(icone))
+        btn.setIconSize(QSize(13, 13))
+        btn.setToolTip(tooltip)
+        btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn.clicked.connect(slot)
+        btn.setStyleSheet(self._estilo_btn_icone())
+        return btn
+
+    @staticmethod
+    def _estilo_btn_icone() -> str:
+        p = _paleta()
+        return (
+            "QPushButton { background: transparent; border: none; border-radius: 3px; }"
+            f"QPushButton:hover {{ background: {p['hover']}; }}"
+        )
+
+    def _aplicar_tema(self):
+        p = _paleta()
+        self._fundo_cor_ini = p["fundo"]
+        self._fundo_cor_mei = p["fundo_meio"]
+        self._fundo_cor_fim = p["fundo_fim"]
+        self.update()
+
+        if hasattr(self, "_barra_topo"):
+            self._barra_topo.setStyleSheet(f"background: {p['calha']};")
+        if hasattr(self, "_lbl_icone_topo"):
+            self._lbl_icone_topo.setPixmap(
+                icone_tema("mdi.lightning-bolt-outline").pixmap(14, 14)
+            )
+        if hasattr(self, "_lbl_titulo"):
+            self._lbl_titulo.setStyleSheet(
+                f"color: {p['destaque']}; font-size: 13px; font-weight: bold; "
+                "background: transparent;"
+            )
+        if hasattr(self, "_lbl_vars"):
+            self._lbl_vars.setStyleSheet(
+                f"color: {p['fraco']}; font-size: 10px; background: transparent;"
+            )
+        for nome in ("_btn_pasta", "_btn_add", "_btn_salvar",
+                     "_btn_expandir", "_btn_colapsar"):
+            btn = getattr(self, nome, None)
+            if btn is not None:
+                btn.setStyleSheet(self._estilo_btn_icone())
+        if hasattr(self, "_scroll"):
+            self._scroll.setStyleSheet(
+                "QScrollArea { background: transparent; border: none; }"
+                f"QScrollBar:vertical {{ width: 6px; background: transparent; }}"
+                f"QScrollBar::handle:vertical {{ background: {p['selecionado']}; "
+                "border-radius: 3px; min-height: 20px; }"
+                "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0px; }"
+            )
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        cor_ini = getattr(self, "_fundo_cor_ini", _paleta()["fundo"])
+        cor_fim = getattr(self, "_fundo_cor_fim", "")
+        if cor_fim:
+            cor_mei = getattr(self, "_fundo_cor_mei", "")
+            grad = QLinearGradient(0, 0, 0, self.height())
+            grad.setColorAt(0.0, QColor(cor_ini))
+            if cor_mei:
+                grad.setColorAt(0.5, QColor(cor_mei))
+            grad.setColorAt(1.0, QColor(cor_fim))
+            painter.fillRect(self.rect(), QBrush(grad))
+        else:
+            painter.fillRect(self.rect(), QColor(cor_ini))
+        painter.end()
+
+    def atualizar_tema(self, tema=None):
+        self._aplicar_tema()
+        self._carregar()
+
     # ── Carregamento ──────────────────────────────────────────────────────
 
-    def _carregar(self): # remove cards existentes
+    def _carregar(self):  # remove cards existentes
         for card in self._cards:
             self._lay_corpo.removeWidget(card)
             card.deleteLater()
@@ -746,7 +871,6 @@ class TarefasExplorer(QWidget):
 
     def _ler_json(self) -> list[dict]:
         if not os.path.exists(self._caminho):
-
             return []
 
         try:
@@ -755,12 +879,10 @@ class TarefasExplorer(QWidget):
             dados = json.loads(texto)
             lista = dados.get("tarefas", dados) if isinstance(dados, dict) else dados
             if not isinstance(lista, list):
-
                 return []
 
             # Migrar formato antigo (sem campo "atalho") → atribui sequencialmente
             resultado = []
-            usados = set()
             for i, item in enumerate(lista):
                 if "atalho" not in item and i < len(TAREFAS_FKEYS):
                     item = dict(item)
@@ -769,7 +891,6 @@ class TarefasExplorer(QWidget):
                     item = dict(item)
                     item["tipo"] = "comando"
                 resultado.append(item)
-                usados.add(item.get("atalho"))
 
             return resultado
 
@@ -785,7 +906,6 @@ class TarefasExplorer(QWidget):
         pos  = self._lay_corpo.count() - 1   # antes do stretch
         self._lay_corpo.insertWidget(pos, card)
         self._cards.append(card)
-
         return card
 
     def _remover_card(self, card: _CardTarefa):
@@ -796,14 +916,24 @@ class TarefasExplorer(QWidget):
             self._salvar()
 
     def _adicionar(self):
-        if len(self._cards) >= len(TAREFAS_FKEYS):
-            log.aviso(_ARQ, "_adicionar", "limite de 9 tarefas atingido")
-
-            return
-
-        # escolhe a primeira f-key ainda não usada
-        usados = {TAREFAS_FKEYS[c._cb_atalho.currentIndex()] for c in self._cards}
-        livre  = next((k for k in TAREFAS_FKEYS if k not in usados), TAREFAS_FKEYS[0])
+        usados = {
+            QKeySequence(c._cb_atalho.currentText().strip())
+            .toString(QKeySequence.PortableText)
+            .casefold()
+            for c in self._cards
+        }
+        candidatos = list(TAREFAS_FKEYS) + [
+            f"Ctrl+Alt+F{i}" for i in range(1, 36)
+        ]
+        livre = next(
+            (
+                atalho for atalho in candidatos
+                if QKeySequence(atalho)
+                .toString(QKeySequence.PortableText)
+                .casefold() not in usados
+            ),
+            "Ctrl+Alt+F1",
+        )
         self._inserir_card({
             "atalho": livre,
             "nome":   "",
@@ -811,10 +941,43 @@ class TarefasExplorer(QWidget):
             "pausar": False,
         })
 
+    # ── Expandir / colapsar tudo ──────────────────────────────────────────
+
+    def _expandir_tudo(self):
+        for card in self._cards:
+            card.expandir_tudo()
+
+    def _colapsar_tudo(self):
+        for card in self._cards:
+            card.colapsar_tudo()
+
     # ── Salvar ────────────────────────────────────────────────────────────
 
     def _salvar(self):
         """Grava as tarefas no JSON e notifica o gerenciador de atalhos."""
+        vistos: set[str] = set()
+        reservado = QKeySequence(ATALHO_EXECUTAR)
+        for card in self._cards:
+            texto = card._cb_atalho.currentText().strip()
+            sequencia = QKeySequence(texto)
+            if not texto or sequencia.isEmpty():
+                self._status(f"❌ Atalho inválido: {texto or '(vazio)'}", erro=True)
+                return
+            if sequencia == reservado:
+                self._status(
+                    "❌ Esse atalho é reservado para executar código.",
+                    erro=True,
+                )
+                return
+            chave = sequencia.toString(QKeySequence.PortableText).casefold()
+            if chave in vistos:
+                self._status(
+                    f"❌ O atalho {texto} está atribuído a mais de uma tarefa.",
+                    erro=True,
+                )
+                return
+            vistos.add(chave)
+
         # ── coletar dados dos cards ──
         dados = [c.coletar() for c in self._cards]
         dados = [d for d in dados if d]
@@ -831,7 +994,6 @@ class TarefasExplorer(QWidget):
         except Exception as e:
             log.erro(_ARQ, "_salvar", f"erro ao salvar: {e}")
             self._status(f"❌ Erro ao salvar: {e}", erro=True)
-
             return
 
         # ── recarregar atalhos ──
@@ -849,7 +1011,6 @@ class TarefasExplorer(QWidget):
         log.ok(_ARQ, "_salvar", f"{len(dados)} tarefa(s) salvas → {self._caminho}")
         self._status(f"✓ {len(dados)} tarefa(s) salvas")
 
-    # ⚠️  except genérico vazio
     def _status(self, msg: str, erro: bool = False) -> None:
         """Exibe mensagem de status pelo contrato do núcleo, quando disponível."""
         exibir = getattr(self._terminal_host, "show_status", None)

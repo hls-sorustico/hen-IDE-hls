@@ -1,3 +1,4 @@
+# 📁 CONFIGURA_/defaults/_LEIA-ME.txt
 # Pasta default/ — Configurações Padrão da hen IDE
 # ════════════════════════════════════════════════════
 
@@ -9,7 +10,7 @@ Arquivos esperados (copie manualmente para cá):
   • thema.json       — cores e tema visual
   • configurar.json  — fonte, tamanho, cursor, wrap etc.
   • atalhos.json     — mapeamento de teclas
-  • nucleo.json      — núcleo (IA, formatador etc.)
+  • sac.json         — padrão de fábrica em CONFIGURA_/ (não nesta pasta)
 
 ATENÇÃO: Estes arquivos NÃO são carregados em operação normal.
 Só são usados quando o usuário escolhe restaurar os padrões.

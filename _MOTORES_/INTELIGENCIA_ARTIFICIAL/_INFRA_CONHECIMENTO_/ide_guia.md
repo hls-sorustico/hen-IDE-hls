@@ -277,7 +277,7 @@ O tema é aplicado em tempo real sem reiniciar (hot-reload).
 | `Ctrl+4` | Explorer de Atalhos |
 | `Ctrl+5` | Explorer de Configurações |
 | `Ctrl+6` | Explorer de Autocomplete |
-| `Ctrl+7` | Explorer do Núcleo |
+| `Ctrl+7` | Configurações globais do SAC |
 
 ---
 
@@ -324,7 +324,7 @@ Nunca é necessário editar esses arquivos manualmente — a IDE tem explorers v
 | `atalhos.json` | Atalhos de teclado | `Ctrl+4` |
 | `configurar.json` | Configurações gerais | `Ctrl+5` |
 | `autocomplete.json` | Palavras e símbolos do autocomplete | `Ctrl+6` |
-| `nucleo.json` | Configurações do Núcleo | `Ctrl+7` |
+| `sac.json` | Configurações globais do SAC | `Ctrl+7` |
 | `nucleo_prompts.json` | Prompts do Núcleo (IA) | `Ctrl+0` |
 
 ---

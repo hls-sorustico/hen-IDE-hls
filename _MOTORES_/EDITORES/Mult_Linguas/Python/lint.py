@@ -1,4 +1,4 @@
-# _MOTORES_.EDITORES/Mult_Linguas/Python/lint.py
+# 📁 _MOTORES_/EDITORES/Mult_Linguas/Python/lint.py
 """
 _RunnableLint — roda AST + Pyflakes em background para arquivos Python.
 
@@ -26,17 +26,26 @@ class _SinaisLint(QObject):
     QRunnable não herda de QObject — sinais precisam de objeto separado.
     Caller guarda referência a este objeto até receber 'concluido'.
     """
-    concluido = Signal(object, object)  # (erros: dict, mensagens: dict)
+    concluido = Signal(object, object, object)  # (erros, mensagens, imports não usados)
 
 
 class _RunnableLint(QRunnable):
     """Roda AST + Pyflakes em background — não bloqueia a UI."""
 
-    def __init__(self, codigo: str, task: str = "", editor=None,
-                 edit_generation: int = 0):
+    def __init__(
+        self,
+        codigo: str,
+        task: str = "",
+        editor=None,
+        edit_generation: int = 0,
+        caminho_arquivo: str | None = None,
+        raiz_projeto: str | None = None,
+    ):
         super().__init__()
         self.setAutoDelete(True)   # pool deleta após run() — não guardar ref
         self._codigo = codigo
+        self._caminho_arquivo = caminho_arquivo
+        self._raiz_projeto = raiz_projeto
         self.signals = _SinaisLint()
         self._hen_diag_task = task
         self._hen_diag_component = "LINT"
@@ -51,6 +60,7 @@ class _RunnableLint(QRunnable):
             import ast as _ast
             erros: dict = {}
             mensagens: dict = {}
+            imports_nao_usados: list[tuple[int, int, int]] = []
 
             linhas_teste = self._codigo.splitlines()
             tentativas = 0
@@ -71,27 +81,48 @@ class _RunnableLint(QRunnable):
                 try:
                     from pyflakes.checker import Checker
                     from pyflakes import messages as pf_msgs
-                    tree = compile(self._codigo, "<editor>", "exec",
-                                   _ast.PyCF_ONLY_AST)
-                    checker = Checker(tree, "<editor>")
-                    for msg in checker.messages:
-                        l = msg.lineno
-                        try:
-                            texto = msg.message % msg.message_args
-                        except Exception:
-                            texto = str(msg)
-                        mensagens[l] = texto
-                        if isinstance(msg, (pf_msgs.UndefinedName,
-                                            pf_msgs.UndefinedLocal)):
-                            erros[l] = "error"
-                        else:
-                            erros.setdefault(l, "warning")
-                except ImportError:
-                    pass
-                except Exception:
-                    pass
+                except ImportError as exc:
+                    from LOG_.log import log
 
-            self.signals.concluido.emit(erros, mensagens)
+                    log.aviso(
+                        "lint.py",
+                        "_RunnableLint.run",
+                        "Pyflakes indisponível; análise de nomes e imports ignorada",
+                        str(exc),
+                    )
+                else:
+                    try:
+                        from .imports_nao_usados import (
+                            analisar_diagnosticos_pyflakes,
+                        )
+                        tree = compile(
+                            self._codigo, "<editor>", "exec",
+                            _ast.PyCF_ONLY_AST,
+                        )
+                        checker = Checker(tree, "<editor>")
+                        (
+                            erros,
+                            mensagens,
+                            imports_nao_usados,
+                        ) = analisar_diagnosticos_pyflakes(
+                            self._codigo,
+                            tree,
+                            checker.messages,
+                            pf_msgs,
+                            self._caminho_arquivo,
+                            self._raiz_projeto,
+                        )
+                    except Exception as exc:
+                        from LOG_.log import log
+
+                        log.erro(
+                            "lint.py",
+                            "_RunnableLint.run",
+                            "falha ao analisar diagnósticos Pyflakes",
+                            repr(exc),
+                        )
+
+            self.signals.concluido.emit(erros, mensagens, imports_nao_usados)
             event("RESULT_EMITTED", "LINT", self._hen_diag_task,
                   obj=self.signals, editor=self._hen_diag_editor,
                   error_count=len(erros))
@@ -100,7 +131,7 @@ class _RunnableLint(QRunnable):
             from LOG_.log import log
             log.erro("lint.py", "_RunnableLint.run",
                      "excecao nao tratada no runnable", str(e))
-            self.signals.concluido.emit({}, {})
+            self.signals.concluido.emit({}, {}, [])
             event("RESULT_EMITTED", "LINT", self._hen_diag_task,
                   obj=self.signals, editor=self._hen_diag_editor,
                   error_count=0, exception=True)

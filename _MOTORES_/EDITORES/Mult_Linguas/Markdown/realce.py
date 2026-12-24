@@ -1,4 +1,4 @@
-# _MOTORES_.EDITORES/Mult_Linguas/Markdown/realce.py
+# 📁 _MOTORES_/EDITORES/Mult_Linguas/Markdown/realce.py
 """
 Realce de sintaxe Markdown — usa chaves do tema hen.
 Suporta: headings # ## ###, bold **text**, italic *text*,
@@ -50,6 +50,7 @@ class RealceSintaxeMD(QSyntaxHighlighter):
             "lista":    fmt(cor("numero",       "#d19a66")),
             "sep":      fmt(cor("pontuacao",    "#abb2bf")),
             "fence":    fmt(cor("string",       "#98c379")),
+            "comment":  fmt(cor("comentario",   "#5c6370"), italico=True),
         }
 
         self._regras = [
@@ -58,6 +59,7 @@ class RealceSintaxeMD(QSyntaxHighlighter):
             (QRegularExpression(r'^#{2}\s+.*$'),      self._fmt["h2"]),
             (QRegularExpression(r'^#{3}\s+.*$'),      self._fmt["h3"]),
             (QRegularExpression(r'^#{4,}\s+.*$'),     self._fmt["hN"]),
+            (QRegularExpression(r'<!--.*-->'),          self._fmt["comment"]),
 
             # Blockquote
             (QRegularExpression(r'^>\s.*$'),          self._fmt["quote"]),

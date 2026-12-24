@@ -1,3 +1,4 @@
+# 📁 _NUCLEO_/APP/window_geometry.py
 """Geometria de janelas e proporções de splitter sem dependência de display."""
 
 from __future__ import annotations

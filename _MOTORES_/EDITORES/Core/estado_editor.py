@@ -1,4 +1,4 @@
-# 📁 _MOTORES_.EDITORES/Core/estado_EDITORES.py
+# 📁 _MOTORES_/EDITORES/Core/estado_editor.py
 # -*- coding: utf-8 -*-
 """
 Persiste o estado do editor (breakpoints, bookmarks, dobramento, posição do

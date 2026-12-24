@@ -1,3 +1,4 @@
+# 📁 _MOTORES_/GITS/git_callback_safety.py
 """Helpers Qt-free for safely delivering asynchronous UI callbacks."""
 
 

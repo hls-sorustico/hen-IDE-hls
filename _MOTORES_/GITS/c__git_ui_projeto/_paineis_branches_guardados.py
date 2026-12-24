@@ -1,4 +1,4 @@
-# 📁 _MOTORES_/Git/c__git_ui_projeto/_paineis_branches_guardados.py
+# 📁 _MOTORES_/GITS/c__git_ui_projeto/_paineis_branches_guardados.py
 """
 Painéis de Ramificações (branches) e Guardados (stash).
 """

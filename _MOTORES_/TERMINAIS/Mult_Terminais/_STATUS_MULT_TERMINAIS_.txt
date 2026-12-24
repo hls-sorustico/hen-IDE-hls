@@ -1,4 +1,4 @@
-# 📁 _MOTORES_.TERMINAIS/Mult_Terminais/_STATUS_MULT_MOTORES_/terminal.txt
+# 📁 _MOTORES_/TERMINAIS/Mult_Terminais/_STATUS_MULT_TERMINAIS_.txt
 
 ════════════════════════════════════════════════════════════════════════════════
   MÓDULO: _MOTORES_.TERMINAIS/Mult_Terminais

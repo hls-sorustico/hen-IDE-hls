@@ -19,6 +19,9 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from LOG_.log import log
 if TYPE_CHECKING:
     from ..estado import EstadoHen
+from ...cadeia_provedores import executar_cadeia
+from ...ias_Config import provedores_priorizados_com_fallback
+from ..provedor import ProvedorHen
 # Label fixo — identidade visual do módulo
 LABEL = ">hen!"
 
@@ -111,8 +114,12 @@ def hen_no(state: "EstadoHen") -> dict:
         ),
     ]
 
-    provedor = _pegar_provedor("hen")
-    resultado = provedor.invoke(msgs)
+    resultado = executar_cadeia(
+        "hen",
+        provedores_priorizados_com_fallback("hen"),
+        msgs,
+        lambda cfg, mensagens: ProvedorHen.de_provedor_hen(cfg).invoke(mensagens),
+    )
 
     conteudo = f"{LABEL}\n{resultado.content}"
     log.ok("memoria/nos/hen_no.py", "hen_no",
@@ -131,7 +138,6 @@ def _ultima_humana(messages: list) -> str:
             return str(msg.content)
 
     return ""
-
 def _ultima_ai( messages: list, nome_preferido: str | None = None, excluir: str | None = None, ) -> str:
     """Retorna conteúdo de uma AIMessage, com filtros opcionais."""
     for msg in reversed(messages):
@@ -146,20 +152,3 @@ def _ultima_ai( messages: list, nome_preferido: str | None = None, excluir: str 
         return str(msg.content)
 
     return ""
-
-def _pegar_provedor(papel: str):
-    """Retorna ProvedorHen configurado para o papel; fallback para 'principal'."""
-    from ...ias_Config import provedor_para_papel
-    from ..provedor import ProvedorHen
-    cfgs = provedor_para_papel(papel)
-    if not cfgs:
-        cfgs = provedor_para_papel("principal")
-    if not cfgs:
-
-        raise RuntimeError(
-
-            f"Nenhum provedor configurado para papel '{papel}'. "
-            "Configure um provedor em Configurações → Provedores."
-        )
-
-    return ProvedorHen.de_provedor_hen(cfgs[0])

@@ -1,3 +1,4 @@
+# 📁 _NUCLEO_/APP/painel_git_indisponivel.py
 """Painel de aviso usado quando o motor Git opcional não pode ser carregado."""
 from types import SimpleNamespace
 

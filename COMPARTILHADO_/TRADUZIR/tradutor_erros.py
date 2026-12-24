@@ -1,4 +1,4 @@
-# 📁 COMPARTILHADO_.TRADUZIR/tradutor_erros.py
+# 📁 COMPARTILHADO_/TRADUZIR/tradutor_erros.py
 #
 # Ponto de entrada público do módulo de tradução.
 # Os terminais importam daqui — este arquivo não muda nunca.

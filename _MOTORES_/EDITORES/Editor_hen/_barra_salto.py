@@ -1,4 +1,4 @@
-# 📁 _EDITOR_/Editor/_barra_salto.py
+# 📁 _MOTORES_/EDITORES/Editor_hen/_barra_salto.py
 """_BarraSalto — 3 botões ⤒/⊟/⤓ no canto superior direito do viewport."""
 from PySide6.QtWidgets import QWidget, QHBoxLayout, QPushButton
 from PySide6.QtCore    import Qt

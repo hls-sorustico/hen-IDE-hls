@@ -1,10 +1,11 @@
+# 📁 _NUCLEO_/APP/browser_address.py
 """Reconhecimento de endereços sem dependência do motor web ou de Qt."""
 
 from __future__ import annotations
 
 import ipaddress
 import re
-from urllib.parse import quote_plus, urlsplit
+from urllib.parse import quote_plus, urlsplit, urlunsplit
 
 DEFAULT_SEARCH_ENGINE = "Google"
 SEARCH_ENGINES = {
@@ -78,6 +79,34 @@ def is_http_url(value: str) -> bool:
         return False
     valid, _ = _valid_host(parsed.hostname)
     return valid
+
+
+def normalizar_url_servidor_local(value: str) -> tuple[str, str] | None:
+    """Normaliza una URL local y devuelve (URL, origen scheme/host/port)."""
+    if not isinstance(value, str) or any(char.isspace() for char in value):
+        return None
+    try:
+        parsed = urlsplit(value.strip())
+        port = parsed.port
+    except (TypeError, ValueError):
+        return None
+    host = (parsed.hostname or "").lower()
+    if (
+        parsed.scheme.lower() not in {"http", "https"}
+        or parsed.username is not None
+        or parsed.password is not None
+        or host not in {"localhost", "127.0.0.1", "0.0.0.0"}
+        or port is None
+        or not 1 <= port <= 65535
+    ):
+        return None
+
+    scheme = parsed.scheme.lower()
+    origem = f"{scheme}://127.0.0.1:{port}"
+    url = urlunsplit(
+        (scheme, f"127.0.0.1:{port}", parsed.path, parsed.query, parsed.fragment)
+    )
+    return url, origem
 
 
 def criar_url_busca(value: str, search_engine: str = DEFAULT_SEARCH_ENGINE) -> str:

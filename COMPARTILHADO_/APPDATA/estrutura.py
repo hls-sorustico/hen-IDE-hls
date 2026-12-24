@@ -1,4 +1,4 @@
-# 📁 COMPARTILHADO_.APPDATA/estrutura.py
+# 📁 COMPARTILHADO_/APPDATA/estrutura.py
 """
 COMPARTILHADO_.APPDATA/estrutura.py
 
@@ -41,7 +41,7 @@ _JSONS_CONFIG: list[str] = [  # IMP-03
     "atalhos.json",
     "autocomplete.json",
     "perfil.json",
-    "nucleo.json",
+    "sac.json",
 ]
 
 # ─── Templates de autocompletar a copiar para AppData no primeiro uso ─────────
@@ -328,6 +328,14 @@ def _garantir_jsons_configura(pasta_appdata: str, pasta_configura: str, criados:
     """
     pasta_config = os.path.join(pasta_appdata, "configuracoes")
     for nome in _JSONS_CONFIG:
+        if (
+            nome == "sac.json"
+            and any(
+                os.path.isfile(os.path.join(pasta_config, legado))
+                for legado in ("nucleo.json", "nucleo.json.bak")
+            )
+        ):
+            continue
         src = os.path.join(pasta_configura, nome)
         dst = os.path.join(pasta_config,    nome)
         if _arquivo_persistente_valido(src) and not os.path.isfile(dst):

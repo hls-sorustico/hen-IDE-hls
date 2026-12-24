@@ -1,4 +1,4 @@
-# 📁 _EDITOR_/Editor_Hen/autocomplete/gerenciador_hen.py
+# 📁 _MOTORES_/EDITORES/Editor_hen/autocomplete/gerenciador_hen.py
 """
 GerenciadorAutocompleteHen — autocomplete filtrado para o Editor Caderno.
 

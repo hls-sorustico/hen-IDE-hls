@@ -5,6 +5,7 @@ import os
 import pathlib
 from PySide6.QtCore import QSettings
 from LOG_.log import log
+from .prioridades_provedores import provedores_priorizados
 
 try:
     from CONFIGURA_ import PASTA_IA as _PASTA_IA, PASTA_APPDATA as _PASTA_APPDATA
@@ -208,16 +209,40 @@ def salvar_urls_modelos_custom(dados: dict) -> None:
     except Exception:
         pass
 
+def provedores_com_prioridade(papel: str) -> list[tuple[int, dict]]:
+    """Retorna provedores com sua prioridade configurada, em ordem crescente."""
+    dados = carregar_provedores()
+    ids_priorizados = dados.get("papeis", {}).get(papel, [])
+    if not isinstance(ids_priorizados, list):
+        return []
+    mapa = {
+        str(provedor["id"]): provedor
+        for provedor in dados.get("provedores", [])
+        if provedor.get("id") is not None
+    }
+    return provedores_priorizados(ids_priorizados, mapa)
+
+
+def provedores_priorizados_com_fallback(papel: str) -> list[tuple[int, dict]]:
+    """Usa a cadeia do papel ou, se vazia, herda a cadeia de Principal."""
+    candidatos = provedores_com_prioridade(papel)
+    if not candidatos and papel != "principal":
+        candidatos = provedores_com_prioridade("principal")
+        if candidatos:
+            log.info(
+                "ias_Config.py",
+                "provedores_priorizados_com_fallback",
+                f"Papel '{papel}' sem bots atribuídos; usando a cadeia Principal.",
+            )
+
+    return candidatos
+
+
 def provedor_para_papel(papel: str) -> list:
-    """Retorna lista ordenada de dicts de provedor para o papel (1° primeiro).
+    """Retorna lista ordenada de provedores para o papel (1° primeiro).
 
     Retorna lista vazia se nenhum provedor estiver configurado para o papel.
-    O chamador deve fazer fallback para o config legado se a lista for vazia.
-
-    Cada dict tem: id, nome, tipo, base_url, modelo, chave
     """
-    dados = carregar_provedores()
-    ids_ordenados: list = dados.get("papeis", {}).get(papel, [])
-    mapa = {p["id"]: p for p in dados.get("provedores", [])}
+    candidatos = provedores_com_prioridade(papel)
 
-    return [mapa[i] for i in ids_ordenados if i in mapa]
+    return [provedor for _, provedor in candidatos]

@@ -1,4 +1,4 @@
-# 📁 _MOTORES_.TERMINAIS/Debug/__init__.py
+# 📁 _MOTORES_/TERMINAIS/Debug/__init__.py
 """
 Pacote do depurador integrado da hen IDE.
 

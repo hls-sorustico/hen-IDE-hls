@@ -1,3 +1,4 @@
+# 📁 _NUCLEO_/APP/executable_host_adapter.py
 """Adaptador da MainWindow para o contrato ExecutableHost."""
 
 from __future__ import annotations
@@ -309,14 +310,20 @@ class LegacyMainWindowExecutableHost(MainWindowHostAdapter):
         if isinstance(git, CapabilityUnavailable):
             return git
         try:
-            if authenticated:
+            comando = str(arguments[0]).casefold() if arguments else ""
+            comandos_remotos = {"clone", "fetch", "ls-remote", "pull", "push"}
+            autenticacao_github = authenticated or (
+                comando in comandos_remotos
+                and git._operacao_usa_github(list(arguments), project_path)
+            )
+            if autenticacao_github:
                 from _MOTORES_.GITS.git_config import config_github
 
                 token = config_github().token
                 if not token:
                     return CapabilityUnavailable(
                         "run_authenticated_git",
-                        "Entre no GitHub pela aba Git antes de publicar o release.",
+                        "Nenhuma conta GitHub autenticada ativa.",
                     )
                 result = git.executar_autenticado(
                     list(arguments), project_path, token
@@ -334,11 +341,11 @@ class LegacyMainWindowExecutableHost(MainWindowHostAdapter):
             )
 
     def _git_manager(self):
-        if not self._motor_ativo("GITS"):
-            return self._capacidade_motor("git", "GITS")
         try:
             from _MOTORES_.GITS.git_gerente import GerenciadorGit
 
+            # DISTRIBUIR pode ser carregado antes da aba Git. O serviço Git é
+            # independente da UI e precisa estar disponível para o Release.
             return GerenciadorGit()
         except Exception as exc:
             return CapabilityUnavailable(

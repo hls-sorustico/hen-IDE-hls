@@ -1,3 +1,4 @@
+# 📁 CONFIGURA_/defaults/dicionarios/pt_BR_basico.txt
 # Dicionário PT-BR básico — hen IDE
 # Versão 1.0 — bundlado no executável
 # Formato: uma palavra por linha, UTF-8, minúsculas

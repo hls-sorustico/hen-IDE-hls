@@ -1,4 +1,4 @@
-# 📁 _MOTORES_.TERMINAIS/atalho_explorer.py
+# 📁 _MOTORES_/TERMINAIS/atalho_explorer.py
 """
 AtalhoExplorer — painel visual para atalhos.json.
 

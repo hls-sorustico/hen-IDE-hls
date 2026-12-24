@@ -1,0 +1,4 @@
+- [MotorLoader UI event pumping](motor-loader-ui-pump.md) — keep the core loader Qt-free; let the GUI inject a safe event-pump callback.
+- [Terminal clear control](terminal-clear-control.md) — “Limpar” clears terminal output only; session interruption and shutdown use separate controls.
+- [Desktop-only product scope](desktop-only-scope.md) — hen-IDE is Python/PySide6 desktop software; do not propose web or mobile solutions.
+- [Official translator data](translator-data-source.md) — keep one translation-table source behind official-motor adapters while legacy imports remain supported.

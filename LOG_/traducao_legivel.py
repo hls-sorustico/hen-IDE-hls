@@ -1,3 +1,4 @@
+# 📁 LOG_/traducao_legivel.py
 """Acrescenta uma tradução legível sem alterar a mensagem técnica original."""
 
 from _MOTORES_.TRADUTOR import traduzir, traducao_ativa

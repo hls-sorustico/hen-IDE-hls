@@ -1,4 +1,4 @@
-# 📁 _MOTORES_.EDITORES/Funcionalidades/busca_substituicao.py
+# 📁 _MOTORES_/EDITORES/Funcionalidades/busca_substituicao.py
 """
 Painel de busca e substituição integrado ao CodeEDITORES.
 O campo de busca é auto-expansível: fica como uma linha quando vazio,

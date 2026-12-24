@@ -1,4 +1,4 @@
-# 📁 _MOTORES_.EDITORES/Funcionalidades/multiplos_cursores.py
+# 📁 _MOTORES_/EDITORES/Funcionalidades/multiplos_cursores.py
 """
 Múltiplos cursores reais — arquitetura unificada.
 

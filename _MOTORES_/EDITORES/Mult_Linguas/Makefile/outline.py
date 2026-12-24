@@ -1,4 +1,4 @@
-# _MOTORES_.EDITORES/Mult_Linguas/Makefile/outline.py
+# 📁 _MOTORES_/EDITORES/Mult_Linguas/Makefile/outline.py
 """
 Outline para Makefile — lista todos os targets.
 Separa: targets especiais .PHONY etc., targets de build (%.o), targets normais.

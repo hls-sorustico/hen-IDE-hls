@@ -1,4 +1,4 @@
-# 📁 _NUCLEO_.APP/terminal_tab_widget.py
+# 📁 _NUCLEO_/APP/terminal_tab_widget.py
 
 """Gerencia as abas de terminal da IDE hen."""
 
@@ -241,6 +241,8 @@ class TerminalTabWidget(QTabWidget):
 
     navegar_para_erro            = Signal(str, int)
     abrir_arquivo_solicitado     = Signal(str)
+    url_local_servidor_detectada = Signal(str)
+    url_web_solicitada           = Signal(str)
 
     debug_solicitado             = Signal()
 
@@ -255,12 +257,14 @@ class TerminalTabWidget(QTabWidget):
         terminal_host=None,
         environment_host=None,
         shared_venv_host=None,
+        navegador_host=None,
     ):
         super().__init__(parent)
         self._motor_loader = motor_loader or MotorLoader()
         self._terminal_host = terminal_host
         self._environment_host = environment_host
         self._shared_venv_host = shared_venv_host
+        self._navegador_host = navegador_host
         self._mod_terminais = None
         self._erro_motor_terminais: MotorIndisponivel | None = None
         try:
@@ -290,7 +294,6 @@ class TerminalTabWidget(QTabWidget):
         if self.terminal_disponivel:
             self._motor_loader.marcar_ativo("TERMINAIS")
             self._atualizar_icones()
-            self.abrir_aba_log()
         else:
             motivo = str(
                 self._erro_motor_terminais
@@ -317,7 +320,7 @@ class TerminalTabWidget(QTabWidget):
             if self._motor_ativo("VENV_HEN"):
                 self._btn_venv_hen.setEnabled(True)
 
-        # log_print -> foca a aba Saida automaticamente quando o nucleo emite algo
+        # log_print só foca Saída quando a chamada solicita explicitamente.
 
         try:
             from LOG_.log_print import log_print
@@ -1001,7 +1004,24 @@ class TerminalTabWidget(QTabWidget):
 
     # 💡 modo_opc = Literal["powershell"] ← defina os valores válidos
 
-    def add_new_terminal(self, modo="powershell", nome_aba=None, project_path=None):
+    def _conectar_sinais_url_terminal(self, terminal) -> None:
+        sinal_local = getattr(terminal, "url_local_servidor_detectada", None)
+        conectar_local = getattr(sinal_local, "connect", None)
+        if callable(conectar_local):
+            conectar_local(self.url_local_servidor_detectada)
+        sinal_web = getattr(terminal, "url_web_solicitada", None)
+        conectar_web = getattr(sinal_web, "connect", None)
+        if callable(conectar_web):
+            conectar_web(self.url_web_solicitada)
+
+    def add_new_terminal(
+        self,
+        modo="powershell",
+        nome_aba=None,
+        project_path=None,
+        comando_tarefa="",
+        task_id=None,
+    ):
         motores = self._exigir_terminais()
         if modo == "powershell":
             self._contador_ps += 1
@@ -1011,7 +1031,10 @@ class TerminalTabWidget(QTabWidget):
             terminal = motores.Power_Shwell(
                 project_path=caminho,
                 terminal_host=self._terminal_host,
+                task_command=comando_tarefa,
+                task_id=task_id,
             )
+            self._conectar_sinais_url_terminal(terminal)
             terminal.navegar_para_erro.connect(self.navegar_para_erro)
             terminal.abrir_arquivo_solicitado.connect(self.abrir_arquivo_solicitado)
 
@@ -1020,6 +1043,7 @@ class TerminalTabWidget(QTabWidget):
 
         else:  # "saida", "run_output", qualquer outro
             terminal = motores.Run_Out()
+            self._conectar_sinais_url_terminal(terminal)
             nome_aba = nome_aba or "Saída"
             terminal.explorar_json_solicitado.connect(self._abrir_json_explorer)
             icone = icone_tema("mdi.play")
@@ -1131,7 +1155,7 @@ class TerminalTabWidget(QTabWidget):
                     pass
 
     def abrir_aba_log(self) -> None:
-        """Abre (ou foca) a aba Log no terminal. Sem botão de fechar."""
+        """Abre ou foca a aba Saída; uma nova aba pode ser criada após o fechamento."""
 
         for i in range(self.count()):
             if isinstance(self.widget(i), PainelLogs):
@@ -1144,8 +1168,6 @@ class TerminalTabWidget(QTabWidget):
         icone  = icone_tema("mdi.console-line")
 
         idx    = self.addTab(painel, icone, "Saída")
-
-        self.tabBar().setTabButton(idx, QTabBar.RightSide, None)  # sem botão fechar
 
         self.setCurrentIndex(idx)
 
@@ -1208,16 +1230,34 @@ class TerminalTabWidget(QTabWidget):
 
         return None
 
-    def abrir_aba_tarefa(self, nome: str, comando: str, diretorio: str = "") -> object:
-        """
+    def abrir_aba_tarefa(
+        self,
+        nome: str,
+        comando: str,
+        diretorio: str = "",
+        task_id: str | None = None,
+    ) -> object:
+        """Abre uma aba PowerShell dedicada à tarefa e executa o comando."""
+        from COMPARTILHADO_.terminal_diagnostics import (
+            registrar_evento,
+            registrar_evento_operacional,
+        )
 
-        Abre uma nova aba PowerShell dedicada à tarefa e executa o comando.
-
-        Se já existir uma aba com esse nome, ela é fechada antes de criar outra.
-
-        O comando é enviado via hook _comando_tarefa após o setup do terminal.
-
-        """
+        registrar_evento(
+            "tasks",
+            "terminal_open",
+            task_id=task_id,
+            task_name=nome,
+            command=comando,
+            working_directory=diretorio,
+        )
+        registrar_evento_operacional(
+            "tasks",
+            "terminal_open",
+            task_id=task_id,
+            command_chars=len(comando),
+            source="new_terminal",
+        )
 
         # fecha aba anterior com mesmo nome, se existir
 
@@ -1234,13 +1274,13 @@ class TerminalTabWidget(QTabWidget):
             nome_aba=nome,
 
             project_path=diretorio or None,
-
+            comando_tarefa=comando,
+            task_id=task_id,
         )
 
-        if terminal and hasattr(terminal, "_comando_tarefa"):
-            terminal._comando_tarefa = comando
-
-        elif terminal and hasattr(terminal, "enviar_comando"):
+        if terminal and not hasattr(terminal, "_comando_tarefa") and hasattr(
+            terminal, "enviar_comando"
+        ):
             # fallback: terminal sem setup pendente
 
             from PySide6.QtCore import QTimer
@@ -1273,7 +1313,9 @@ class TerminalTabWidget(QTabWidget):
 
                     return
 
-            visor = HTMLVisorTerminal(arquivo)
+            visor = HTMLVisorTerminal(
+                arquivo, navegador_host=self._navegador_host
+            )
             idx   = self.addTab(visor, icone_tema("mdi.language-html5"), "HTML")
             self.setCurrentIndex(idx)
 
@@ -1290,6 +1332,10 @@ class TerminalTabWidget(QTabWidget):
                 return
 
         terminal = ExecutorTerminal(nome_linguagem, arquivo)
+        sinal_local = getattr(terminal, "url_local_servidor_detectada", None)
+        conectar_local = getattr(sinal_local, "connect", None)
+        if callable(conectar_local):
+            conectar_local(self.url_local_servidor_detectada)
 
         icone    = icone_tema("mdi.play-box-outline")
 
@@ -1308,7 +1354,11 @@ class TerminalTabWidget(QTabWidget):
             return
 
         if isinstance(widget, PainelLogs):
-            return  # aba Log não pode ser fechada
+            self.removeTab(indice)
+            self._reindexar()
+            if _qobject_valido(widget):
+                widget.deleteLater()
+            return
 
         if getattr(widget, "objectName", lambda: "")() == "terminal_navegador":
             self.aba_vai_fechar.emit(widget)

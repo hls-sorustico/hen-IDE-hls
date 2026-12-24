@@ -1,12 +1,10 @@
 # 📁 CONFIGURA_/gerenciador_tarefas.py
 """
-GerenciadorTarefas — singleton de gerenciamento de tarefas F2–F10.
+GerenciadorTarefas — registro de atalhos configuráveis para tarefas.
 
 Carrega tarefas.json (global e do projeto ativo), registra QShortcuts
 ApplicationShortcut na MainWindow e executa comandos via PowerShell.
-
-Slot de tarefa = índice na lista combinada (projeto primeiro, global depois).
-  índice 0 → F2, índice 1 → F3, ..., índice 8 → F10
+F2–F10 continuam como atalhos padrão das tarefas legadas.
 
 Variáveis expandidas no campo "comando":
   $PROJETO  → raiz do projeto aberto
@@ -19,9 +17,10 @@ import json
 import os
 import re
 import sys
+import uuid
 from PySide6.QtCore import QObject, Qt
 from PySide6.QtGui import QKeySequence, QShortcut
-from CONFIGURA_ import ATALHO_EXECUTAR, PASTA_SCRIPTS, TAREFAS_FKEYS
+from CONFIGURA_ import ATALHO_EXECUTAR
 from LOG_.log import log
 _ARQ = "gerenciador_tarefas.py"
 
@@ -98,7 +97,13 @@ class GerenciadorTarefas(QObject):
         vistos: set[str] = set()
         resultado: list[dict] = []
         for tarefa in self._tarefas_projeto + self._tarefas_globais:
-            chave = tarefa.get("atalho", "").lower().strip()
+            texto = str(tarefa.get("atalho", "")).strip()
+            sequencia = QKeySequence(texto)
+            chave = (
+                sequencia.toString(QKeySequence.PortableText).casefold()
+                if not sequencia.isEmpty()
+                else texto.casefold()
+            )
             if chave and chave not in vistos:
                 vistos.add(chave)
                 resultado.append(tarefa)
@@ -117,25 +122,59 @@ class GerenciadorTarefas(QObject):
             fkey = tarefa.get("atalho", "").strip()
             if not fkey:
                 continue
-            if QKeySequence(fkey) == QKeySequence(ATALHO_EXECUTAR):
+            sequencia = QKeySequence(fkey)
+            if sequencia.isEmpty():
+                log.aviso(
+                    _ARQ,
+                    "_registrar_shortcuts",
+                    f"atalho de tarefa inválido: {fkey!r}",
+                )
+                continue
+            if sequencia == QKeySequence(ATALHO_EXECUTAR):
                 log.aviso(
                     _ARQ,
                     "_registrar_shortcuts",
                     f"atalho de tarefa '{fkey}' ignorado: reservado para executar código",
                 )
                 continue
-            sc = QShortcut(QKeySequence(fkey), self._janela)
+            sc = QShortcut(sequencia, self._janela)
             sc.setContext(Qt.ApplicationShortcut)
-            sc.activated.connect(lambda t=tarefa: self.executar(t))
+            sc.activated.connect(
+                lambda t=tarefa, key=fkey: self._executar_por_atalho(t, key)
+            )
             self._shortcuts.append(sc)
+            from COMPARTILHADO_.terminal_diagnostics import registrar_evento
+
+            registrar_evento(
+                "tasks",
+                "shortcut_registered",
+                shortcut=fkey,
+                task_name=tarefa.get("nome", ""),
+            )
 
         n = len(self._shortcuts)
         log.ok(_ARQ, "_registrar_shortcuts", f"{n} atalho(s) registrado(s)")
+
+    def _executar_por_atalho(self, tarefa: dict, atalho: str) -> None:
+        from COMPARTILHADO_.terminal_diagnostics import registrar_evento
+
+        registrar_evento(
+            "tasks",
+            "shortcut_activated",
+            shortcut=atalho,
+            task_name=tarefa.get("nome", ""),
+        )
+        self.executar(tarefa)
 
     # ── Execução ──────────────────────────────────────────────────────────
 
     def executar(self, tarefa: dict) -> None:
         """Expande variáveis e envia o comando ao terminal de tarefa."""
+        from COMPARTILHADO_.terminal_diagnostics import (
+            registrar_evento,
+            registrar_evento_operacional,
+        )
+
         nome    = tarefa.get("nome", "Tarefa").strip() or "Tarefa"
         comando = tarefa.get("comando", "").strip()
         mostrar = tarefa.get("mostrar_terminal", True)
@@ -159,10 +198,32 @@ class GerenciadorTarefas(QObject):
             diretorio = projeto
 
         cmd_exp = self._expandir(comando, projeto, arquivo)
+        task_id = uuid.uuid4().hex[:12]
+        registrar_evento(
+            "tasks",
+            "dispatch",
+            task_id=task_id,
+            task_name=nome,
+            command=cmd_exp,
+            working_directory=diretorio,
+            show_terminal=mostrar,
+        )
+        registrar_evento_operacional(
+            "tasks",
+            "dispatch",
+            task_id=task_id,
+            command_chars=len(cmd_exp),
+            source="task_dispatch",
+        )
         log.ok(_ARQ, "executar", f"'{nome}' → {cmd_exp}")
 
         if mostrar and hasattr(self._janela, "terminal_tabs"):
-            self._janela.terminal_tabs.abrir_aba_tarefa(nome, cmd_exp, diretorio)
+            self._janela.terminal_tabs.abrir_aba_tarefa(
+                nome,
+                cmd_exp,
+                diretorio,
+                task_id=task_id,
+            )
 
     def _expandir(self, cmd: str, projeto: str, arquivo: str) -> str:
         """Substitui $PYTHON, $TAREFAS/$SCRIPTS, $PROJETO, $ARQUIVO e $VENV."""

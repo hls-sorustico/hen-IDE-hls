@@ -1,3 +1,4 @@
+# 📁 _MOTORES_/TRADUTOR/_STATUS_TRADUTOR_.txt
 # _MOTORES_/TRADUTOR — status
 
 Atualizado em 2026-12-01.
@@ -5,14 +6,16 @@ Atualizado em 2026-12-01.
 ## Implementado
 
 - Motor oficial com ordem C0a → C2 → C1 → C0b → C3 → C4 e cache LRU 512.
-- Contexto opcional e preferência global ativa por padrão.
-- Persistência em `configurar.json`, notificação de componentes e botão PT-BR/EN.
+- Contexto opcional; o perfil ou a seleção da JanelaPicker controla a ativação
+  do tradutor em cada sessão.
+- A MainWindow aplica `definir_traducao_ativa()` durante o boot; `configurar.json`
+  não controla nem persiste esse estado.
 - Dados oficiais das cinco camadas em `_MOTORES_/TRADUTOR/_dados/`; o pacote
   histórico `COMPARTILHADO_/TRADUZIR/` apenas reexporta API, tabelas e testes.
 - Restauração de `configurar.json` a partir de `CONFIGURA_/defaults/`.
-- Integrações em GITS, EXECUTAVEL, TERMINAIS, EDITORES e registros de crash/Qt.
+- Integrações em GITS, DISTRIBUIR, TERMINAIS, EDITORES e registros de crash/Qt.
 - Integração no AMBIENTE_python: progresso e saída pip da migração de venv
-  passam pelo adaptador e respeitam `traducao_ativa`.
+  passam pelo adaptador e respeitam a ativação selecionada para a sessão.
 - Frases e padrões para rejeições/merge/progresso Git, PyInstaller e mensagens Qt.
 - Relatório de inventário, testes e lacunas em `RESPOSTA_GEMINI.txt`.
 

@@ -1,3 +1,4 @@
+# 📁 CONFIGURA_/atalhos_contexto.py
 """Predicados puros para escopos especiais de atalhos."""
 
 

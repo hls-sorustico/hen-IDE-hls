@@ -1,4 +1,4 @@
-# _MOTORES_.EDITORES/Mult_Linguas/XML/realce.py
+# 📁 _MOTORES_/EDITORES/Mult_Linguas/XML/realce.py
 """
 Realce de sintaxe XML — mesma estrutura do HTML, reutiliza chaves do tema hen.
 Suporta: tags, atributos, valores, comentários <!-- -->, declaração <?xml ?>,

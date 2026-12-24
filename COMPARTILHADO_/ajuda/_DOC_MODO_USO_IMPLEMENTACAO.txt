@@ -1,3 +1,4 @@
+# 📁 COMPARTILHADO_/ajuda/_DOC_MODO_USO_IMPLEMENTACAO.txt
 📁 COMPARTILHADO_/_ajuda_/_DOC_MODO_USO_IMPLEMENTACAO.txt
 ═══════════════════════════════════════════════════════════════════════════
 MÓDULO DE AJUDA (?) — como usar, como funciona, quando usar

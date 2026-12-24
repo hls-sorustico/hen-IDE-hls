@@ -1,5 +1,4 @@
 {
-  "traducao_ativa": true,
   "ui": {
     "fonte": "hen",
     "tamanho_fonte": "13px",
@@ -15,6 +14,12 @@
     "navegador_tamanho_botao": 38,
     "navegador_tamanho_fonte_botao": 12,
     "navegador_espacamento": 5
+  },
+  "navegador": {
+    "usar_interno": true,
+    "abrir_localhost_auto": true,
+    "abrir_links_terminal_interno": true,
+    "buscador_padrao": "Google"
   },
   "logs": {
     "arquivos_ativos": true

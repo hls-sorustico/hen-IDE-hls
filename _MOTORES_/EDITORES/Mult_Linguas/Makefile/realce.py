@@ -1,4 +1,4 @@
-# _MOTORES_.EDITORES/Mult_Linguas/Makefile/realce.py
+# 📁 _MOTORES_/EDITORES/Mult_Linguas/Makefile/realce.py
 """
 Realce de sintaxe Makefile — usa chaves do tema hen.
 Suporta: targets (nome:), variáveis $(VAR)/${VAR}, variáveis automáticas

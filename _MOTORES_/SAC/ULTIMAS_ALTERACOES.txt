@@ -1,0 +1,51 @@
+Alterações concluídas em 2026-12-22
+
+- Corrigidos os nomes `log_ok` e `log_aviso` usados em
+  `COMPARTILHADO_/APPDATA/backup.py`; o módulo `_MOTORES_/SAC/backup.py` não
+  existe neste checkout. Adicionados testes de sucesso e falha; a IDE também
+  registra erros do backup durante o fechamento em vez de descartá-los.
+- Diagnóstico SAC agora lê limites e flags da configuração ativa do usuário.
+  Inclui alertas configuráveis de funções longas, arquivos grandes e pastas
+  densas; funções sem chamada são descritas como heurística, e a falta de
+  `__init__.py` é informativa. O painel SAC permite editar os limites e
+  habilitar/desabilitar cada categoria de alerta.
+- Indexador combina exclusões `indice` e `formatar`, pastas de cache/ambiente e
+  `.gitignore` usando o leitor compartilhado `COMPARTILHADO_/gitignore.py`.
+  Mantém `tests/` indexada e preserva `CHANGELOG.md`, `VERSION` e `iNTRO/`
+  das regras do `.gitignore`, sem excluir `_NUCLEO_` ou `SAC` por padrão.
+- Imports e ciclos agora usam caminhos completos de módulos, evitando colisões
+  entre arquivos com o mesmo nome em pastas diferentes.
+- Estatísticas indicam arquivos Python indexados e distinguem arquivos de
+  teste por pasta. Documentação do módulo atualizada em `_DOC_SAC.txt` e
+  `_STATUS_SAC_.txt`.
+- Testes adicionados em `tests/test_appdata_backup.py`,
+  `tests/test_sac_configuracao.py`, `tests/test_sac_diagnostico.py` e
+  `tests/test_sac_indice.py`.
+
+Arquivos alterados/criados:
+- `COMPARTILHADO_/APPDATA/backup.py`
+- `COMPARTILHADO_/gitignore.py`
+- `CONFIGURA_/sac.json`
+- `_MOTORES_/DISTRIBUIR/gitignore.py`
+- `_MOTORES_/SAC/configuracao.py`
+- `_MOTORES_/SAC/sac_indice.py`
+- `_MOTORES_/SAC/sac_diagnostico.py`
+- `_MOTORES_/SAC/sac_conhecimento.py`
+- `_NUCLEO_/APP/Main_window/base.py`
+- `_MOTORES_/SAC/_DOC_SAC.txt`
+- `_MOTORES_/SAC/_STATUS_SAC_.txt`
+- `_MOTORES_/SAC/ULTIMAS_ALTERACOES.txt`
+- `tests/test_appdata_backup.py`
+- `tests/test_sac_configuracao.py`
+- `tests/test_sac_diagnostico.py`
+- `tests/test_sac_diagnostico_relatorio.py`
+- `tests/test_sac_indice.py`
+
+Validação:
+- 33 testes focados de backup, configuração SAC, diagnóstico, indexação,
+  `.gitignore` compartilhado e integração de DISTRIBUIR passaram via
+  `unittest`.
+- `compileall` dos arquivos Python alterados e `git diff --check` passaram.
+- A suíte adjacente de cabeçalhos apresenta 23 erros e 2 falhas em
+  `formatar_codigo.py`/expectativas antigas de cabeçalho, arquivos fora deste
+  escopo; não foi alterada por esta consolidação.

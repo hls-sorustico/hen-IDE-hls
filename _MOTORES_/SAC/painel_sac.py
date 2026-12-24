@@ -1,3 +1,4 @@
+# 📁 _MOTORES_/SAC/painel_sac.py
 """Compositor visual do motor SAC para o painel inferior da IDE."""
 
 from __future__ import annotations
@@ -6,13 +7,12 @@ from pathlib import Path
 
 from PySide6.QtWidgets import QTabWidget
 
-from .painel_configuracoes import PainelConfiguracoesSAC
 from .painel_projeto import PainelProjeto
 from .sac_projeto import SACProjeto
 
 
 class PainelSAC(QTabWidget):
-    """Apresenta Projeto e Configurações na aba inferior do SAC."""
+    """Apresenta o painel de projeto do SAC."""
 
     def __init__(self, *, host, parent=None):
         super().__init__(parent)
@@ -21,9 +21,7 @@ class PainelSAC(QTabWidget):
         self._projeto = PainelProjeto(self)
         self._projeto.set_host(host)
         self._projeto.set_sac(self._sac)
-        self._configuracoes = PainelConfiguracoesSAC(self)
         self.addTab(self._projeto, "Projeto")
-        self.addTab(self._configuracoes, "Configurações")
 
     def set_projeto(self, caminho: str | None) -> None:
         self._sac.definir_projeto(caminho)

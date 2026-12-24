@@ -23,6 +23,11 @@ from .ias_Config import (
     PAPEIS_DISPONIVEIS,
     carregar_urls_modelos_custom, salvar_urls_modelos_custom,
 )
+from .prioridades_provedores import (
+    ciclar_prioridade,
+    normalizar_prioridades,
+    prioridade_atual,
+)
 from .ias_perguntas import PainelEditarPerguntas
 
 # ── Plataformas externas pré-configuradas ────────────────────────────────────
@@ -211,8 +216,8 @@ class ConfigDialog(QDialog):
         lay.setSpacing(6)
 
         legenda = QLabel(
-            "Clique nas células de papel para definir a prioridade (1° = principal, 2° = fallback...). "
-            "Clique novamente para remover."
+            "Clique para alternar — → 1° → 2° → ... até o total de IAs → —. "
+            "Prioridades ocupadas são reorganizadas sem duplicidade."
         )
         legenda.setWordWrap(True)
         legenda.setStyleSheet("color: #888; font-size: 11px;")
@@ -252,6 +257,17 @@ class ConfigDialog(QDialog):
         self._tabela.setRowCount(0)
         provedores = self._dados_prov.get("provedores", [])
         papeis     = self._dados_prov.get("papeis", {})
+        ids_validos = {
+            str(provedor.get("id"))
+            for provedor in provedores
+            if provedor.get("id") is not None
+        }
+        for papel, _ in PAPEIS_DISPONIVEIS:
+            papeis[papel] = normalizar_prioridades(
+                papeis.get(papel, []),
+                len(provedores),
+                ids_validos,
+            )
 
         for prov in provedores:
             row = self._tabela.rowCount()
@@ -268,8 +284,10 @@ class ConfigDialog(QDialog):
 
             for col_offset, (papel_key, _) in enumerate(PAPEIS_DISPONIVEIS):
                 col = 3 + col_offset
-                ordem = papeis.get(papel_key, [])
-                prioridade = (ordem.index(pid) + 1) if pid in ordem else 0
+                prioridade = prioridade_atual(
+                    papeis.get(papel_key, []),
+                    str(pid),
+                )
                 btn = self._criar_btn_prioridade(pid, papel_key, prioridade)
                 self._tabela.setCellWidget(row, col, btn)
 
@@ -293,6 +311,10 @@ class ConfigDialog(QDialog):
         texto = f"{prioridade}°" if prioridade > 0 else "—"
         btn   = QPushButton(texto)
         btn.setFixedWidth(38)
+        btn.setToolTip(
+            "Clique para avançar a prioridade; ao chegar ao total de IAs, "
+            "o próximo clique remove a atribuição."
+        )
         btn.setProperty("pid",   pid)
         btn.setProperty("papel", papel)
         btn.clicked.connect(lambda: self._ciclar_prioridade(btn))
@@ -302,14 +324,32 @@ class ConfigDialog(QDialog):
     def _ciclar_prioridade(self, btn: QPushButton):
         pid   = btn.property("pid")
         papel = btn.property("papel")
-        lista: list = self._dados_prov.setdefault("papeis", {}).setdefault(papel, [])
-
-        if pid in lista:
-            lista.remove(pid)
-            btn.setText("—")
-        else:
-            lista.append(pid)
-            btn.setText(f"{lista.index(pid) + 1}°")
+        papeis = self._dados_prov.setdefault("papeis", {})
+        provedores = self._dados_prov.get("provedores", [])
+        ids_validos = {
+            str(provedor.get("id"))
+            for provedor in provedores
+            if provedor.get("id") is not None
+        }
+        papeis[papel], _ = ciclar_prioridade(
+            papeis.setdefault(papel, []),
+            str(pid),
+            len(provedores),
+            ids_validos,
+        )
+        col = 3 + next(
+            indice
+            for indice, (papel_key, _) in enumerate(PAPEIS_DISPONIVEIS)
+            if papel_key == papel
+        )
+        for row, provedor in enumerate(provedores):
+            celula = self._tabela.cellWidget(row, col)
+            if isinstance(celula, QPushButton):
+                prioridade = prioridade_atual(
+                    papeis[papel],
+                    str(provedor.get("id")),
+                )
+                celula.setText(f"{prioridade}°" if prioridade else "—")
 
     def _add_externa(self):
         dlg = _DialogAdicionarIA("externa", self)
@@ -663,6 +703,10 @@ class _DialogAdicionarIA(QDialog):
             self.le_chave.setEchoMode(QLineEdit.Password)
             form.addRow("Chave API:", self.le_chave)
 
+            btn_modelos = QPushButton("🔍 Detectar modelos da plataforma")
+            btn_modelos.clicked.connect(self._detectar_modelos_externos)
+            form.addRow("", btn_modelos)
+
         else:
             # ── Interna (Ollama) ──────────────────────────────────────────────
             self.le_url = QLineEdit()
@@ -811,6 +855,124 @@ class _DialogAdicionarIA(QDialog):
         else:
             self.le_url.setText(url)
             self.le_modelo.setText(modelo)
+
+    def _detectar_modelos_externos(self):
+        """Consulta o catálogo da plataforma e preserva nomes reais dos modelos."""
+        import requests as _req
+
+        url = self.cb_url.currentText().strip().rstrip("/")
+        if not url:
+            from COMPARTILHADO_.UTILITARIOS.hen_pou_pap import HenPopup
+            HenPopup.aviso(
+                "URL ausente",
+                "Preencha a URL da API antes de detectar modelos.",
+                informativo="Exemplo: https://openrouter.ai/api/v1",
+                parent=self,
+            )
+            return
+        if not url.startswith("http"):
+            url = "https://" + url
+
+        chave = self.le_chave.text().strip()
+        headers = {"Authorization": f"Bearer {chave}"} if chave else {}
+        try:
+            resposta = _req.get(
+                f"{url}/models",
+                headers=headers,
+                timeout=15,
+            )
+            resposta.raise_for_status()
+            dados = resposta.json()
+            modelos = dados.get("data", dados if isinstance(dados, list) else [])
+            if not isinstance(modelos, list):
+                modelos = []
+
+            plataforma = self.cb_plataforma.currentText()
+            if plataforma == "OpenRouter":
+                modelos = [
+                    item for item in modelos
+                    if isinstance(item, dict)
+                    and "tools" in (
+                        item.get("supported_parameters")
+                        or item.get("supported_parameters", [])
+                    )
+                ]
+
+            ids = sorted(
+                {
+                    str(item["id"]).strip()
+                    for item in modelos
+                    if isinstance(item, dict)
+                    and isinstance(item.get("id"), str)
+                    and item["id"].strip()
+                }
+            )
+            if not ids:
+                from COMPARTILHADO_.UTILITARIOS.hen_pou_pap import HenPopup
+                HenPopup.aviso(
+                    "Nenhum modelo encontrado",
+                    "A plataforma respondeu, mas não retornou modelos compatíveis.",
+                    informativo=(
+                        "No OpenRouter, use o botão somente após configurar uma "
+                        "chave válida. Outros modelos podem não anunciar ferramentas."
+                    ),
+                    parent=self,
+                )
+                return
+
+            atual = self.cb_modelo.currentText().strip()
+            nome_plat = plataforma
+            custom = self._custom.setdefault(
+                nome_plat,
+                {"urls": [], "modelos": []},
+            )
+            for modelo_id in ids:
+                if modelo_id not in custom["modelos"]:
+                    custom["modelos"].append(modelo_id)
+            self._modelos_detectados = ids
+            salvar_urls_modelos_custom(self._custom)
+
+            _, _, modelos_preset = _PLATAFORMAS_EXTERNAS[
+                self.cb_plataforma.currentIndex()
+            ]
+            modelos = []
+            vistos = set()
+            for modelo_id in custom["modelos"] + ids + list(modelos_preset):
+                if modelo_id not in vistos:
+                    vistos.add(modelo_id)
+                    modelos.append(modelo_id)
+
+            self.cb_modelo.blockSignals(True)
+            self.cb_modelo.clear()
+            for modelo_id in modelos:
+                self.cb_modelo.addItem(modelo_id)
+            if atual in modelos:
+                self.cb_modelo.setCurrentText(atual)
+            else:
+                self.cb_modelo.setCurrentIndex(0)
+            self.cb_modelo.blockSignals(False)
+
+            if hasattr(self, "le_chave"):
+                self.le_chave.setText(chave)
+
+            from COMPARTILHADO_.UTILITARIOS.hen_pou_pap import HenPopup
+            HenPopup.info(
+                "Modelos detectados",
+                f"<br>".join(f"&nbsp;&nbsp;• {modelo_id}" for modelo_id in ids[:30]),
+                informativo=(
+                    f"{len(ids)} modelo(s) compatível(is) encontrado(s). "
+                    "A lista foi salva no AppData da IDE."
+                ),
+                parent=self,
+            )
+        except Exception as exc:
+            from COMPARTILHADO_.UTILITARIOS.hen_pou_pap import HenPopup
+            HenPopup.erro(
+                "Não foi possível consultar modelos",
+                f"Falha ao consultar:<br><code>{url}/models</code>",
+                informativo=f"Erro: {exc}",
+                parent=self,
+            )
 
     def _detectar_ollama(self):
         import requests as _req

@@ -1,4 +1,4 @@
-# 📁 _MOTORES_.EDITORES/Outline/painel_outline.py
+# 📁 _MOTORES_/EDITORES/Outline/painel_outline.py
 # -*- coding: utf-8 -*-
 import ast
 import gc
@@ -1113,6 +1113,9 @@ class PainelOutline(QWidget):
                 elif mode == 'tree_js':
                     self._ativar_arvore()
                     self._popular_arvore_dict(self._analisar_js(codigo))
+                elif mode == 'tree_css':
+                    self._ativar_arvore()
+                    self._popular_arvore_dict(self._analisar_css(codigo))
                 elif mode == 'tree_sh':
                     self._ativar_arvore()
                     self._popular_arvore_dict(self._analisar_sh(codigo))
@@ -1294,6 +1297,10 @@ class PainelOutline(QWidget):
     def _analisar_js(self, codigo: str) -> list:
         from _MOTORES_.EDITORES.Mult_Linguas.JavaScript.outline import analisar_js
         return analisar_js(codigo)
+
+    def _analisar_css(self, codigo: str) -> list:
+        from _MOTORES_.EDITORES.Mult_Linguas.CSS.outline import analisar_css
+        return analisar_css(codigo)
 
     def _analisar_sh(self, codigo: str) -> list:
         from _MOTORES_.EDITORES.Mult_Linguas.Shell.outline import analisar_sh

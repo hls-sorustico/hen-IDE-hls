@@ -1,3 +1,4 @@
+# 📁 _NUCLEO_/APP/layout_preferencias.py
 """Leitura e gravação com merge das preferências visuais em layout.json."""
 
 import json
@@ -11,6 +12,14 @@ def ler_layout(caminho: str) -> dict:
     if not isinstance(dados, dict):
         raise ValueError(f"Formato inválido em {caminho}: esperado objeto JSON")
     return dados
+
+
+def resolver_tema_json(dados: dict, tema_padrao: str) -> str:
+    """Retorna o tema JSON salvo no layout ou o tema padrão disponível."""
+    tema = dados.get("tema_json")
+    if isinstance(tema, str) and os.path.isfile(tema):
+        return tema
+    return tema_padrao
 
 
 def gravar_layout(

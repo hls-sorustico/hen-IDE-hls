@@ -1,8 +1,8 @@
-# 📁 _NUCLEO_.APP/_DOC_NUCLEO_/app.txt
+# 📁 _NUCLEO_/APP/_DOC_APP_.txt
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
   _NUCLEO_.APP — DOCUMENTAÇÃO DO MÓDULO
-  Última atualização: 2026-07-18 (Sessão 35: botão Git na barra_lateral_direita)
+  Última atualização: 2026-12-18 (tela vazia com rolagem e preview reutilizado)
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 
@@ -173,15 +173,16 @@ main.py
               → se sem sessão: abrir_outdoor() → boas-vindas
 
 Abertura de projeto:
-  abrir_projeto(caminho)
-    → painel_arquivos.set_projeto()
-    → painel_abas_inferiores.set_projeto()
-    → motor_busca.set_projeto()
-    → IntelligenceHost.set_project() (IA e HenTree)
-    → IntelligenceHost.set_active_file() ao trocar de editor
-    → Indexador(caminho).iniciar()
-    → terminais.set_project_path()
-    → tabs.clear() + add_new_tab(main.py ou primeiro .py)
+  MainWindow._iniciar_interface() → abrir_projeto(caminho)
+    → _abrir_projeto_interno(): ajusta terminal ativo quando TERMINAIS está habilitado
+    → painel_arquivos.set_projeto() → inicia a varredura de tamanho em QThread
+      → _tarefas.carregar_projeto(caminho) registra os atalhos do workspace
+      → para o Indexador anterior e inicia o Indexador do projeto atual
+      → atualiza o contexto dos editores e diretório dos terminais
+      → restaura abas ou abre main.py/primeiro .py
+      → agenda Git, busca e IntelligenceHost para depois do carregamento
+    A varredura FileTree mantém worker/thread retidos até QThread.finished,
+    inclusive se o painel for destruído durante uma interrupção da abertura.
 
 Criação de novo projeto:
     Abertura do Outdoor:
@@ -432,3 +433,15 @@ OBSERVAÇÕES
   sobrevive ao _reconstruir_abas() que limpa apenas os layouts de linha
 • tabBar().moveTab(from, to): se from < to, o destino efetivo é para_antes_de-1
   (a remoção desloca os índices); se from > to, o destino é para_antes_de diretamente
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ATUALIZAÇÃO 2026-12-18
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+• editor_empty_state.py: EditorEmptyState envolve o conteúdo em QScrollArea
+  transparente (objectName emptyScroll) com rolagem vertical conforme a
+  necessidade; estilo restrito ao seletor QScrollArea#emptyScroll para
+  preservar fundo/borda/hover dos botões. EditorArea._MIN_ALTURA_VAZIO = 260
+  define a altura mínima/dica da tela vazia no splitter.
+• tab_widget.py: _converter_preview_para_permanente() só converte a prévia
+  quando editor.is_modified(); open_preview() reaplica realce.rehighlight()
+  ao reutilizar o editor de prévia.

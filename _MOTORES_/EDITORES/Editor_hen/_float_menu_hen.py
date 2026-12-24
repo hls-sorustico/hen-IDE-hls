@@ -1,4 +1,4 @@
-# 📁 _EDITOR_/Editor_Hen/_float_menu_Hen.py
+# 📁 _MOTORES_/EDITORES/Editor_hen/_float_menu_hen.py
 """
 _FloatHenMenu — widget fixo no canto superior direito do Editor Caderno.
 

@@ -1,4 +1,4 @@
-# 📁 _MOTORES_.EDITORES/Ui/regua_erros.py
+# 📁 _MOTORES_/EDITORES/Ui/regua_erros.py
 # -*- coding: utf-8 -*-
 
 import math

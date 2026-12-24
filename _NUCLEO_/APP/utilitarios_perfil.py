@@ -1,4 +1,4 @@
-# 📁 _NUCLEO_.APP/utilitarios_perfil.py
+# 📁 _NUCLEO_/APP/utilitarios_perfil.py
 """
 Utilitários para exibir saudações dinâmicas conforme a hora do dia.
 """

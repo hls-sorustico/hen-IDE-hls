@@ -1,7 +1,7 @@
-# 📁 hen-basic/_NUCLEO_.APP/Boas_Vindas/_DOC_BOAS_VINDAS.txt
+# 📁 _NUCLEO_/APP/Boas_Vindas/_DOC_BOAS_VINDAS.txt
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
   BOAS_VINDAS — DOCUMENTAÇÃO DO MÓDULO
-  Última atualização: 2026-11-11 (nome, descrição opcional e metadados do projeto)
+  Última atualização: 2026-12-22 (validação antes da criação e da venv)
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 OBJETIVO
@@ -129,12 +129,24 @@ Novo projeto:
           ├─ exibe esses valores como configuração herdada, sem campos editáveis
           ├─ sugere o nome da pasta a partir do nome do projeto; permite personalizar
           ├─ aceita descrição opcional e templates com {{nome}} / {{descricao}}
-          └─ _ao_criar()
-                ├─ valida nome, pasta e valores herdados; descrição não é obrigatória
-                ├─ cria pasta, .gitignore e arquivos dos templates
-                ├─ salva nome e descrição em .hen/projeto.json
-               ├─ emite criar_projeto(nome, destino, python_exe)
-               └─ criação de venv é executada pelo fluxo do chamador
+          └─ validar_dados_criacao()
+                ├─ valida nome do projeto/diretório, destino, interpretador e árvore
+                ├─ verifica extensões, nomes e caminhos antes de abrir o overlay
+                ├─ extensão vazia continua permitida para arquivos intencionalmente
+                │  sem extensão, como .gitignore
+                ├─ em caso de erro, mostra aviso modal e encerra sem criar arquivos
+                │  ou iniciar workers; OK e X apenas fecham o aviso
+                └─ somente o snapshot validado pode seguir para criar_agora()
+                     ├─ cria pasta, .gitignore e arquivos dos templates
+                     ├─ salva nome e descrição em .hen/projeto.json
+                     ├─ emite criar_projeto(nome, destino, python_exe)
+                     └─ JanelaPicker inicia a venv somente após receber esse sinal
+
+  O callback _ao_criar_projeto exige uma solicitação previamente validada;
+  sinais sem essa autorização são ignorados. A validação central também é
+  repetida na função de escrita, antes de criar a pasta do projeto. O resultado
+  da venv só abre o projeto após o sinal finished e a confirmação de que a
+  QThread terminou; fechar o picker durante a operação desconecta esse callback.
 
 Clone:
   JanelaPicker._executar_clone()
@@ -208,6 +220,9 @@ SINAIS / API PÚBLICA
 INTEGRAÇÕES
 ───────────
 • CONFIGURA_ fornece caminhos, título, versão, fontes e temas.
+• Antes de montar a interface, JanelaPicker restaura o tema JSON selecionado
+  em layout.json (com fallback para o tema padrão), para que o boot sem projeto
+  use as mesmas cores da janela principal.
 • COMPARTILHADO_.APPDATA fornece a infraestrutura de dados persistidos usada pela aplicação.
 • COMPARTILHADO_.projeto_arquivos substitui os marcadores dos templates, persiste
   os metadados do projeto e sugere uma descrição para o repositório pelo README

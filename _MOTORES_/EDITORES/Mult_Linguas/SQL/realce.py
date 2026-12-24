@@ -1,4 +1,4 @@
-# _MOTORES_.EDITORES/Mult_Linguas/SQL/realce.py
+# 📁 _MOTORES_/EDITORES/Mult_Linguas/SQL/realce.py
 """
 Realce de sintaxe SQL — usa chaves do tema hen.
 Suporta: palavras-chave DDL/DML/DCL, funções agregadas, tipos de dados,

@@ -1,4 +1,4 @@
-# 📁 COMPARTILHADO_.TRADUZIR/_STATUSCOMPARTILHADO_/traducao.txt
+# 📁 COMPARTILHADO_/TRADUZIR/_STATUS_TRADUTION_.txt
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
   COMPARTILHADO_.TRADUZIR — STATUS DO MÓDULO
@@ -10,7 +10,7 @@ ESTADO ATUAL
 • API e orquestração oficiais em _MOTORES_/TRADUTOR/
 • Os imports antigos continuam funcionando por shims
 • As tabelas oficiais vivem em _MOTORES_/TRADUTOR/_dados/; este pacote apenas reexporta
-• Preferência global persistida, botão PT-BR/EN na barra de status
+• Ativação definida pelo perfil/seleção de motores no boot de cada sessão
 • Git, build/release, ambiente Python, terminais, editor, avisos Qt e crashes integrados
 • Para contagens e lacunas por motor, consulte RESPOSTA_GEMINI.txt
 

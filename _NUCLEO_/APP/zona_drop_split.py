@@ -1,4 +1,4 @@
-# 📁 _NUCLEO_.APP/zona_drop_split.py
+# 📁 _NUCLEO_/APP/zona_drop_split.py
 """
 ZonaDropSplit — overlay semi-transparente exibido durante o drag de uma aba.
 Mostra as zonas de drop em uma única fileira horizontal, lado a lado,

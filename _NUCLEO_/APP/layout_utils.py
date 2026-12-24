@@ -1,3 +1,4 @@
+# 📁 _NUCLEO_/APP/layout_utils.py
 """Validação de estado persistido para os splitters da MainWindow."""
 
 

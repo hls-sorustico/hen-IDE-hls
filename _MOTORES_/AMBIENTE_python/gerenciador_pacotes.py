@@ -1,4 +1,4 @@
-# 📁 COMPARTILHADO_/gerenciador_pacotes.py
+# 📁 _MOTORES_/AMBIENTE_python/gerenciador_pacotes.py
 # -*- coding: utf-8 -*-
 """
 Aba "Pacotes" do terminal hen.
@@ -18,7 +18,12 @@ from PySide6.QtWidgets import (
     QLabel, QPushButton, QScrollArea, QFrame, QMessageBox, QLineEdit
 )
 from CONFIGURA_ import COR_BTN_ICONE_BG_qta
-from _MOTORES_.AMBIENTE_python.hen_pacotes_util import listar, remover
+from _MOTORES_.AMBIENTE_python.hen_pacotes_util import (
+    normalizar_spec_pacote,
+    listar,
+    registrar,
+    remover,
+)
 from _MOTORES_.AMBIENTE_python.traducao_saida import traduzir_saida_ambiente
 from COMPARTILHADO_.processos.processo_sem_console import opcoes_processo_sem_console
 from _NUCLEO_.contratos import CapabilityUnavailable
@@ -432,9 +437,27 @@ class GerenciadorPacotes(QWidget):
         pip = self._achar_pip()
         comando = [pip, "install", "-U", modulo]
         proc = QProcess(self)
+
+        def _terminou(code, _status):
+            if code == 0:
+                try:
+                    nome, versao = normalizar_spec_pacote(modulo)
+                    registrar(self._projeto, nome, versao)
+                except (OSError, RuntimeError, ValueError) as exc:
+                    self._host.show_status(
+                        f"Pacote instalado, mas não registrado: {exc}",
+                        6000,
+                        error=True,
+                    )
+            self.atualizar()
+
+        proc.finished.connect(_terminou)
         proc.start(comando[0], comando[1:])
-        QMessageBox.information(self, "Instalando/Atualizando", f"Rodando: pip install -U {modulo}")
-        proc.finished.connect(self.atualizar)
+        QMessageBox.information(
+            self,
+            "Instalando/Atualizando",
+            f"Rodando: pip install -U {modulo}",
+        )
 
     def _desinstalar(self, modulo: str):
         linha = self._linhas.get(modulo)

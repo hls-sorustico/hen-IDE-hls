@@ -1,3 +1,4 @@
+# 📁 _MOTORES_/TERMINAIS/powershell/input.py
 """Responsabilidades de input do terminal PowerShell."""
 
 from ._shared import *
@@ -36,8 +37,7 @@ class InputMixin:
 
                     for ini, fim, url in self._links_url:
                         if ini <= pos_cursor <= fim:
-                            from PySide6.QtCore import QUrl
-                            QDesktopServices.openUrl(QUrl(url))
+                            self.url_web_solicitada.emit(url)
 
                             return True
 
@@ -109,6 +109,13 @@ class InputMixin:
                     event.accept()
 
                     return True
+                if (
+                    key == Qt.Key_V and mod & Qt.ControlModifier
+                ) or (
+                    key == Qt.Key_Insert and mod & Qt.ShiftModifier
+                ):
+                    event.accept()
+                    return True
 
             if event.type() == QEvent.KeyPress:
 
@@ -125,10 +132,13 @@ class InputMixin:
         def _colar():
             texto = QApplication.clipboard().text()
             if texto:
-                cursor = self.console.textCursor()
-                cursor.movePosition(QTextCursor.End)
-                self.console.setTextCursor(cursor)
-                self._insert_char(texto)
+                if self._pty_backend and self._pty_backend.is_tty():
+                    self._colar_texto_pty(texto)
+                else:
+                    cursor = self.console.textCursor()
+                    cursor.movePosition(QTextCursor.End)
+                    self.console.setTextCursor(cursor)
+                    self._insert_char(texto)
 
         itens = [
             ("Copiar",        "mdi.content-copy",  self.console.copy),
@@ -143,8 +153,126 @@ class InputMixin:
         menu.acao("Copiar").setEnabled(tem_sel)
         menu.exec(pos_global)
 
+    def _colar_texto_pty(self, texto: str) -> None:
+        if not texto:
+            return
+        self._pty_backend.escrever(texto.encode("utf-8"))
+        self._pty_input_buffer = (
+            self._pty_input_buffer[:self._pty_input_cursor]
+            + texto
+            + self._pty_input_buffer[self._pty_input_cursor:]
+        )
+        self._pty_input_cursor += len(texto)
+
+
+    def _diagnostico_estado_input(self):
+        cursor = self.console.textCursor()
+        return {
+            "input_start": self._input_start,
+            "shadow_buffer": self._pty_input_buffer,
+            "shadow_cursor": self._pty_input_cursor,
+            "document_cursor": cursor.position(),
+            "document_selection": cursor.selectedText(),
+            "document_tail": self.console.toPlainText()[-500:],
+        }
+
+    def _resumo_estado_input(self):
+        cursor = self.console.textCursor()
+        return {
+            "input_buffer_length": len(self._pty_input_buffer),
+            "input_cursor": self._pty_input_cursor,
+            "document_length": self.console.document().characterCount(),
+            "document_cursor": cursor.position(),
+            "selection_length": len(cursor.selectedText()),
+        }
+
+    @staticmethod
+    def _tipo_tecla_rastro(event) -> str:
+        key = event.key()
+        if key == Qt.Key_Backspace:
+            return "backspace"
+        if key == Qt.Key_Delete:
+            return "delete"
+        if key in (Qt.Key_Return, Qt.Key_Enter):
+            return "enter"
+        if key in (Qt.Key_Left, Qt.Key_Right, Qt.Key_Home, Qt.Key_End):
+            return "cursor"
+        if key in (Qt.Key_Up, Qt.Key_Down):
+            return "history"
+        if event.text() and all(
+            caractere.isprintable() for caractere in event.text()
+        ):
+            return "printable"
+        if event.modifiers() & Qt.ControlModifier:
+            return "control"
+        return "other"
 
     def _tratar_tecla_pty(self, event) -> bool:
+        from COMPARTILHADO_.terminal_diagnostics import (
+            registrar_evento,
+            registrar_evento_operacional,
+        )
+
+        self._terminal_trace_sequence = (
+            getattr(self, "_terminal_trace_sequence", 0) + 1
+        )
+        session_id = getattr(self, "_terminal_id", None)
+        task_id = getattr(self, "_task_trace_id", None)
+        trace_id = (
+            f"{session_id or 'terminal'}:key:{self._terminal_trace_sequence}"
+        )
+        trace_anterior = getattr(self, "_terminal_trace_event_id", None)
+        self._terminal_trace_event_id = trace_id
+        dados_operacionais = {
+            "session_id": session_id,
+            "task_id": task_id,
+            "trace_id": trace_id,
+            "key_kind": self._tipo_tecla_rastro(event),
+            "modifiers": int(event.modifiers().value),
+            "text_length": len(event.text()),
+            **self._resumo_estado_input(),
+        }
+        registrar_evento_operacional(
+            "powershell",
+            "key_before",
+            **dados_operacionais,
+        )
+        estado = self._diagnostico_estado_input()
+        registrar_evento(
+            "powershell",
+            "key_before",
+            session_id=getattr(self, "_terminal_id", None),
+            key=event.key(),
+            text=event.text(),
+            modifiers=int(event.modifiers().value),
+            **estado,
+        )
+        try:
+            return self._processar_tecla_pty(event)
+        finally:
+            registrar_evento_operacional(
+                "powershell",
+                "key_after",
+                session_id=session_id,
+                task_id=task_id,
+                trace_id=trace_id,
+                key_kind=self._tipo_tecla_rastro(event),
+                modifiers=int(event.modifiers().value),
+                text_length=len(event.text()),
+                **self._resumo_estado_input(),
+            )
+            registrar_evento(
+                "powershell",
+                "key_after",
+                session_id=getattr(self, "_terminal_id", None),
+                key=event.key(),
+                text=event.text(),
+                modifiers=int(event.modifiers().value),
+                **self._diagnostico_estado_input(),
+            )
+            self._terminal_trace_event_id = trace_anterior
+
+    def _processar_tecla_pty(self, event) -> bool:
         """Send keys directly to a real PTY; the shell owns input echo/redraw."""
         from _MOTORES_.TERMINAIS.pty_backend import (
             codificar_linha_comando,
@@ -168,6 +296,15 @@ class InputMixin:
             return True
         if key == Qt.Key_F and mod & Qt.ControlModifier:
             self._toggle_busca()
+            return True
+        if (
+            key == Qt.Key_V and mod & Qt.ControlModifier
+        ) or (
+            key == Qt.Key_Insert and mod & Qt.ShiftModifier
+        ):
+            from PySide6.QtWidgets import QApplication
+
+            self._colar_texto_pty(QApplication.clipboard().text())
             return True
 
         if key in (Qt.Key_Return, Qt.Key_Enter):
@@ -295,10 +432,37 @@ class InputMixin:
 
 
     def _tratar_tecla(self, event):
-        from _MOTORES_.TERMINAIS.pty_backend import tratar_ctrl_c
-
         if self._pty_backend is not None and self._pty_backend.is_tty():
             return self._tratar_tecla_pty(event)
+
+        from COMPARTILHADO_.terminal_diagnostics import registrar_evento
+
+        registrar_evento(
+            "powershell",
+            "key_before",
+            session_id=getattr(self, "_terminal_id", None),
+            key=event.key(),
+            text=event.text(),
+            modifiers=int(event.modifiers().value),
+            mode=getattr(self._pty_backend, "mode", None),
+            **self._diagnostico_estado_input(),
+        )
+        try:
+            return self._tratar_tecla_qprocess(event)
+        finally:
+            registrar_evento(
+                "powershell",
+                "key_after",
+                session_id=getattr(self, "_terminal_id", None),
+                key=event.key(),
+                text=event.text(),
+                modifiers=int(event.modifiers().value),
+                mode=getattr(self._pty_backend, "mode", None),
+                **self._diagnostico_estado_input(),
+            )
+
+    def _tratar_tecla_qprocess(self, event):
+        from _MOTORES_.TERMINAIS.pty_backend import tratar_ctrl_c
 
         key  = event.key()
         mod  = event.modifiers()
@@ -363,7 +527,9 @@ class InputMixin:
 
                 return True
 
-            QTimer.singleShot(0, self._atualizar_dica_autocomplete)
+            self._agendar_callback_sessao(
+                0, self._atualizar_dica_autocomplete
+            )
 
             return False
 

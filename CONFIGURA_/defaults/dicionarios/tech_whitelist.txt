@@ -1,3 +1,4 @@
+# 📁 CONFIGURA_/defaults/dicionarios/tech_whitelist.txt
 # tech_whitelist.txt — Termos técnicos e inglês comum em código
 # hen IDE — não sublinhar estas palavras, independente do idioma
 # Formato: uma palavra por linha, UTF-8, minúsculas

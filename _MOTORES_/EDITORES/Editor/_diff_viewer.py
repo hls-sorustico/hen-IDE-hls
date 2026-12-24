@@ -1,3 +1,4 @@
+# 📁 _MOTORES_/EDITORES/Editor/_diff_viewer.py
 """Visualização Git em uma única coluna para o editor principal da IDE."""
 
 import os
@@ -229,6 +230,37 @@ class _PainelCodigoDiff(QPlainTextEdit):
             selecoes.append(selecao)
         self.setExtraSelections(selecoes)
         self._area_numeros.update()
+
+    def ir_para_linha_atual(self, linha: int) -> bool:
+        """Rola até a linha da versão atual e centraliza no viewport."""
+        numeros = self._numeros_depois
+        if not numeros:
+            return False
+        indice = -1
+        for i, numero in enumerate(numeros):
+            if numero is None:
+                continue
+            if numero == linha:
+                indice = i
+                break
+            if numero > linha:
+                # Linha removida: fica nas linhas sem número logo antes da
+                # próxima linha atual; centraliza nela quando existir.
+                indice = i - 1 if i > 0 and numeros[i - 1] is None else i
+                break
+        if indice < 0:
+            for i in range(len(numeros) - 1, -1, -1):
+                if numeros[i] is not None:
+                    indice = i
+                    break
+        if indice < 0:
+            return False
+        bloco = self.document().findBlockByNumber(indice)
+        if not bloco.isValid():
+            return False
+        self.setTextCursor(QTextCursor(bloco))
+        self.centerCursor()
+        return True
 
     def pintar_numeros(self, event):
         painter = QPainter(self._area_numeros)
@@ -511,6 +543,13 @@ class _VisualizadorDiffUnificado(QFrame):
             self._estado.setText(mensagem)
         else:
             self._estado.setText("Nenhuma diferença entre HEAD e o conteúdo atual.")
+
+    def ir_para_linha(self, linha: int) -> bool:
+        """Leva a comparação visível até a linha da versão atual."""
+        if not self.isVisible():
+            return False
+        painel = self._depois if self._modo_lado_a_lado else self._codigo
+        return painel.ir_para_linha_atual(linha)
 
     def alternar_layout(self) -> bool:
         """Alterna entre a coluna unificada e os painéis lado a lado."""

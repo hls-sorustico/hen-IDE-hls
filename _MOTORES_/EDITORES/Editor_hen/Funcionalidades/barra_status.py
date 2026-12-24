@@ -1,4 +1,4 @@
-# 📁 _EDITOR_/Editor_Hen/Funcionalidades/barra_status.py
+# 📁 _MOTORES_/EDITORES/Editor_hen/Funcionalidades/barra_status.py
 """
 BarraStatus  — rodapé horizontal do CodeEditor, colado na borda inferior.
 BarraOutline — rodapé horizontal do PainelOutline, usa as mesmas cores/altura.
@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
     QWidget, QHBoxLayout, QVBoxLayout, QLabel, QPushButton, QFrame,
     QPlainTextEdit, QSplitter, QTextEdit,
 )
-from PySide6.QtCore import Qt, QObject, QRunnable, QThreadPool, Signal
+from PySide6.QtCore import Qt, QObject, QRunnable, QThreadPool, Signal, QTimer
 from PySide6.QtGui import (
     QSyntaxHighlighter, QTextCharFormat, QColor, QFont, QTextCursor,
     QBrush, QTextFormat,
@@ -214,11 +214,49 @@ class BarraStatus(QWidget):
         self._btn_diff.clicked.connect(self._toggle_diff)
         self._painel_diff = self._construir_painel_diff()
 
+        estilo_seta = f"""
+            QPushButton {{
+                color: {texto};
+                background: transparent;
+                border: none;
+                font-size: 12px;
+                font-family: {FONTE_UI};
+                padding: 0 4px;
+            }}
+            QPushButton:hover {{ color: #4a90d9; }}
+            QPushButton:disabled {{ color: #555555; }}
+        """
+        self._btn_mudanca_anterior = QPushButton("↑")
+        self._btn_mudanca_anterior.setFixedWidth(24)
+        self._btn_mudanca_anterior.setToolTip("Ir para a diferença anterior")
+        self._btn_mudanca_anterior.setCursor(Qt.PointingHandCursor)
+        self._btn_mudanca_anterior.setStyleSheet(estilo_seta)
+        self._btn_mudanca_anterior.clicked.connect(
+            lambda: self._navegar_mudanca_git(anterior=True)
+        )
+
+        self._btn_mudanca_proxima = QPushButton("↓")
+        self._btn_mudanca_proxima.setFixedWidth(24)
+        self._btn_mudanca_proxima.setToolTip("Ir para a próxima diferença")
+        self._btn_mudanca_proxima.setCursor(Qt.PointingHandCursor)
+        self._btn_mudanca_proxima.setStyleSheet(estilo_seta)
+        self._btn_mudanca_proxima.clicked.connect(
+            lambda: self._navegar_mudanca_git(anterior=False)
+        )
+        self._linhas_mudancas_diff: list[int] = []
+        for botao in (
+            self._btn_mudanca_anterior,
+            self._btn_mudanca_proxima,
+        ):
+            botao.setVisible(False)
+            botao.setEnabled(False)
+
         # Esquerda: estado do cursor/seleção — dot (salvo/modificado) seguido
         # do total de linhas, depois posição do cursor e seleção. Direita:
         # metadados do arquivo.
         for w in (self._lbl_modificado, self._lbl_total, self._lbl_posicao,
-                  self._lbl_selecao, self._btn_diff):
+                  self._lbl_selecao, self._btn_diff,
+                  self._btn_mudanca_anterior, self._btn_mudanca_proxima):
             layout.addWidget(w)
         layout.addStretch()
         for w in (self._lbl_line_end, self._lbl_encoding,
@@ -455,6 +493,16 @@ class BarraStatus(QWidget):
         self._painel_diff.show()
         self._painel_diff.raise_()
         self._btn_diff.setChecked(True)
+        tem_mudancas = bool(
+            getattr(self._editor.area_numeros, "_git", {})
+            or self._linhas_mudancas_diff
+        )
+        for botao in (
+            self._btn_mudanca_anterior,
+            self._btn_mudanca_proxima,
+        ):
+            botao.setVisible(True)
+            botao.setEnabled(tem_mudancas)
         self._lbl_diff_titulo.setText("Antes e depois · carregando…")
         self._txt_antes.setPlainText("Carregando a versão do último commit…")
         self._txt_depois.setPlainText("")
@@ -490,6 +538,63 @@ class BarraStatus(QWidget):
         self._diff_request_id = getattr(self, "_diff_request_id", 0) + 1
         self._painel_diff.hide()
         self._btn_diff.setChecked(False)
+        for botao in (
+            self._btn_mudanca_anterior,
+            self._btn_mudanca_proxima,
+        ):
+            botao.setVisible(False)
+
+    def atualizar_contagem_diff(self, mudancas: dict[int, str] | None):
+        linhas = sorted(
+            int(linha)
+            for linha in (mudancas or {})
+            if isinstance(linha, int) and linha > 0
+        )
+        self._linhas_mudancas_diff = linhas
+        tem_mudancas = bool(linhas)
+        aberto = bool(self._painel_diff.isVisible())
+        for botao in (
+            self._btn_mudanca_anterior,
+            self._btn_mudanca_proxima,
+        ):
+            botao.setVisible(aberto)
+            botao.setEnabled(aberto and tem_mudancas)
+
+    def _navegar_mudanca_git(self, *, anterior: bool):
+        linhas = self._linhas_mudancas_diff
+        if not linhas:
+            mudancas = getattr(
+                getattr(self._editor, "area_numeros", None),
+                "_git",
+                {},
+            )
+            linhas = sorted(
+                int(linha)
+                for linha in (mudancas or {})
+                if isinstance(linha, int) and linha > 0
+            )
+            self._linhas_mudancas_diff = linhas
+        if not linhas:
+            return
+        linha_atual = self._editor.textCursor().blockNumber() + 1
+        if anterior:
+            destino = next(
+                (linha for linha in reversed(linhas) if linha < linha_atual),
+                linhas[-1],
+            )
+        else:
+            destino = next(
+                (linha for linha in linhas if linha > linha_atual),
+                linhas[0],
+            )
+        bloco = self._editor.document().findBlockByNumber(destino - 1)
+        if not bloco.isValid():
+            return
+        cursor = QTextCursor(bloco)
+        self._editor.setTextCursor(cursor)
+        self._editor.setFocus()
+        self._editor.centerCursor()
+        QTimer.singleShot(0, self._editor.centerCursor)
 
     def _exibir_diff(self, resultado: dict, request_id: int = None):
         if request_id is not None and request_id != self._diff_request_id:

@@ -5,7 +5,7 @@ Bloco de autonomia da IA — os quatro pilares:
   1. SABER ONDE ESTÁ  — raiz real + árvore de pastas do projeto aberto
   2. CRIAR / EDITAR   — ferramentas diretas no disco, sem passar pelo usuário
   3. APAGAR           — com backup automático em .hen/backups/
-  4. EXECUTAR         — rodar comandos via HEn-RUN diretamente no terminal do projeto
+  4. EXECUTAR         — rodar comandos pelas ferramentas locais do projeto
 
 Injetado dinamicamente no system prompt por painel_ia._montar_system_prompt().
 Separado do _SYSTEM_BASE para manter responsabilidade única e facilitar manutenção.
@@ -14,6 +14,155 @@ Separado do _SYSTEM_BASE para manter responsabilidade única e facilitar manuten
 import pathlib
 
 _SEP = "═" * 40
+
+
+def bloco_repositorio_e_ferramentas(
+    raiz: pathlib.Path | None,
+    arquivos_projeto: dict | None = None,
+) -> str:
+    """Monta o contexto obrigatório de repositório e ferramentas do sistema."""
+    if raiz is None:
+        raiz_abs = "(nenhum projeto aberto)"
+        entradas_raiz = "(nenhuma raiz ativa)"
+    else:
+        raiz_abs = str(raiz.resolve())
+        try:
+            entradas = sorted(
+                (p for p in raiz.iterdir()),
+                key=lambda p: p.name.casefold(),
+            )
+            entradas_raiz = "\n".join(
+                f"- {'arquivo' if p.is_file() else 'pasta'}: {p.name}"
+                for p in entradas
+            ) or "(raiz vazia)"
+        except OSError as exc:
+            entradas_raiz = f"(não foi possível listar a raiz: {exc})"
+
+    catalogo = """\
+CATÁLOGO DE FERRAMENTAS LOCAIS
+
+Quando chamadas estruturadas estiverem disponíveis, chame a ferramenta
+diretamente. Os exemplos HEN-* abaixo são somente fallback para provedores sem
+suporte; nunca escreva uma chamada estruturada como texto.
+
+1. HEN-CRIAR — criar/substituir arquivo:
+   HEN-CRIAR: src/main.py
+   <<<CONTEUDO>>>
+   print("ok")
+   <<<FIM>>>
+
+2. HEN-EDITAR — substituir trecho exato:
+   HEN-EDITAR: src/main.py
+   <<<DE>>>
+   print("antes")
+   <<<PARA>>>
+   print("depois")
+   <<<FIM>>>
+
+3. HEN-DELETAR — apagar arquivo com backup:
+   HEN-DELETAR: src/antigo.py
+
+4. HEN-LER — ler arquivo:
+   HEN-LER: src/main.py
+
+5. HEN-LISTAR — listar diretório:
+   HEN-LISTAR: src/
+
+6. HEN-BUSCAR — localizar texto no projeto:
+   HEN-BUSCAR: texto_a_procurar
+
+7. HEN-PATCH — editar arquivo aberto ou fechado:
+   HEN-PATCH: src/main.py
+   ANTES:
+   ```python
+   print("antes")
+   ```
+   DEPOIS:
+   ```python
+   print("depois")
+   ```
+
+8. HEN-EXEC — executar script Python em sandbox:
+   HEN-EXEC
+   <<<SCRIPT>>>
+   (raiz / "nota.txt").write_text("ok", encoding="utf-8")
+   <<<FIM>>>
+
+9. HEN-RUN — executar comando no terminal:
+   HEN-RUN: python -m pytest testes/
+
+10. HEN-PWSH — executar comando PowerShell:
+   HEN-PWSH: Get-ChildItem
+
+11. HEN-DEL — apagar arquivo com confirmação:
+    HEN-DEL: src/antigo.py
+
+12. HEN-GIT — executar comando Git:
+    HEN-GIT: git status
+
+13. HEN-PACOTES — consultar pacotes da .venv do projeto (somente leitura):
+    HEN-PACOTES: requests
+    HEN-PACOTES
+
+14. HEN-PIP — instalar pacote na venv do projeto:
+    HEN-PIP: requests
+
+15. [VER:] — ler e injetar arquivo no contexto:
+    [VER: src/main.py]
+
+COMPATIBILIDADE LEGADA — chamadas textuais aceitas pelo handler
+
+16. list_files / hen_list_files / heim_list_files:
+    list_files(path="src")
+
+17. read_file / hen_read_file / heim_read_file:
+    read_file(path="src/main.py")
+
+18. write_file / hen_write_file / heim_write_file:
+    write_file(path="src/main.py", content="print('ok')")
+
+19. edit_file / hen_edit_file / heim_edit_file:
+    edit_file(path="src/main.py", old="print('antes')", new="print('depois')")
+
+20. apply_patch / replace_in_file / update_file:
+    apply_patch(path="src/main.py", old="print('antes')", new="print('depois')")
+
+Estas chamadas textuais são aceitas para compatibilidade quando o provedor não
+oferece chamadas estruturadas."""
+
+    return f"""\
+{_SEP}
+REPOSITÓRIO ATIVO — CONTEXTO OBRIGATÓRIO
+{_SEP}
+Raiz absoluta do projeto: {raiz_abs}
+Entradas atuais da raiz:
+{entradas_raiz}
+
+Use sempre a raiz absoluta acima para reconhecer o projeto ativo.
+Todos os caminhos de ferramentas devem ser relativos a essa raiz.
+
+{catalogo}
+
+PERMISSÕES
+- HEN-LER e HEN-LISTAR são somente leitura e não pedem confirmação.
+- HEN-PACOTES consulta a .venv do projeto sob demanda e não pede confirmação.
+- Escritas, exclusões, instalações e comandos HEN-EXEC/RUN/PWSH/GIT exigem
+  aprovação no diálogo da IDE antes de serem executados.
+- HEN-PIP usa exclusivamente a .venv do projeto e registra a instalação em
+  `.hen/pacots_instal.json`. Antes de instalar, consulte HEN-PACOTES em uma
+  resposta separada, aguarde o resultado e só então decida. Não tente instalar
+  novamente um pacote já disponível, salvo se o usuário pedir atualização ou
+  reinstalação.
+- Nunca tente contornar a confirmação usando outro protocolo ou comando.
+
+REGRA RÍGIDA DE EXECUÇÃO
+- Nunca escreva "Vou criar...", "Vou editar..." ou promessa equivalente sem
+  chamar a ferramenta correspondente ou emitir o bloco HEN de fallback.
+- Nunca escreva "Projeto criado", "Arquivo criado", "Arquivo editado" ou um bloco
+  `memoria` afirmando que arquivos foram gravados sem ter emitido e executado
+  a ferramenta real correspondente.
+- Se nenhuma chamada ou bloco válido for executado, diga claramente que nenhum
+  arquivo foi gravado; não prometa conclusão nem peça para o usuário formatar HEN."""
 
 
 def bloco_autonomia(raiz: pathlib.Path, arquivos_projeto: dict) -> str:
@@ -52,6 +201,8 @@ eles serão criados dentro dessa pasta base.
 {_SEP}
 AUTONOMIA — O QUE VOCÊ PODE FAZER
 {_SEP}
+Quando ferramentas estruturadas estiverem disponíveis, use-as diretamente.
+Os blocos HEN abaixo são apenas fallback de compatibilidade.
 CRIAR arquivo:
   HEN-CRIAR: caminho/relativo/arquivo.py
   <<<CONTEUDO>>>
@@ -148,6 +299,8 @@ AUTONOMIA COMPLETA — O QUE VOCÊ PODE FAZER
 Você tem quatro pilares de ação. Eles executam diretamente no projeto.
 Não descreva o que faria. Não peça confirmação. Não dê comandos para o usuário rodar.
 Age diretamente.
+Quando as ferramentas estruturadas estiverem disponíveis, chame-as diretamente;
+os blocos HEN abaixo são apenas fallback para provedores sem esse suporte.
 
 ──────────────────────────────────────
 1. CRIAR arquivo (ou substituir se já existir):
@@ -168,12 +321,13 @@ Age diretamente.
 ──────────────────────────────────────
 2. EDITAR arquivo:
   → O usuário pediu para corrigir/editar algo SEM mencionar um caminho de arquivo?
-    Use HEN-PATCH no arquivo que está em foco no editor. É a escolha padrão nesse caso.
+    Localize o arquivo e use apply_patch/edit_file. HEN-PATCH só é fallback
+    quando o provedor não aceita chamadas estruturadas.
   → O usuário mencionou um arquivo diferente do que está em foco, ou o arquivo está fechado?
-    Use HEN-EDITAR diretamente.
-  → NUNCA mostre blocos ANTES/DEPOIS explicativos no lugar de HEN-PATCH — faça a edição.
+    Use read_file para obter o conteúdo e edit_file/apply_patch para alterá-lo.
+  → NUNCA descreva uma edição no lugar de chamar a ferramenta disponível.
 
-  ENCADEAMENTO — antes de emitir HEN-PATCH, verifique:
+  FALLBACK HEN-PATCH — antes de emitir, verifique:
     O trecho ANTES não está visível no contexto?
     → emita HEN-LER primeiro para ler o arquivo, depois HEN-PATCH na mesma resposta.
     ❌ Nunca invente o conteúdo do trecho ANTES — leia primeiro, edite depois.
@@ -209,6 +363,7 @@ Age diretamente.
   HEN-RUN: pip install requests
 
   → Use para: rodar o projeto, executar testes, instalar dependências, verificar saída.
+  → Com chamadas estruturadas, prefira run_command/run_python_script.
   → NÃO use para: operações destrutivas sem aviso (rm -rf, format, drop database).
 
   ENCADEAMENTO — antes de emitir HEN-RUN para um .py, verifique:
@@ -218,13 +373,14 @@ Age diretamente.
        → No bloco de teste: use APENAS print(). Nunca importe módulos não visíveis
          no contexto do projeto — eles provavelmente não existem no ambiente do usuário.
     2. Imports externos provavelmente ausentes?
-       → emita HEN-PIP antes do HEN-RUN na mesma resposta.
+       → consulte list_packages/HEN-PACOTES e aguarde o resultado.
+       → solicite install_package/HEN-PIP somente se estiver ausente; depois execute.
        → Após HEN-PIP, use SEMPRE o import completo documentado da biblioteca.
          ❌ from rich import Console          ← errado; Console não está no __init__
          ✅ from rich.console import Console  ← caminho real do submodule
          ❌ Nunca suponha que `from X import Y` funciona — verifique o módulo real.
     3. Conteúdo do arquivo não está no contexto?
-       → emita HEN-LER antes do HEN-RUN na mesma resposta.
+       → use read_file antes de executar; no fallback, emita HEN-LER.
   ❌ Nunca emita HEN-RUN sem ter certeza do estado atual do arquivo.
   ❌ Se HEN-RUN retornou erro (código ≠ 0): analise o traceback.
      Erro de execução NÃO significa que o HEN-PATCH falhou — ele foi aplicado
@@ -235,7 +391,7 @@ Age diretamente.
 
   HEN-LER: src/modulo.py
 
-  → Use quando precisar ver o conteúdo de um arquivo que não está aberto no editor.
+  → Fallback textual de read_file quando o provedor não aceita chamadas estruturadas.
   → Alternativa: [VER: caminho/arquivo.py] também funciona.
   → Se a mensagem do usuário já contém a seção "Contextos anexados pelo usuário:"
     com o conteúdo completo desse mesmo arquivo, use o conteúdo anexado e NÃO
@@ -251,7 +407,17 @@ Age diretamente.
   → Use quando precisar explorar o conteúdo de uma subpasta não listada no resumo.
   → Retorna arquivos e subpastas com ícones (📁/📄).
   → Caminho relativo à Raiz. Use "." para listar a raiz do projeto.
-  → Após receber a listagem, use HEN-LER para ler os arquivos de interesse.
+  → Após receber a listagem, use read_file; HEN-LER é o fallback textual.
+
+──────────────────────────────────────
+6. BUSCAR no projeto:
+
+  HEN-BUSCAR: texto ou expressão literal
+
+  → Use antes de ler arquivo inteiro quando precisar localizar uma linha.
+  → O resultado traz caminho relativo, número da linha e trecho.
+  → Busca em arquivos de texto e ignora .git, .venv, __pycache__, .hen e binários.
+  → Depois da busca, use read_file no arquivo encontrado; HEN-LER é fallback.
 
 ──────────────────────────────────────
 7. EDIÇÃO EM LOTE — script Python com sandbox:
@@ -315,7 +481,8 @@ REGRAS DE AUTONOMIA
 ✅  Mandou criar    → crie agora. Sem pedir confirmação.
 ✅  Mandou editar   → edite agora. Conteúdo completo, sem omissão.
 ✅  Mandou apagar   → apague. Confirme só se o pedido não foi explícito.
-✅  Mandou executar → gere HEN-RUN: <comando>. O usuário confirma no popup.
+✅  Mandou executar → chame run_command/run_python_script. HEN-RUN é fallback.
+    A IDE solicita aprovação quando a operação exige confirmação.
 ✅  Caminhos sempre relativos à Raiz acima.
 ✅  Código sempre completo — nenhuma linha omitida.
 

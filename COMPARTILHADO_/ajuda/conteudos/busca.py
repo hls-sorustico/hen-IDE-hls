@@ -1,4 +1,4 @@
-# 📁 COMPARTILHADO_/_ajuda_/conteudos/busca.py
+# 📁 COMPARTILHADO_/ajuda/conteudos/busca.py
 """Texto de ajuda da barra de busca universal (_NUCLEO_.APP/barra_buscas.py)."""
 from CONFIGURA_.gerenciador_tema import tema_global
 from COMPARTILHADO_.ajuda.atalhos import tecla_de

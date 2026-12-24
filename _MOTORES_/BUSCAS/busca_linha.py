@@ -1,4 +1,4 @@
-# 📁 _MOTORES_.BUSCAS/busca_linha.py
+# 📁 _MOTORES_/BUSCAS/busca_linha.py
 # coding: utf-8
 from .modelo_resultado import ResultadoBusca, TipoBusca
 

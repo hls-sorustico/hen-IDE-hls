@@ -1,4 +1,4 @@
-# 📁 COMPARTILHADO_/_DOCCOMPARTILHADO_.txt
+# 📁 COMPARTILHADO_/UTILITARIOS/_DOC_UTILITARIOS_.txt
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
   COMPARTILHADO_ — DOCUMENTAÇÃO DO MÓDULO
@@ -35,6 +35,13 @@ ARQUIVOS
                        | icone_tema(nome, tipo, **kwargs) → QIcon
                        | Lê cor via tema_global().cor() com fallback estático
                        | Tipos: "icone" / "icone_fraco" / "icone_destaque"
+
+  arvore_visual.py     | Desenho de árvore igual ao da Árvore de Arquivos
+                       | pintar_seta() — seta "V" (aberta) ou ">" (fechada)
+                       | SetaArvore(QWidget) — seta clicável com signal clicada
+                       | GuiaRamo(QWidget) — guias + seta da linha da árvore
+                       | NoArvore(QWidget) — nó expansível com animação (140 ms)
+                       | Cores lidas de painel_arquivos.* via tema_global()
 
   atualizador.py       | _WorkerVerifica(QThread): GET github.com/Henriq-Ls/hen-IDE/releases
                        | Compara VERSAO_APP com tag_name da release mais recente

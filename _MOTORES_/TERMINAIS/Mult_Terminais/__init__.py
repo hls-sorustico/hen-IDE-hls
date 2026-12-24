@@ -1,4 +1,4 @@
-# 📁 _MOTORES_.TERMINAIS/Mult_Terminais/__init__.py
+# 📁 _MOTORES_/TERMINAIS/Mult_Terminais/__init__.py
 """
 _MOTORES_.TERMINAIS/Mult_Terminais/__init__.py
 

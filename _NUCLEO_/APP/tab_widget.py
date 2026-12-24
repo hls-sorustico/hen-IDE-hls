@@ -1,3 +1,4 @@
+# 📁 _NUCLEO_/APP/tab_widget.py
 from __future__ import annotations
 
 # 📁 _NUCLEO_.APP/tab_widget.py
@@ -8,7 +9,7 @@ import os
 from typing import TYPE_CHECKING
 from PySide6.QtWidgets import QTabWidget, QMessageBox
 from PySide6.QtCore    import Signal, Qt, QSize, QSignalBlocker
-from PySide6.QtGui     import QIcon
+from PySide6.QtGui     import QColor, QIcon
 from _NUCLEO_.APP.motor_loader import MotorLoader
 from _NUCLEO_.APP.painel_motor_indisponivel import PainelMotorIndisponivel
 from _NUCLEO_.contratos import EditorHost, MotorIndisponivel
@@ -51,6 +52,29 @@ def _icone_para_arquivo(caminho: str) -> QIcon | None:
         ext = nome.lower()  # ex: .gitignore
 
     return _icone_para_extensao(ext)
+
+_PASTAS_AMBIENTE_PYTHON = {
+    ".venv", "venv", "env", "site-packages", "dist-packages",
+    "__pypackages__",
+}
+
+
+def _arquivo_fora_do_projeto(caminho: str | None, raiz: str | None) -> bool:
+    if not caminho or not raiz:
+        return False
+    caminho_norm = os.path.normcase(os.path.abspath(caminho))
+    raiz_norm = os.path.normcase(os.path.abspath(raiz))
+    try:
+        if os.path.commonpath((caminho_norm, raiz_norm)) != raiz_norm:
+            return True
+        relativo = os.path.relpath(caminho_norm, raiz_norm)
+    except ValueError:
+        return True
+    partes = relativo.replace("\\", "/").split("/")
+    return any(
+        parte.casefold() in _PASTAS_AMBIENTE_PYTHON
+        for parte in partes
+    )
 
 class TabWidget(QTabWidget):
     navegar_para_arquivo = Signal(str, int)
@@ -129,6 +153,19 @@ class TabWidget(QTabWidget):
             if icone is not None:
                 self.setTabIcon(indice, icone)
 
+    def atualizar_cor_abas_externas(self) -> None:
+        """Destaca abas de arquivos que não pertencem ao projeto aberto."""
+        cor_externa = QColor(tema_global().cor("interface.texto_destaque"))
+        for indice in range(self.count()):
+            editor = self.editores.get(indice)
+            caminho = getattr(editor, "file_path", None)
+            cor = (
+                cor_externa
+                if _arquivo_fora_do_projeto(caminho, self.project_path)
+                else QColor()
+            )
+            self.tabBar().setTabTextColor(indice, cor)
+
     # ⚠️  função grande (57 linhas) | except genérico vazio
     def add_new_tab(self, caminho: str = None) -> CodeEditor: # Se ja esta aberto, so ativa
         self._exigir_editor()
@@ -171,12 +208,16 @@ class TabWidget(QTabWidget):
         self.blockSignals(True)          # silencia currentChanged durante montagem da aba
         indice = self.addTab(editor, nome_aba)
         self.editores[indice] = editor
+        self.atualizar_cor_abas_externas()
         self.setCurrentIndex(indice)
         self.blockSignals(False)
         self.currentChanged.emit(indice)  # dispara uma única vez, limpo
         self.setFocusProxy(None)  # <- não repassa foco automaticamente pro editor
         editor.textChanged.connect(
             lambda e=editor: self._atualizar_titulo_por_editor(e)
+        )
+        editor.arquivo_salvo.connect(
+            lambda _caminho, e=editor: self._ao_salvar_editor_aba(e)
         )
 
         # ── ícone da aba baseado na extensão do arquivo ──────────────────────────
@@ -246,8 +287,31 @@ class TabWidget(QTabWidget):
         painel.show()
         return indice
 
+    def abrir_aba_navegador_em_segundo_plano(self, painel) -> int:
+        """Hospeda o navegador sem trocar a aba central ativa nem emitir troca."""
+        self.setTabsClosable(True)
+        for indice in range(self.count()):
+            if self.widget(indice) is painel:
+                self.setTabText(indice, "Navegador")
+                painel.show()
+                return indice
+
+        indice_atual = self.currentIndex()
+        bloqueador = QSignalBlocker(self)
+        indice = self.addTab(painel, "Navegador")
+        self.setCurrentIndex(indice_atual)
+        del bloqueador
+        painel.show()
+        return indice
+
     def fechar_aba(self, indice: int):
+        if indice < 0 or indice >= self.count():
+            return
+
         widget = self.widget(indice)
+        if widget is None:
+            return
+
         if getattr(widget, "objectName", lambda: "")() == "painel_navegador":
             encerrar = getattr(widget, "encerrar", None)
             if callable(encerrar):
@@ -375,6 +439,10 @@ class TabWidget(QTabWidget):
                 self.setTabText(i, f"*{base}" if editor.is_modified() else base)
                 break
 
+    def _ao_salvar_editor_aba(self, editor: CodeEditor) -> None:
+        self._atualizar_titulo_por_editor(editor)
+        self.atualizar_cor_abas_externas()
+
     def _atualizar_titulo_aba(self, indice: int):
         if indice not in self.editores:
             return
@@ -382,6 +450,7 @@ class TabWidget(QTabWidget):
         editor = self.editores[indice]
         base   = self._titulo_sem_ambiguidade(editor.file_path) if editor.file_path else "Novo"  # IMP-08
         self.setTabText(indice, f"*{base}" if editor.is_modified() else base)
+        self.atualizar_cor_abas_externas()
 
     def get_current_editor(self) -> CodeEditor | None:
         return self.editores.get(self.currentIndex())
@@ -476,6 +545,7 @@ class TabWidget(QTabWidget):
             titulo = f"*{titulo}"
         indice = self.addTab(editor, titulo)
         self.editores[indice] = editor
+        self.atualizar_cor_abas_externas()
         self.setCurrentIndex(indice)
         editor.setFocus()
 
@@ -628,12 +698,21 @@ class TabWidget(QTabWidget):
                             preview._carregando_preview = False
                     if not carregou:
                         return None
+                    # O QSignalBlocker do documento também impediu o
+                    # highlighter de ver o texto novo; realça de novo.
+                    realce = getattr(preview, "_realce", None)
+                    if realce is not None:
+                        try:
+                            realce.rehighlight()
+                        except RuntimeError:
+                            pass
                     self.setTabText(
                         indice, self._titulo_sem_ambiguidade(caminho)
                     )
                     icone = _icone_para_arquivo(caminho)
                     if icone:
                         self.setTabIcon(indice, icone)
+                    self.atualizar_cor_abas_externas()
                     self.setCurrentIndex(indice)
                     return preview
 
@@ -666,6 +745,12 @@ class TabWidget(QTabWidget):
     def _converter_preview_para_permanente(self, editor: 'CodeEditor'):
         """Chamado no primeiro textChanged do preview — remove o modo preview."""
         if getattr(editor, "_carregando_preview", False):
+            return
+        # textChanged também dispara em mudanças que não editam o texto
+        # (fold, restauração de estado, realce). Só converte quando o texto
+        # difere de fato do arquivo carregado; assim o preview é reutilizado
+        # no próximo clique em vez de virar aba permanente.
+        if hasattr(editor, "is_modified") and not editor.is_modified():
             return
         if self._preview_editor is editor:
             self._preview_editor = None

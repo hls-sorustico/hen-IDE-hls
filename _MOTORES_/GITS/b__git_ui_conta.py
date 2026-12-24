@@ -1,3 +1,4 @@
+# 📁 _MOTORES_/GITS/b__git_ui_conta.py
     # 📁 _MOTORES_/Git/b__git_ui_conta.py
 
 import os
@@ -673,14 +674,23 @@ class GitUIConta(QWidget):
         token   = config_github().token
 
         self._terminal.info("Conectando ao repositório...")
+        self._terminal.iniciar_progresso(
+            "Clonando repositório (git clone)"
+        )
         self._btn_publicar.setEnabled(False)
         self._btn_baixar.setEnabled(False)
         log.info(_ARQ, "_ao_baixar_projeto", f"clonando {url} → {destino}")
 
         def _clonar():
-            return self._git.baixar_projeto(url, destino, token)
+            return self._git.baixar_projeto(
+                url,
+                destino,
+                token,
+                callback_progresso=self._terminal.relatar_progresso,
+            )
 
         def _concluido(r):
+            self._terminal.finalizar_progresso()
             self._btn_publicar.setEnabled(True)
             self._btn_baixar.setEnabled(True)
 

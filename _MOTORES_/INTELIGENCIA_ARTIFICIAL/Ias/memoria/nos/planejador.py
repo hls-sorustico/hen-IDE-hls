@@ -13,6 +13,9 @@ EstadoHen precisa estar no __globals__ do módulo em runtime.
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from LOG_.log import log
 from ..estado import EstadoHen  # import real — obrigatório para o roteador
+from ...cadeia_provedores import executar_cadeia
+from ...ias_Config import provedores_priorizados_com_fallback
+from ..provedor import ProvedorHen
 PROMPT_PLANEJADOR = """\
 Você é o planejador da IDE hen. Seu único papel é decompor a tarefa
 do usuário em etapas técnicas numeradas, claras e acionáveis.
@@ -62,8 +65,12 @@ def planejador(state: EstadoHen) -> dict:
         HumanMessage(content=ultima_humana or "Decomponha a tarefa atual."),
     ]
 
-    provedor = _pegar_provedor("planejador")
-    resultado = provedor.invoke(msgs)
+    resultado = executar_cadeia(
+        "planejador",
+        provedores_priorizados_com_fallback("planejador"),
+        msgs,
+        lambda cfg, mensagens: ProvedorHen.de_provedor_hen(cfg).invoke(mensagens),
+    )
 
     plano = AIMessage(
         content=resultado.content,
@@ -86,20 +93,3 @@ def deve_planejar(state: EstadoHen) -> str:
     log.info("memoria/nos/planejador.py", "deve_planejar", f"→ {destino}")
 
     return destino
-
-def _pegar_provedor(papel: str):
-    """Retorna ProvedorHen configurado para o papel; fallback para 'principal'."""
-    from ...ias_Config import provedor_para_papel
-    from ..provedor import ProvedorHen
-    cfgs = provedor_para_papel(papel)
-    if not cfgs:
-        cfgs = provedor_para_papel("principal")
-    if not cfgs:
-
-        raise RuntimeError(
-
-            f"Nenhum provedor configurado para papel '{papel}'. "
-            "Configure um provedor em Configurações → Provedores."
-        )
-
-    return ProvedorHen.de_provedor_hen(cfgs[0])

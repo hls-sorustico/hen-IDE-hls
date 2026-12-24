@@ -1,3 +1,4 @@
+# 📁 _NUCLEO_/APP/Main_window/mixin_layout.py
 """MixinLayout — toggles de painéis, persistência de layout e menu Projeto.
 
 Parte do pacote main_window/ — ver main_window/__init__.py.
@@ -115,8 +116,6 @@ from CONFIGURA_ import (
 
     ATALHO_ABRIR_NAVEGADOR,
 
-    ATALHO_NUCLEO,
-
     ATALHO_EXECUTORES,
 
     ATALHO_EXECUTAVEL,
@@ -129,7 +128,9 @@ from CONFIGURA_ import (
 
     ARQUIVO_ATALHOS,
 
-    ARQUIVO_NUCLEO,
+    ARQUIVO_SAC_CONFIG,
+
+    ARQUIVO_SAC_PADRAO,
 
     ARQUIVO_EXECUTORES,
 
@@ -217,6 +218,108 @@ class MixinLayout:
             if editor is not None:
                 editor.setFocus()
 
+    def _mostrar_painel_ia(self):
+        """Garante o painel de IA carregado e visível; retorna o painel ou None."""
+        if not self._motor_loader.motor_ativo("INTELIGENCIA_ARTIFICIAL"):
+            self.statusBar().showMessage(
+                "O motor INTELIGENCIA_ARTIFICIAL está desativado no perfil ativo.",
+                5000,
+            )
+            return None
+        card = getattr(self, "_card_ia", None)
+        if card is None:
+            self.statusBar().showMessage(
+                "O painel de IA não está disponível nesta janela.", 5000
+            )
+            return None
+        if not card.isVisible():
+            if not getattr(self, "_paineis_ia_carregados", False):
+                if not self._carregar_paineis_inteligencia():
+                    self.statusBar().showMessage(
+                        "O painel de IA não pôde ser inicializado nesta sessão.",
+                        5000,
+                    )
+                    return None
+            card.setVisible(True)
+            lateral = getattr(self, "_barra_lateral_direita", None)
+            set_ia_visivel = getattr(lateral, "set_ia_visivel", None)
+            if callable(set_ia_visivel):
+                set_ia_visivel(True)
+        painel = getattr(self, "painel_ia", None)
+        if painel is None or not getattr(self, "_painel_ia_ativo", False):
+            return None
+        return painel
+
+    def focar_input_ia(self):
+        """Abre o painel de IA e coloca o foco no campo de mensagem."""
+        painel = self._mostrar_painel_ia()
+        if painel is None:
+            return
+        chat = getattr(painel, "_chat", None)
+        entrada = getattr(chat, "le", None)
+        if entrada is not None:
+            QTimer.singleShot(0, entrada.setFocus)
+
+    def anexar_arquivo_atual_ia(self):
+        """Anexa o arquivo (ou o trecho selecionado) aberto no editor ao chat da IA."""
+        editor = self.tabs.get_current_editor()
+        caminho = getattr(editor, "file_path", None) if editor is not None else None
+        if not caminho:
+            self.statusBar().showMessage(
+                "Nenhum arquivo aberto no editor para anexar à IA.", 5000
+            )
+            return
+        linhas = None
+        conteudo = None
+        cursor = editor.textCursor()
+        if cursor.hasSelection():
+            from PySide6.QtGui import QTextCursor
+
+            inicio = QTextCursor(cursor)
+            inicio.setPosition(cursor.selectionStart())
+            fim = QTextCursor(cursor)
+            fim.setPosition(cursor.selectionEnd())
+            linha_inicio = inicio.blockNumber() + 1
+            linha_fim = fim.blockNumber() + 1
+            if (
+                cursor.selectionEnd() > cursor.selectionStart()
+                and fim.positionInBlock() == 0
+            ):
+                linha_fim = max(linha_inicio, linha_fim - 1)
+            linhas = (linha_inicio, linha_fim)
+            conteudo = cursor.selectedText().replace("\u2029", "\n")
+        titulo = os.path.basename(caminho) or caminho
+        tipo = "arquivo"
+        if linhas is not None:
+            tipo = "trecho"
+            titulo = f"{titulo}:{linhas[0]}-{linhas[1]}"
+        resultado = self.anexar_contexto_chat(
+            tipo,
+            titulo,
+            caminho=caminho,
+            linhas=linhas,
+            conteudo=conteudo,
+        )
+        if resultado is not None and hasattr(resultado, "message"):
+            self.statusBar().showMessage(resultado.message, 7000)
+
+    def alternar_gravacao_voz_ia(self):
+        """Abre o painel de IA e inicia ou para a gravação de voz."""
+        painel = self._mostrar_painel_ia()
+        if painel is None:
+            return
+        chat = getattr(painel, "_chat", None)
+        toggle = getattr(chat, "_toggle_voz", None)
+        if callable(toggle):
+            QTimer.singleShot(0, toggle)
+
+    def enviar_terminal_para_ia(self):
+        """Envia a seleção (ou o final da saída) do terminal para o chat da IA."""
+        terminal = getattr(self, "terminal_tabs", None)
+        enviar = getattr(terminal, "_enviar_para_ia", None)
+        if callable(enviar):
+            enviar()
+
     def abrir_navegador(self):
         """Abre ou foca a aba do navegador e seleciona a barra de endereço."""
         host = getattr(self, "_navegador_host", None)
@@ -272,7 +375,7 @@ class MixinLayout:
                     horizontal=False,
                 ),
                 1,
-                120,
+                32,
             ),
         ):
             if splitter.count() <= indice:
@@ -426,7 +529,7 @@ class MixinLayout:
                         (0.74, 0.26),
                         horizontal=False,
                     ),
-                    ((0, 300), (1, 120)),
+                    ((0, 120), (1, 32)),
                 ),
             ):
                 tamanhos = splitters.get(chave)
@@ -565,14 +668,6 @@ class MixinLayout:
     def abrir_arquivo_atalhos(self):
         self.tabs.add_new_tab(ARQUIVO_ATALHOS)
 
-    def abrir_nucleo_config(self):
-        if not os.path.isfile(ARQUIVO_NUCLEO):
-            self.statusBar().showMessage(
-                f"nucleo.json não encontrado: {ARQUIVO_NUCLEO}", 5000
-            )
-            return
-        self.tabs.add_new_tab(ARQUIVO_NUCLEO)
-
     def abrir_executores(self):
         if not os.path.isfile(ARQUIVO_EXECUTORES):
             self.statusBar().showMessage(
@@ -685,3 +780,32 @@ class MixinLayout:
             return
 
         self.tabs.add_new_tab(ARQUIVO_CONFIG)
+
+    def abrir_configuracoes_sac(self):
+        """Abre o JSON de preferências do SAC, criando-o com os padrões se necessário."""
+        try:
+            if (
+                not os.path.isfile(ARQUIVO_SAC_CONFIG)
+                and os.path.isfile(ARQUIVO_SAC_PADRAO)
+            ):
+                import shutil
+
+                os.makedirs(os.path.dirname(ARQUIVO_SAC_CONFIG), exist_ok=True)
+                shutil.copy2(ARQUIVO_SAC_PADRAO, ARQUIVO_SAC_CONFIG)
+            from _MOTORES_.SAC.configuracao import sac_config_global
+
+            if os.path.isfile(ARQUIVO_SAC_CONFIG):
+                sac_config_global().recarregar()
+            else:
+                sac_config_global().salvar({})
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(
+                self,
+                "Configurações do SAC",
+                f"Não foi possível preparar o arquivo de configuração:\n{exc}",
+            )
+            return
+        self.tabs.add_new_tab(ARQUIVO_SAC_CONFIG)
+
+    def abrir_nucleo_config(self):
+        self.abrir_configuracoes_sac()

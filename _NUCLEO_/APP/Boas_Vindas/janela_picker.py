@@ -1,4 +1,4 @@
-# _NUCLEO_.APP/janela_picker.py
+# 📁 _NUCLEO_/APP/Boas_Vindas/janela_picker.py
 """
 JanelaPicker — tela de boas-vindas e seleção de projeto da hen IDE.
 Substitui Outdoor + PainelBoasVindas como ponto de entrada standalone.
@@ -17,6 +17,7 @@ Regras de threading (spec item 3):
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -32,7 +33,6 @@ from PySide6.QtCore import (
     QObject,
     QSize,
 )
-from PySide6.QtNetwork import QNetworkAccessManager, QNetworkRequest, QNetworkReply
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame,
     QLineEdit, QScrollArea, QApplication, QFileDialog, QListWidget,
@@ -43,12 +43,32 @@ from PySide6.QtGui import QDesktopServices, QMovie, QPixmap
 from CONFIGURA_ import (
     PASTA_APPDATA,  VERSAO_APP,
     TITULO_APP,  PASTA_PROJETOS,
+    ARQUIVO_LAYOUT, ARQUIVO_TEMA,
     FONTE_UI,  FONTE_UI_FALLBACK,
     TAMANHO_FONTE_UI,IMAGEM_ZAP,
-    IMAGEM_PIX,  IMAGEM_GIF
+    CHAVE_PIX_APOIO, IMAGEM_PIX, IMAGEM_GIF
 )
 from CONFIGURA_.gerenciador_tema import tema_global
 from CONFIGURA_.gerenciador_perfil import obter_nome_usuario
+from LOG_.log import log
+try:
+    from PySide6.QtNetwork import (
+        QNetworkAccessManager,
+        QNetworkRequest,
+        QNetworkReply,
+    )
+except ImportError as exc:
+    log.excecao(
+        "janela_picker.py",
+        "import_qtnetwork",
+        f"Carregamento de repositórios GitHub indisponível: {exc}",
+    )
+    QNetworkAccessManager = None
+    QNetworkRequest = None
+    QNetworkReply = None
+    _QTNETWORK_INDISPONIVEL = str(exc) or exc.name or "PySide6.QtNetwork"
+else:
+    _QTNETWORK_INDISPONIVEL = None
 from _NUCLEO_.APP.utilitarios_perfil import gerar_saudacao
 from _NUCLEO_.APP.motor_loader import (
     CATALOGO_MOTORES,
@@ -71,7 +91,12 @@ try:
     from _MOTORES_.GITS.git_config import config_github
     from _MOTORES_.GITS.git_terminal import GitTerminal
     from _MOTORES_.GITS.git_ui_utils import _em_thread
-except ModuleNotFoundError as exc:
+except ImportError as exc:
+    log.excecao(
+        "janela_picker.py",
+        "import_github",
+        f"Falha ao importar o painel Git/GitHub: {exc}",
+    )
     if exc.name == "_MOTORES_":
         raise
     if exc.name and exc.name.split(".", 1)[0] in {
@@ -79,7 +104,7 @@ except ModuleNotFoundError as exc:
         "LOG_",
     }:
         raise
-    _GIT_INDISPONIVEL = exc.name or "dependência desconhecida"
+    _GIT_INDISPONIVEL = str(exc) or exc.name or "dependência desconhecida"
     _PainelDeviceFlow = None
     GerenciadorAuth = None
     config_github = None
@@ -156,6 +181,9 @@ class JanelaPicker(QWidget):
         self._python_versao         = ""
         self._thread_buscador: QThread | None = None
         self._thread_criador_venv: _CriadorVenv | None = None
+        self._criacao_validada_pendente = False
+        self._caminho_criacao_cancelavel: str = ""
+        self._criou_pasta_nesta_tentativa = False
         self._thread_clone          = None
         self._worker_clone          = None
         self._pasta_clone           = ""
@@ -170,6 +198,7 @@ class JanelaPicker(QWidget):
         self._gh_repos_generation   = 0
 
         self._restaurando_config = True
+        self._restaurar_tema_json()
         self._montar_ui()
         self._restaurar_config()
         from ..window_geometry import preparar_janela_adaptativa
@@ -188,6 +217,35 @@ class JanelaPicker(QWidget):
 
     def _c(self, chave: str, fallback: str) -> str:
         return tema_global().cor(chave, fallback)
+
+    def _restaurar_tema_json(self) -> None:
+        """Carrega o tema persistido antes de montar os estilos da tela inicial."""
+        from COMPARTILHADO_.APPDATA import appdata
+        from ..layout_preferencias import ler_layout, resolver_tema_json
+
+        layout_legado = os.path.join(PASTA_APPDATA, "layout.json")
+        caminho_layout = appdata.caminho_leitura(
+            ARQUIVO_LAYOUT, layout_legado, validar_json=True
+        )
+        try:
+            dados_layout = ler_layout(caminho_layout)
+        except FileNotFoundError:
+            dados_layout = {}
+        except (OSError, ValueError) as exc:
+            log.aviso(
+                "janela_picker.py",
+                "_restaurar_tema_json",
+                f"Não foi possível ler o tema salvo no layout: {exc}",
+            )
+            dados_layout = {}
+
+        caminho_tema = resolver_tema_json(dados_layout, ARQUIVO_TEMA)
+        if os.path.isfile(caminho_tema) and not tema_global().carregar(caminho_tema):
+            log.aviso(
+                "janela_picker.py",
+                "_restaurar_tema_json",
+                f"Não foi possível carregar o tema da tela inicial: {caminho_tema}",
+            )
 
     def _init_cores(self):
         t = tema_global()
@@ -592,6 +650,11 @@ class JanelaPicker(QWidget):
         self._gh_btn_token.setCursor(Qt.PointingHandCursor)
         self._gh_btn_token.clicked.connect(self._alternar_form_token_github)
         linha.addWidget(self._gh_btn_token)
+        self._gh_lbl_token_status = QLabel()
+        self._gh_lbl_token_status.setStyleSheet(
+            "font-size:10px; font-weight:bold; background:transparent;"
+        )
+        linha.addWidget(self._gh_lbl_token_status)
         lay.addLayout(linha)
 
         # O mesmo componente usado no painel Git é aberto neste contexto.
@@ -1022,7 +1085,7 @@ class JanelaPicker(QWidget):
 
         lbl_pix = QLabel(
             f"<span style='color:{self._cvd}; font-size:12px;'>"
-            f"<b>Pix</b> 008.064.101-67</span>"
+            f"<b>Pix</b> {CHAVE_PIX_APOIO}</span>"
         )
         lbl_pix.setStyleSheet("background: transparent;")
         lay_ac.addWidget(lbl_pix)
@@ -1034,7 +1097,9 @@ class JanelaPicker(QWidget):
             f" border-radius: 4px; padding: 0 12px; font-size: 11px; font-weight: bold; }}"
             f"QPushButton:hover {{ background: {self._cbright}; }}"
         )
-        btn_cp.clicked.connect(lambda: QApplication.clipboard().setText("008.064.101-67"))
+        btn_cp.clicked.connect(
+            lambda: QApplication.clipboard().setText(CHAVE_PIX_APOIO)
+        )
         lay_ac.addWidget(btn_cp)
 
         #btn_pp = QPushButton("PayPal")
@@ -1179,14 +1244,21 @@ class JanelaPicker(QWidget):
         """Recarrega a lista sem recriar o widget inteiro."""
         self._popular_recentes()
 
-    def _obter_overlay_transicao(self, mensagem: str):
+    def _obter_overlay_transicao(self, mensagem: str, cancelar_callback=None):
         overlay = getattr(self, "_overlay_transicao", None)
         if overlay is not None and not getattr(overlay, "_fechado", False):
             overlay.set_mensagem(mensagem)
+            if cancelar_callback is not None:
+                overlay._cancelar_callback = cancelar_callback
             return overlay
         from COMPARTILHADO_.UTILITARIOS.loading_overlay import LoadingOverlay
 
-        overlay = LoadingOverlay(self, mensagem=mensagem)
+        overlay = LoadingOverlay(
+            self,
+            mensagem=mensagem,
+            cancelar_callback=cancelar_callback,
+            texto_cancelar="Cancelar",
+        )
         self._overlay_transicao = overlay
         overlay.show()
         overlay.raise_()
@@ -1406,6 +1478,8 @@ class JanelaPicker(QWidget):
 
     def _ao_novo_projeto(self):
         """Valida as escolhas e cria o projeto a partir da coluna 3."""
+        if self._criacao_validada_pendente:
+            return
         destino = self._campo_pasta.text().strip()
         if not destino or not os.path.isdir(destino):
             from COMPARTILHADO_.UTILITARIOS.hen_pou_pap import henPopup
@@ -1437,15 +1511,40 @@ class JanelaPicker(QWidget):
             python_exe,
             self._python_versao,
         )
-        self._obter_overlay_transicao("Criando projeto...")
-        self._painel_novo.criar_agora()
+        try:
+            dados = self._painel_novo.validar_dados_criacao()
+        except ValueError as exc:
+            self._painel_novo._mostrar_erro_criacao(str(exc))
+            return
+
+        self._criacao_validada_pendente = True
+        if not self._painel_novo.criar_agora(dados):
+            self._criacao_validada_pendente = False
 
     # ── criar projeto ─────────────────────────────────────────────────────────
 
     def _ao_criar_projeto(self, nome: str, destino: str, python_exe: str):
         """Recebe sinal do PainelNovoProjeto — pasta e arquivos já criados."""
+        if not self._criacao_validada_pendente:
+            _log(
+                "_ao_criar_projeto",
+                "sinal de criação ignorado sem validação prévia",
+            )
+            return
+        self._criacao_validada_pendente = False
         caminho = os.path.join(destino, nome)
-        self._obter_overlay_transicao("Criando projeto...")
+        self._caminho_criacao_cancelavel = caminho
+        self._criou_pasta_nesta_tentativa = not bool(
+            getattr(
+                getattr(self, "_painel_novo", None),
+                "_caminho_existia_antes_criacao",
+                os.path.exists(caminho),
+            )
+        )
+        self._obter_overlay_transicao(
+            "Criando projeto...",
+            cancelar_callback=self._cancelar_criacao_venv,
+        )
         if python_exe:
             if os.path.isfile(python_exe):
                 self._iniciar_criacao_venv(caminho, python_exe)
@@ -1476,17 +1575,86 @@ class JanelaPicker(QWidget):
 
     def _iniciar_criacao_venv(self, caminho: str, python_exe: str):
         overlay = self._obter_overlay_transicao(
-            "Configurando ambiente virtual (.venv)..."
+            "Configurando ambiente virtual (.venv)...",
+            cancelar_callback=self._cancelar_criacao_venv,
         )
         self._overlay_venv = overlay
         t = _CriadorVenv(caminho, python_exe)
         t.progresso.connect(self._ao_progresso_venv)
-        t.concluido.connect(self._ao_venv_criado)
-        t.erro.connect(lambda err: self._ao_venv_erro(err, caminho))
-        t.concluido.connect(t.quit)
-        t.erro.connect(t.quit)
+        t.finished.connect(self._ao_thread_criador_venv_finalizado)
         self._thread_criador_venv = t
         t.start()
+
+    def _ao_thread_criador_venv_finalizado(self) -> None:
+        thread = self._thread_criador_venv
+        if thread is None:
+            return
+
+        if not thread.wait():
+            _log(
+                "_ao_thread_criador_venv_finalizado",
+                "não foi possível confirmar o encerramento da thread da venv",
+            )
+            return
+
+        self._thread_criador_venv = None
+        thread.deleteLater()
+        resultado = getattr(thread, "_resultado", None)
+        caminho = thread._caminho
+        if resultado == "concluido":
+            self._ao_venv_criado(caminho)
+        elif resultado == "erro":
+            self._ao_venv_erro(
+                getattr(thread, "_erro", "Falha desconhecida ao criar a venv."),
+                caminho,
+            )
+        elif resultado == "cancelado":
+            self._ao_venv_cancelada(caminho)
+        else:
+            erro = "O worker da virtualenv terminou sem informar um resultado."
+            _log("_ao_thread_criador_venv_finalizado", erro)
+            self._ao_venv_erro(erro, caminho)
+
+    def _cancelar_criacao_venv(self) -> None:
+        thread = getattr(self, "_thread_criador_venv", None)
+        if thread is not None:
+            thread.requestInterruption()
+            thread.cancelar()
+
+    def _ao_venv_cancelada(self, caminho: str) -> None:
+        self._fechar_overlay_transicao(suave=False)
+        caminho_cancelado = getattr(
+            self, "_caminho_criacao_cancelavel", ""
+        ).strip()
+        if (
+            getattr(self, "_criou_pasta_nesta_tentativa", False)
+            and caminho_cancelado
+            and os.path.abspath(caminho_cancelado) == os.path.abspath(caminho)
+        ):
+            try:
+                shutil.rmtree(caminho_cancelado)
+            except OSError as exc:
+                _log(
+                    "_ao_venv_cancelada",
+                    f"não foi possível remover pasta parcial: {exc}",
+                )
+        self._caminho_criacao_cancelavel = ""
+        self._criou_pasta_nesta_tentativa = False
+        for painel in (
+            getattr(self, "_painel_novo", None),
+            getattr(self, "_painel_novo_legado", None),
+        ):
+            if painel is None:
+                continue
+            reativar = getattr(painel, "_reativar_apos_cancelamento", None)
+            if reativar is not None:
+                reativar()
+        from COMPARTILHADO_.UTILITARIOS.hen_pou_pap import henPopup
+        henPopup.info(
+            "Criação cancelada",
+            "A criação do projeto foi cancelada.",
+            parent=self,
+        )
 
     def _ao_progresso_venv(self, mensagem: str):
         overlay = getattr(self, "_overlay_transicao", None)
@@ -1497,7 +1665,6 @@ class JanelaPicker(QWidget):
 
     def _ao_venv_criado(self, caminho: str):
         self._overlay_venv = None
-        self._thread_criador_venv = None
         _log(
             "_ao_venv_criado",
             f"projeto_escolhido.emit(): origem=venv criada; caminho={caminho}",
@@ -1506,7 +1673,6 @@ class JanelaPicker(QWidget):
 
     def _ao_venv_erro(self, erro: str, caminho: str):
         self._fechar_overlay_transicao(suave=False)
-        self._thread_criador_venv = None
         _log("_ao_venv_erro", f"venv falhou — abrindo projeto sem venv: {erro}")
         self._avisar_venv_nao_criada(
             caminho,
@@ -1522,6 +1688,14 @@ class JanelaPicker(QWidget):
     # ── GitHub: carregar repos ────────────────────────────────────────────────
 
     def _ao_clicar_carregar_repos(self):
+        if _QTNETWORK_INDISPONIVEL:
+            self._gh_status_lbl.setText(
+                "Carregamento de repositórios indisponível: "
+                "PySide6.QtNetwork não está disponível."
+            )
+            self._gh_status_lbl.show()
+            self._gh_btn_carregar.setEnabled(False)
+            return
         if not config_github().esta_logado():
             self._gh_status_lbl.setText(
                 "GitHub não conectado. Use «Entrar no GitHub» acima."
@@ -1673,11 +1847,24 @@ class JanelaPicker(QWidget):
     def _atualizar_estado_github(self):
         cfg = config_github()
         logado = cfg.esta_logado()
+        acessos = cfg.acessos_token()
         if logado:
             self._gh_lbl_estado.setText(f"Conectado como @{cfg.login}")
             self._gh_btn_contas.setText(f"Contas ({len(cfg.contas())})")
             self._gh_btn_contas.show()
             self._gh_btn_conectar.hide()
+            if acessos["valido"] is True:
+                estado = "✓ Token validado"
+                cor = "#22c55e"
+                dica = "O GitHub confirmou este token via /user (HTTP 200)."
+            elif acessos["valido"] is False:
+                estado = "✕ Token expirado ou inválido"
+                cor = "#ef4444"
+                dica = "O GitHub recusou este token. Configure-o novamente."
+            else:
+                estado = "! Token não validado"
+                cor = "#f59e0b"
+                dica = "Configure ou valide novamente o token desta conta."
         else:
             self._gh_lbl_estado.setText("GitHub não conectado")
             contas_salvas = cfg.contas()
@@ -1687,6 +1874,15 @@ class JanelaPicker(QWidget):
             else:
                 self._gh_btn_contas.hide()
             self._gh_btn_conectar.show()
+            estado = "! Token não configurado"
+            cor = "#f59e0b"
+            dica = "Selecione uma conta salva ou configure um token GitHub."
+        self._gh_lbl_token_status.setText(estado)
+        self._gh_lbl_token_status.setStyleSheet(
+            f"font-size:10px; font-weight:bold; color:{cor}; "
+            "background:transparent;"
+        )
+        self._gh_lbl_token_status.setToolTip(dica)
 
     def _abrir_menu_contas(self):
         cfg = config_github()
@@ -2020,7 +2216,7 @@ class JanelaPicker(QWidget):
         ):
             QTimer.singleShot(0, self._buscar_pythons)
 
-    def closeEvent(self, event):
+    def closeEvent(self, close_event):
         """Garante que threads em background não ficam órfãs."""
         if not self._preservar_overlay_transicao:
             self._fechar_overlay_transicao(suave=False)
@@ -2038,7 +2234,7 @@ class JanelaPicker(QWidget):
                 "closeEvent",
                 "fechamento cancelado: busca de Python ainda está ativa",
             )
-            event.ignore()
+            close_event.ignore()
             return
         if self._gh_device_flow is not None:
             try:
@@ -2060,6 +2256,12 @@ class JanelaPicker(QWidget):
                         obj=t,
                         reason="picker_close",
                     )
+                    if attr == "_thread_criador_venv":
+                        try:
+                            t.requestInterruption()
+                            t.cancelar()
+                        except (AttributeError, RuntimeError):
+                            pass
                 setattr(self, attr, None)
                 try:
                     t.encontrado.disconnect()
@@ -2069,10 +2271,19 @@ class JanelaPicker(QWidget):
                     t.concluido.disconnect()
                 except (AttributeError, RuntimeError):
                     pass
+                if attr == "_thread_criador_venv":
+                    try:
+                        t.finished.disconnect(
+                            self._ao_thread_criador_venv_finalizado
+                        )
+                    except (AttributeError, RuntimeError):
+                        pass
                 if ainda_rodando:
                     t.finished.connect(t.deleteLater)
+                else:
+                    t.deleteLater()
         _log("closeEvent", "picker fechado — todas as threads encerradas ou agendadas para deleteLater")
-        super().closeEvent(event)
+        super().closeEvent(close_event)
 
     # ── projeto escolhido em modo dialog → processo novo ───────────────────
 

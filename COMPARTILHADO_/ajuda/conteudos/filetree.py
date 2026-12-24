@@ -1,4 +1,4 @@
-# 📁 COMPARTILHADO_/_ajuda_/conteudos/filetree.py
+# 📁 COMPARTILHADO_/ajuda/conteudos/filetree.py
 """Ajuda da árvore de arquivos permanente (_NUCLEO_/FILE_TREE/painel.py)."""
 from CONFIGURA_.gerenciador_tema import tema_global
 

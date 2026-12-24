@@ -1,4 +1,4 @@
-# 📁 _MOTORES_.BUSCAS/motor_busca.py
+# 📁 _MOTORES_/BUSCAS/motor_busca.py
 # coding: utf-8
 """Dispatcher central — detecta prefixo e delega pra busca certa."""
 from .modelo_resultado import ResultadoBusca, TipoBusca

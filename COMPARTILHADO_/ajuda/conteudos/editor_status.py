@@ -1,3 +1,4 @@
+# 📁 COMPARTILHADO_/ajuda/conteudos/editor_status.py
 """Ajuda dos indicadores na barra de status do editor."""
 
 from COMPARTILHADO_.ajuda.atalhos import tecla_de

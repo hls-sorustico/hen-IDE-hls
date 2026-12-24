@@ -44,6 +44,7 @@ IMAGEM_ZAP  = os.path.join(_PASTA_MIDIAS, "qrWhats.png")
 IMAGEM_PIX  = os.path.join(_PASTA_MIDIAS, "qrcodePix.jpg")
 IMAGEM_GIF  = os.path.join(_PASTA_MIDIAS, "smola.gif")
 IMAGEM_BAND = os.path.join(_PASTA_MIDIAS, "band2.jpg")
+CHAVE_PIX_APOIO = "008.064.101-67"
 
 
 # ══════════════════════════════════════════════════════════════════════
@@ -153,6 +154,14 @@ FONTE_EDITOR_FALLBACK = "SpecialElite-Regular"
 
 FONTE_TERMINAL          = "hen"
 FONTE_TERMINAL_FALLBACK = "SpecialElite-Regular"
+
+# Cabeçalho mostrado ao abrir um projeto no terminal PowerShell.
+TEXTO_CABECALHO_TERMINAL = (
+    "Copyright (C) Microsoft Corporation. All rights reserved."
+)
+LINK_CABECALHO_TERMINAL = (
+    "https://github.com/hen-riqls/henIDE/blob/main/README.md"
+)
 
 FONTE_OUTLINE          = "hen"
 FONTE_OUTLINE_FALLBACK = "Segoe UI"
@@ -375,7 +384,7 @@ ATALHO_EDITAR_TEMA      = "Ctrl+3"
 ATALHO_EDITAR_ATALHOS   = "Ctrl+4"
 ATALHO_EDITOR_CONFIG    = "Ctrl+5"
 ATALHO_AUTOCOMPLETE     = "Ctrl+6"
-ATALHO_NUCLEO           = "Ctrl+7"
+ATALHO_SAC              = "Ctrl+7"
 ATALHO_EXECUTORES       = "Ctrl+8"
 ATALHO_EXECUTAVEL       = "Ctrl+9"
 
@@ -393,12 +402,12 @@ def _resolver_pasta_appdata(pasta_usuario=None, congelado=None):
         pasta_usuario = os.path.expanduser("~")
     if congelado is None:
         congelado = getattr(sys, "frozen", False)
-    sufixo = "hen_basic" if congelado else "hen_basic_sandbox"
+    sufixo = "hen-IDE" if congelado else "hen_basic_sandbox"
     return os.path.join(pasta_usuario, "AppData", "Roaming", sufixo)
 
 
 # O sandbox e o executável são instalações distintas; seus dados nunca se mesclam.
-_SUFIXO_PASTA = "hen_basic" if getattr(sys, "frozen", False) else "hen_basic_sandbox"
+_SUFIXO_PASTA = "hen-IDE" if getattr(sys, "frozen", False) else "hen_basic_sandbox"
 PASTA_APPDATA = _resolver_pasta_appdata()
 LIMITE_ARQUIVO_GIT_GRANDE_BYTES = 100 * 1024 * 1024
 # True quando rodando como .exe compilado; False em dev/sandbox.
@@ -412,7 +421,7 @@ MODO_PRODUCAO  = getattr(sys, 'frozen', False)
 _PASTA_CONFIGURA = os.path.dirname(__file__)
 
 # "configuracoes/" — subpasta que agrupa os JSONs editáveis pelo usuário na
-# aba "Configurações" do menu (atalhos, configurar, perfil, núcleo,
+# aba "Configurações" do menu (atalhos, configurar, perfil, SAC,
 # autocomplete). Antes ficavam soltos direto na raiz do AppData, o que
 # confundia quem ia procurar manualmente — agora ficam visualmente juntos,
 # no mesmo lugar que o menu já sugere.
@@ -422,7 +431,9 @@ ARQUIVO_ATALHOS_PADRAO = os.path.join(_PASTA_CONFIGURA, "atalhos.json")
 ARQUIVO_CONFIG        = os.path.join(PASTA_CONFIGURACOES, "configurar.json")   # IMP-03
 ARQUIVO_PERFIL        = os.path.join(PASTA_CONFIGURACOES, "perfil.json")       # dados do usuário (nome, email, avatar, git, ativação, etc.)
 ARQUIVO_TEMA          = os.path.join(PASTA_APPDATA, "temas", "tema_padrao.json")  # tema ativo padrão — corrigido (antes apontava para o backup de fábrica thema.json, nunca o tema realmente ativo)
-ARQUIVO_NUCLEO        = os.path.join(PASTA_CONFIGURACOES, "nucleo.json")       # IMP-03
+ARQUIVO_SAC_CONFIG    = os.path.join(PASTA_CONFIGURACOES, "sac.json")          # IMP-03
+ARQUIVO_SAC           = ARQUIVO_SAC_CONFIG
+ARQUIVO_SAC_PADRAO    = os.path.join(_PASTA_CONFIGURA, "sac.json")
 ARQUIVO_PROMPTS_NUCLEO_LEGADO = os.path.join(
     PASTA_APPDATA, "nucleo_prompts.json"
 )

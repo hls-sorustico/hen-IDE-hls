@@ -1,4 +1,4 @@
-# 📁 _MOTORES_/Git/_STATUS_GIT.txt
+# 📁 _MOTORES_/GITS/_STATUS_GIT_.txt
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 hen IDE — Módulo _MOTORES_/Git
@@ -71,6 +71,12 @@ hen IDE — Módulo _MOTORES_/Git
     seletor e as cores claras do log; `tests/test_executable_theme.py` cobre
     também os botões inferiores do Executável.
 
+### Inicialização segura das abas do painel (2026-12-19)
+  - `_abas_terminal` é inicializada antes da montagem da interface, para que
+    callbacks assíncronos do histórico não acessem o atributo antes de existir.
+  - O callback também trata a referência como opcional; o teste de regressão
+    verifica a ordem de inicialização e o acesso seguro.
+
 ### Conta conectada na lateral do Git (2026-11-30)
   - A lateral do projeto mostra `@<login>` em cor de destaque do tema e muda
     para **Desconectado** em cor neutra quando não há sessão ativa.
@@ -83,8 +89,8 @@ hen IDE — Módulo _MOTORES_/Git
     trocar de conta ou desconectar.
 
 ### Token externo no fluxo de README do release (2026-11-29)
-  - O workflow do EXECUTAVEL usa `RELEASE_EXTERN_TOKEN` apenas no checkout do
-    repositório público e no push do README; o token não passa ao motor EXECUTAVEL
+  - O workflow do DISTRIBUIR usa `RELEASE_EXTERN_TOKEN` apenas no checkout do
+    repositório público e no push do README; o token não passa ao motor DISTRIBUIR
     como valor de sessão nem aparece em URL, argumento ou log.
   - A configuração cifrada do secret continua sob responsabilidade do host/GITS.
     A atualização do README não muda o rótulo da conta: `@<login>` e
@@ -115,8 +121,9 @@ hen IDE — Módulo _MOTORES_/Git
   - A lista inicial do Ignore Global é somente `dist/`, `build/`,
     `__pycache__/`, `.hein/`, `.hen/executavel/` e `.hen/release/`.
   - O limite rígido para arquivos grandes é 100 MiB (104.857.600 bytes).
-    O painel Enviar mostra caminhos bloqueados e a ação direta "Limpar histórico
-    preso e destravar envio".
+    Arquivos ignorados abaixo desse tamanho são avisados, mas não bloqueiam o
+    push. O painel Enviar lista os caminhos e mantém "Limpar histórico preso e
+    destravar envio" como ação opcional.
   - A limpeza exige confirmação, mantém os arquivos no disco e nunca altera
     o GitHub. Usa a base remota local se existir; sem commit remoto, reconstrói
     um commit inicial limpo por índice temporário.
@@ -130,10 +137,10 @@ hen IDE — Módulo _MOTORES_/Git
     ativar/desativar staging pelo núcleo.
   - Serviços opcionais retornam `CapabilityUnavailable`; o painel Git exibe
     aviso em vez de deixar a solicitação de aba propagar uma exceção.
-  - GITS não importa mais diretamente o painel do motor EXECUTAVEL. O núcleo
+  - GITS não importa mais diretamente o painel do motor DISTRIBUIR. O núcleo
     injeta esse painel somente quando o perfil permite carregá-lo.
   - O perfil `editor_git` habilita EDITORES e GITS sem exigir TERMINAIS ou
-    EXECUTAVEL; a árvore de arquivos é um componente permanente do núcleo.
+    DISTRIBUIR; a árvore de arquivos é um componente permanente do núcleo.
   - O gutter consulta `EditorHost.git_available` antes de executar `git diff`;
     quando GITS está desligado, limpa os marcadores sem iniciar subprocessos.
   - Testes unitários cobrem o perfil e o adaptador GitHost. O teste de boot
@@ -482,12 +489,12 @@ hen IDE — Módulo _MOTORES_/Git
    segurança, botão destravar, .gitignore padrão, avisos CRLF).
 ✅ PT_git_github.txt consolidado neste arquivo e no _DOC_GIT.txt.
 
---- 2026-11-26: suporte ao release externo do EXECUTAVEL ---
+--- 2026-11-26: suporte ao release externo do DISTRIBUIR ---
 ✅ Device Flow solicita também o escopo `workflow`; mudanças de escopo exigem
    reconexão da conta GitHub.
 ✅ GitHubAPI valida `repo`/`workflow`, verifica/cria destino público e grava
    Actions Secret usando cifra SealedBox com a chave pública do repositório.
-✅ O token da sessão não sai do GITS nem é colocado em URL/log; o EXECUTAVEL
+✅ O token da sessão não sai do GITS nem é colocado em URL/log; o DISTRIBUIR
    recebe somente o resultado da operação pelo ExecutableHost.
 ⚠️ O token atual inclui `delete_repo`; a confirmação do release externo alerta
    sobre a permissão ampla antes de reutilizá-lo como secret.

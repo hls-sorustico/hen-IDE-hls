@@ -1,4 +1,4 @@
-# 📁 _MOTORES_.EDITORES/EDITORES/_handle_outline.py
+# 📁 _MOTORES_/EDITORES/Editor/_handle_outline.py
 """_HandleOutline — alça de 4 px entre ReguaErros e PainelOutline."""
 from PySide6.QtCore    import QObject, QEvent, Qt
 from PySide6.QtWidgets import QWidget

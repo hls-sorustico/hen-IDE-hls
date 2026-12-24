@@ -1,4 +1,4 @@
-# 📁 _MOTORES_.TERMINAIS/visualizador_imagem.py
+# 📁 _MOTORES_/TERMINAIS/visualizador_imagem.py
 """
 VisualizadorImagem — exibe imagem no TabWidget (área central do editor).
 ControlesImagem    — ferramentas de edição no TerminalTabWidget.
@@ -13,6 +13,8 @@ Ferramentas disponíveis (ControlesImagem):
   • Escala de cinza          — salva variante _gray, requer Pillow
   • Gerar QR Code            — gera PNG a partir de texto/URL, requer qrcode+Pillow
   • Upload para nuvem        — catbox.moe, anônimo, copia URL (stdlib + QThread)
+
+Na aba "Editar imagem", as alterações são não destrutivas até "Salvar como".
 """
 import os
 import uuid
@@ -22,11 +24,12 @@ from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel,
     QPushButton, QScrollArea, QSizePolicy,
     QFileDialog, QSpinBox, QGroupBox, QFormLayout,
-    QComboBox, QCheckBox, QDialog, QTextBrowser,
+    QComboBox, QCheckBox, QDialog, QTextBrowser, QTabWidget,
+    QFontComboBox, QColorDialog, QMessageBox,
     QApplication, QLineEdit,
 )
 from PySide6.QtCore import Qt, Signal, QThread, QObject
-from PySide6.QtGui import QPixmap
+from PySide6.QtGui import QPixmap, QPainter, QColor, QFont, QTransform
 from CONFIGURA_.gerenciador_tema import tema_global
 from LOG_.log import log
 # ─────────────────────────────────────────────────────────────────────────────
@@ -34,6 +37,12 @@ from LOG_.log import log
 # ─────────────────────────────────────────────────────────────────────────────
 _AJUDA_HTML = """
 <h3 style="margin-top:0">🖼️ Ferramentas de Imagem — hen IDE</h3>
+
+<b>Editar imagem</b><br>
+Adiciona texto no topo, centro ou rodapé, escolhe fonte, tamanho, cor e
+alinhamento, recorta ou gira com prévia e oferece desfazer/refazer.
+Use <i>Salvar como</i> para gravar uma cópia e preservar o original.
+O botão Imprimir abre o diálogo padrão do sistema.<br><br>
 
 <b>Arquivo</b><br>
 Exibe nome, dimensões e tamanho do arquivo aberto.<br><br>
@@ -277,6 +286,10 @@ class ControlesImagem(QWidget):
         self.caminho = caminho
         self._orig_w = 0
         self._orig_h = 0
+        self._imagem_edicao: QPixmap | None = None
+        self._undo_edicao: list[QPixmap] = []
+        self._redo_edicao: list[QPixmap] = []
+        self._cor_texto = QColor("#ffffff")
         self._upload_thread: QThread | None = None
         self._upload_worker: _UploadWorker | None = None
         self._construir_ui()
@@ -302,6 +315,10 @@ class ControlesImagem(QWidget):
                 self._spin_alt.setValue(self._orig_h)
                 self._spin_larg.blockSignals(False)
                 self._spin_alt.blockSignals(False)
+                self._imagem_edicao = px.copy()
+                self._undo_edicao.clear()
+                self._redo_edicao.clear()
+                self._atualizar_preview_edicao()
 
     # ── Construção da UI ─────────────────────────────────────────────────────
 
@@ -359,7 +376,14 @@ class ControlesImagem(QWidget):
         grid.setColumnStretch(1, 1)
         grid.setColumnStretch(2, 1)
         scroll.setWidget(conteudo)
-        raiz_lay.addWidget(scroll)
+        abas = QTabWidget()
+        pagina_ferramentas = QWidget()
+        ferramentas_lay = QVBoxLayout(pagina_ferramentas)
+        ferramentas_lay.setContentsMargins(0, 0, 0, 0)
+        ferramentas_lay.addWidget(scroll)
+        abas.addTab(pagina_ferramentas, "Ferramentas")
+        abas.addTab(self._construir_pagina_edicao(t), "Editar imagem")
+        raiz_lay.addWidget(abas)
 
         # helpers locais ──────────────────────────────────────────────────────
         def _status():
@@ -564,6 +588,98 @@ class ControlesImagem(QWidget):
 
         # ── Diálogo de ajuda ─────────────────────────────────────────────────────
 
+    def _construir_pagina_edicao(self, tema):
+        pagina = QWidget()
+        pagina_layout = QVBoxLayout(pagina)
+        pagina_layout.setContentsMargins(0, 0, 0, 0)
+        scroll_edicao = QScrollArea()
+        scroll_edicao.setWidgetResizable(True)
+        scroll_edicao.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        conteudo_edicao = QWidget()
+        layout = QVBoxLayout(conteudo_edicao)
+        layout.setContentsMargins(10, 8, 10, 10)
+        layout.setSpacing(8)
+        scroll_edicao.setWidget(conteudo_edicao)
+        pagina_layout.addWidget(scroll_edicao)
+
+        self._preview_edicao = QLabel("Abra uma imagem para começar.")
+        self._preview_edicao.setAlignment(Qt.AlignCenter)
+        self._preview_edicao.setMinimumSize(240, 180)
+        self._preview_edicao.setStyleSheet(
+            f"background: {tema.cor('editor.fundo', '#0a0a0a')};"
+            f"border: 1px solid {tema.cor('interface.borda', '#222')};"
+        )
+        self._scroll_preview = QScrollArea()
+        self._scroll_preview.setWidgetResizable(True)
+        self._scroll_preview.setAlignment(Qt.AlignCenter)
+        self._scroll_preview.setWidget(self._preview_edicao)
+        layout.addWidget(self._scroll_preview, 1)
+
+        texto_box = QGroupBox("Texto sobre a imagem")
+        texto_form = QFormLayout(texto_box)
+        self._texto_edicao = QLineEdit()
+        self._texto_edicao.setPlaceholderText("Digite o texto")
+        self._posicao_texto = QComboBox()
+        self._posicao_texto.addItems(["Topo", "Centro", "Rodapé"])
+        self._alinhamento_texto = QComboBox()
+        self._alinhamento_texto.addItems(["Esquerda", "Centro", "Direita"])
+        self._fonte_texto = QFontComboBox()
+        self._tamanho_texto = QSpinBox()
+        self._tamanho_texto.setRange(8, 200)
+        self._tamanho_texto.setValue(32)
+        self._btn_cor_texto = QPushButton("Cor do texto")
+        self._btn_cor_texto.clicked.connect(self._escolher_cor_texto)
+        texto_form.addRow("Texto:", self._texto_edicao)
+        texto_form.addRow("Posição:", self._posicao_texto)
+        texto_form.addRow("Alinhamento:", self._alinhamento_texto)
+        texto_form.addRow("Fonte:", self._fonte_texto)
+        texto_form.addRow("Tamanho:", self._tamanho_texto)
+        texto_form.addRow("", self._btn_cor_texto)
+        btn_aplicar_texto = QPushButton("Aplicar texto")
+        btn_aplicar_texto.clicked.connect(self._aplicar_texto_edicao)
+        texto_form.addRow("", btn_aplicar_texto)
+        layout.addWidget(texto_box)
+
+        recorte_box = QGroupBox("Recortar (pixels removidos das bordas)")
+        recorte_form = QFormLayout(recorte_box)
+        self._ed_crop_esq = QSpinBox()
+        self._ed_crop_top = QSpinBox()
+        self._ed_crop_dir = QSpinBox()
+        self._ed_crop_bot = QSpinBox()
+        for campo in (
+            self._ed_crop_esq,
+            self._ed_crop_top,
+            self._ed_crop_dir,
+            self._ed_crop_bot,
+        ):
+            campo.setRange(0, 99999)
+        recorte_form.addRow("Esquerda:", self._ed_crop_esq)
+        recorte_form.addRow("Topo:", self._ed_crop_top)
+        recorte_form.addRow("Direita:", self._ed_crop_dir)
+        recorte_form.addRow("Rodapé:", self._ed_crop_bot)
+        btn_recortar = QPushButton("Aplicar recorte")
+        btn_recortar.clicked.connect(self._aplicar_recorte_edicao)
+        recorte_form.addRow("", btn_recortar)
+        layout.addWidget(recorte_box)
+
+        acoes = QHBoxLayout()
+        for rotulo, slot in (
+            ("Desfazer", self._desfazer_edicao),
+            ("Refazer", self._refazer_edicao),
+            ("Girar 90°", self._girar_edicao),
+            ("Salvar como...", self._salvar_edicao_como),
+            ("Imprimir...", self._imprimir_edicao),
+        ):
+            botao = QPushButton(rotulo)
+            botao.setCursor(Qt.PointingHandCursor)
+            botao.clicked.connect(slot)
+            acoes.addWidget(botao)
+        layout.addLayout(acoes)
+        self._lbl_edicao_status = QLabel("")
+        self._lbl_edicao_status.setWordWrap(True)
+        layout.addWidget(self._lbl_edicao_status)
+        return pagina
+
     def _mostrar_ajuda(self):
         t  = tema_global()
         bg = t.cor("editor.fundo", "#0a0a0a")
@@ -600,6 +716,224 @@ class ControlesImagem(QWidget):
             self._spin_alt.blockSignals(True)
             self._spin_alt.setValue(nova_alt)
             self._spin_alt.blockSignals(False)
+
+    def _atualizar_preview_edicao(self):
+        imagem = self._imagem_edicao
+        if imagem is None or imagem.isNull():
+            return
+        area = self._scroll_preview.viewport().size()
+        limite = area.boundedTo(imagem.size())
+        if limite.width() <= 0 or limite.height() <= 0:
+            limite = imagem.size().boundedTo(imagem.size())
+        visual = imagem.scaled(
+            limite,
+            Qt.KeepAspectRatio,
+            Qt.SmoothTransformation,
+        )
+        self._preview_edicao.setPixmap(visual)
+        self._preview_edicao.setFixedSize(visual.size())
+
+    def _guardar_undo_edicao(self):
+        if self._imagem_edicao is None:
+            return
+        self._undo_edicao.append(self._imagem_edicao.copy())
+        if len(self._undo_edicao) > 50:
+            del self._undo_edicao[0]
+        self._redo_edicao.clear()
+
+    def _escolher_cor_texto(self):
+        cor = QColorDialog.getColor(self._cor_texto, self, "Cor do texto")
+        if cor.isValid():
+            self._cor_texto = cor
+            self._btn_cor_texto.setStyleSheet(
+                f"color: {cor.name()}; border: 1px solid {cor.name()};"
+            )
+
+    def _aplicar_texto_edicao(self):
+        if self._imagem_edicao is None or self._imagem_edicao.isNull():
+            QMessageBox.warning(self, "Editar imagem", "Nenhuma imagem está aberta.")
+            return
+        texto = self._texto_edicao.text().strip()
+        if not texto:
+            QMessageBox.warning(self, "Editar imagem", "Digite o texto a inserir.")
+            return
+
+        self._guardar_undo_edicao()
+        imagem = self._imagem_edicao.copy()
+        painter = QPainter(imagem)
+        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+        fonte = self._fonte_texto.currentFont()
+        fonte.setPixelSize(self._tamanho_texto.value())
+        painter.setFont(fonte)
+        painter.setPen(self._cor_texto)
+
+        margem = max(12, min(imagem.width(), imagem.height()) // 30)
+        altura = max(
+            painter.fontMetrics().height() + margem * 2,
+            self._tamanho_texto.value() + margem * 2,
+        )
+        posicoes = {
+            "Topo": margem,
+            "Centro": max(0, (imagem.height() - altura) // 2),
+            "Rodapé": max(0, imagem.height() - altura - margem),
+        }
+        alinhamentos = {
+            "Esquerda": Qt.AlignmentFlag.AlignLeft,
+            "Centro": Qt.AlignmentFlag.AlignHCenter,
+            "Direita": Qt.AlignmentFlag.AlignRight,
+        }
+        retangulo = imagem.rect().adjusted(
+            margem,
+            posicoes[self._posicao_texto.currentText()],
+            -margem,
+            0,
+        )
+        retangulo.setHeight(altura)
+        painter.drawText(
+            retangulo,
+            alinhamentos[self._alinhamento_texto.currentText()]
+            | Qt.AlignmentFlag.AlignVCenter,
+            texto,
+        )
+        painter.end()
+        self._imagem_edicao = imagem
+        self._atualizar_preview_edicao()
+        self._lbl_edicao_status.setText("Texto aplicado à prévia.")
+
+    def _aplicar_recorte_edicao(self):
+        imagem = self._imagem_edicao
+        if imagem is None or imagem.isNull():
+            QMessageBox.warning(self, "Editar imagem", "Nenhuma imagem está aberta.")
+            return
+        esquerda = self._ed_crop_esq.value()
+        topo = self._ed_crop_top.value()
+        largura = imagem.width() - esquerda - self._ed_crop_dir.value()
+        altura = imagem.height() - topo - self._ed_crop_bot.value()
+        if largura <= 0 or altura <= 0:
+            QMessageBox.warning(
+                self,
+                "Recorte inválido",
+                "Os valores precisam deixar uma área positiva da imagem.",
+            )
+            return
+        self._guardar_undo_edicao()
+        self._imagem_edicao = imagem.copy(
+            esquerda,
+            topo,
+            largura,
+            altura,
+        )
+        self._atualizar_preview_edicao()
+        self._lbl_edicao_status.setText(
+            f"Prévia recortada: {largura} × {altura} px."
+        )
+
+    def _girar_edicao(self):
+        if self._imagem_edicao is None or self._imagem_edicao.isNull():
+            QMessageBox.warning(self, "Editar imagem", "Nenhuma imagem está aberta.")
+            return
+        self._guardar_undo_edicao()
+        self._imagem_edicao = self._imagem_edicao.transformed(
+            QTransform().rotate(90),
+            Qt.TransformationMode.SmoothTransformation,
+        )
+        self._atualizar_preview_edicao()
+        self._lbl_edicao_status.setText("Imagem girada 90° na prévia.")
+
+    def _desfazer_edicao(self):
+        if not self._undo_edicao:
+            return
+        self._redo_edicao.append(self._imagem_edicao.copy())
+        self._imagem_edicao = self._undo_edicao.pop()
+        self._atualizar_preview_edicao()
+        self._lbl_edicao_status.setText("Última edição desfeita.")
+
+    def _refazer_edicao(self):
+        if not self._redo_edicao:
+            return
+        self._undo_edicao.append(self._imagem_edicao.copy())
+        self._imagem_edicao = self._redo_edicao.pop()
+        self._atualizar_preview_edicao()
+        self._lbl_edicao_status.setText("Edição refeita.")
+
+    def _salvar_edicao_como(self):
+        if self._imagem_edicao is None or self._imagem_edicao.isNull():
+            QMessageBox.warning(self, "Salvar imagem", "Nenhuma imagem está aberta.")
+            return
+        base, ext = os.path.splitext(self.caminho)
+        sugestao = f"{base}_editada{ext or '.png'}"
+        destino, filtro = QFileDialog.getSaveFileName(
+            self,
+            "Salvar imagem editada",
+            sugestao,
+            "PNG (*.png);;JPEG (*.jpg *.jpeg);;BMP (*.bmp);;WebP (*.webp)",
+        )
+        if not destino:
+            return
+        if os.path.abspath(destino) == os.path.abspath(self.caminho):
+            QMessageBox.warning(
+                self,
+                "Imagem original preservada",
+                "O editor salva uma cópia para proteger o arquivo original. "
+                "Escolha outro nome ou caminho.",
+            )
+            return
+        extensao = os.path.splitext(destino)[1].lower()
+        if not extensao:
+            extensoes_filtro = {
+                "PNG (*.png)": ".png",
+                "JPEG (*.jpg *.jpeg)": ".jpg",
+                "BMP (*.bmp)": ".bmp",
+                "WebP (*.webp)": ".webp",
+            }
+            destino += extensoes_filtro.get(filtro, ".png")
+        if not self._imagem_edicao.save(destino):
+            QMessageBox.critical(
+                self,
+                "Falha ao salvar",
+                f"Não foi possível gravar a imagem em:\n{destino}",
+            )
+            return
+        self._lbl_edicao_status.setText(f"Salvo como: {destino}")
+        log.ok("visualizador_imagem.py", "_salvar_edicao_como", destino)
+
+    def _imprimir_edicao(self):
+        if self._imagem_edicao is None or self._imagem_edicao.isNull():
+            QMessageBox.warning(self, "Imprimir imagem", "Nenhuma imagem está aberta.")
+            return
+        try:
+            from PySide6.QtPrintSupport import QPrintDialog, QPrinter
+        except ImportError as exc:
+            QMessageBox.critical(
+                self,
+                "Impressão indisponível",
+                f"O suporte de impressão Qt não está disponível:\n{exc}",
+            )
+            return
+        impressora = QPrinter(QPrinter.PrinterMode.HighResolution)
+        dialogo = QPrintDialog(impressora, self)
+        if dialogo.exec() != QDialog.DialogCode.Accepted:
+            return
+        painter = QPainter()
+        if not painter.begin(impressora):
+            QMessageBox.critical(self, "Imprimir imagem", "Não foi possível iniciar a impressão.")
+            return
+        pagina = painter.viewport()
+        imagem = self._imagem_edicao.scaled(
+            pagina.size(),
+            Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        )
+        x = pagina.x() + (pagina.width() - imagem.width()) // 2
+        y = pagina.y() + (pagina.height() - imagem.height()) // 2
+        painter.drawPixmap(x, y, imagem)
+        painter.end()
+        self._lbl_edicao_status.setText("Imagem enviada para impressão.")
+
+    def resizeEvent(self, evento):
+        super().resizeEvent(evento)
+        if self._imagem_edicao is not None:
+            self._atualizar_preview_edicao()
 
     # ── Helpers internos ──────────────────────────────────────────────────────
 

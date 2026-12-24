@@ -1,3 +1,4 @@
+# 📁 _NUCLEO_/APP/window_registry.py
 """Retém MainWindows ativas e coordena o encerramento do QApplication."""
 
 from __future__ import annotations

@@ -1,3 +1,4 @@
+# 📁 _NUCLEO_/APP/motor_loader.py
 """Catálogo, perfis e carregamento controlado dos motores da hen IDE."""
 
 from __future__ import annotations
@@ -30,6 +31,11 @@ _ALIAS_CAPACIDADES = {
     "buscas": "BUSCAS",
     "terminais": "TERMINAIS",
 }
+_ALIAS_MOTORES = {"EXECUTAVEL": "DISTRIBUIR"}
+
+
+def _normalizar_nome_motor(nome: str) -> str:
+    return _ALIAS_MOTORES.get(str(nome), str(nome))
 
 
 @dataclass(frozen=True)
@@ -82,13 +88,13 @@ CATALOGO_MOTORES: dict[str, MotorSpec] = {
         nome_exibicao="Ambiente Python",
         descricao="Seleciona interpretadores e gerencia a venv do projeto.",
     ),
-    "EXECUTAVEL": MotorSpec(
-        "_MOTORES_.EXECUTAVEL",
-        "_MOTORES_.EXECUTAVEL.executavel_explorer",
+    "DISTRIBUIR": MotorSpec(
+        "_MOTORES_.DISTRIBUIR",
+        "_MOTORES_.DISTRIBUIR.executavel_explorer",
         "ExecutavelExplorer",
         dependencias=("TERMINAIS",),
-        nome_exibicao="Executável",
-        descricao="Configura e cria builds executáveis do projeto.",
+        nome_exibicao="Distribuição",
+        descricao="Gera o executável desktop e organiza os fluxos de distribuição.",
     ),
     "VENV_HEN": MotorSpec(
         "_MOTORES_._VENV_HEN_",
@@ -135,7 +141,7 @@ MOTORES_DIAGNOSTICO = (
     ("GIT", "GITS"),
     ("BUSCA", "BUSCAS"),
     ("AMBIENTE_python", "AMBIENTE_python"),
-    ("EXECUTAVEL", "EXECUTAVEL"),
+    ("DISTRIBUIR", "DISTRIBUIR"),
     ("VENV_COMPARTILHADA", "VENV_HEN"),
     ("INTELIGENCIA_ARTIFICIAL", "INTELIGENCIA_ARTIFICIAL"),
     ("SAC", "SAC"),
@@ -167,7 +173,7 @@ def normalizar_selecao_motores(
     catalogo = set(CATALOGO_MOTORES)
     if not isinstance(salvos, (list, tuple, set, frozenset)):
         return catalogo, set()
-    selecionados = {str(nome) for nome in salvos}
+    selecionados = {_normalizar_nome_motor(nome) for nome in salvos}
     selecionados.discard("FILE_TREE")
     return selecionados & catalogo, selecionados - catalogo
 
@@ -176,7 +182,7 @@ def dependencias_faltantes(
     motores_ativos: Iterable[str],
 ) -> dict[str, tuple[str, ...]]:
     """Lista dependências obrigatórias desligadas sem alterar a seleção."""
-    ativos = set(motores_ativos)
+    ativos = {_normalizar_nome_motor(nome) for nome in motores_ativos}
     desconhecidos = ativos - set(CATALOGO_MOTORES)
     if desconhecidos:
         raise ValueError(f"Motores desconhecidos: {', '.join(sorted(desconhecidos))}.")
@@ -204,6 +210,8 @@ def _ler_configuracao(caminho: str | os.PathLike | None = None) -> dict[str, Any
             raise ValueError(f"O perfil {nome!r} precisa ser um objeto de motores.")
         # Perfis antigos incluíam FILE_TREE, agora parte permanente do núcleo.
         valores.pop("FILE_TREE", None)
+        if "EXECUTAVEL" in valores:
+            valores.setdefault("DISTRIBUIR", valores.pop("EXECUTAVEL"))
         valores.setdefault("TRADUTOR", True)
         desconhecidos = set(valores) - set(CATALOGO_MOTORES)
         if desconhecidos:
@@ -280,7 +288,9 @@ class MotorLoader:
                 for nome in CATALOGO_MOTORES
             }
         else:
-            selecionados = set(motores_ativos)
+            selecionados = {
+                _normalizar_nome_motor(nome) for nome in motores_ativos
+            }
             selecionados.discard("FILE_TREE")
             desconhecidos = selecionados - set(CATALOGO_MOTORES)
             if desconhecidos:
@@ -328,12 +338,18 @@ class MotorLoader:
         return bloqueios
 
     def motor_ativo(self, nome: str) -> bool:
-        self._validar_nome(nome)
+        nome = self._validar_nome(nome)
         return self._ativos[nome] and nome not in self._bloqueios
+
+    def aplicar_selecao_tradutor(self) -> None:
+        """Aplica ao tradutor o estado selecionado para esta sessão."""
+        from _MOTORES_.TRADUTOR import definir_traducao_ativa
+
+        definir_traducao_ativa(self.motor_ativo("TRADUTOR"))
 
     def capacidade_disponivel(self, motor: str, capacidade: str) -> bool:
         """Consulta uma integração opcional sem torná-la dependência obrigatória."""
-        self._validar_nome(motor)
+        motor = self._validar_nome(motor)
         if capacidade not in CATALOGO_MOTORES[motor].capacidades_opcionais:
             raise KeyError(
                 f"{capacidade!r} não é uma capacidade opcional catalogada para {motor!r}."
@@ -344,14 +360,14 @@ class MotorLoader:
         return self.motor_ativo(motor_capacidade)
 
     def estado(self, nome: str) -> MotorEstado:
-        self._validar_nome(nome)
+        nome = self._validar_nome(nome)
         return self._estados[nome]
 
     def estados(self) -> dict[str, MotorEstado]:
         return dict(self._estados)
 
     def motivo_estado(self, nome: str) -> str | None:
-        self._validar_nome(nome)
+        nome = self._validar_nome(nome)
         return self._motivos_estado.get(nome)
 
     def resumo_diagnostico(self) -> tuple[tuple[str, str], ...]:
@@ -379,9 +395,11 @@ class MotorLoader:
     def dependencias_invalidas(self) -> dict[str, tuple[str, ...]]:
         return dict(self._bloqueios)
 
-    def _validar_nome(self, nome: str) -> None:
+    def _validar_nome(self, nome: str) -> str:
+        nome = _normalizar_nome_motor(nome)
         if nome not in CATALOGO_MOTORES:
             raise KeyError(f"Motor desconhecido: {nome!r}.")
+        return nome
 
     def _ceder_eventos(self) -> None:
         """Permite que a UI repinte entre importações, sem tornar Qt obrigatório."""
@@ -402,7 +420,7 @@ class MotorLoader:
             _LOGGER.exception("Falha ao reportar progresso do motor %s.", nome)
 
     def carregar_modulo(self, nome: str, submodulo: str | None = None):
-        self._validar_nome(nome)
+        nome = self._validar_nome(nome)
         if not self._ativos[nome]:
             self._estados[nome] = MotorEstado.DESATIVADO
             raise MotorDesativado(nome, f"desativado no perfil {self.perfil!r}.")
@@ -474,6 +492,7 @@ class MotorLoader:
         return modulo
 
     def carregar_motor(self, nome: str):
+        nome = self._validar_nome(nome)
         spec = CATALOGO_MOTORES[nome]
         modulo = self.carregar_modulo(nome)
         if spec.simbolo is None:
@@ -493,18 +512,18 @@ class MotorLoader:
             ) from exc
 
     def marcar_ativo(self, nome: str) -> None:
-        self._validar_nome(nome)
+        nome = self._validar_nome(nome)
         self._estados[nome] = MotorEstado.ATIVO
         self._motivos_estado.pop(nome, None)
 
     def marcar_falhou(self, nome: str, motivo: str | None = None) -> None:
-        self._validar_nome(nome)
+        nome = self._validar_nome(nome)
         self._estados[nome] = MotorEstado.FALHOU
         if motivo:
             self._motivos_estado[nome] = str(motivo)
 
     def marcar_encerrado(self, nome: str) -> None:
-        self._validar_nome(nome)
+        nome = self._validar_nome(nome)
         self._estados[nome] = MotorEstado.ENCERRADO
 
 

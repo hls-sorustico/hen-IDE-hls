@@ -1,4 +1,4 @@
-# 📁 _MOTORES_.EDITORES/Funcionalidades/find_in_files.py
+# 📁 _MOTORES_/EDITORES/Funcionalidades/find_in_files.py
 # -*- coding: utf-8 -*-
 """
 Find in Files — pesquisa texto em todos os arquivos do projeto.

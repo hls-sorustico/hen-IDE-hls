@@ -1,4 +1,4 @@
-# 📁 _MOTORES_.TERMINAIS/terminal_powershell.py
+# 📁 _MOTORES_/TERMINAIS/powershell/_shared.py
 """
 _MOTORES_.TERMINAIS/terminal_powershell.py
 Terminal PowerShell com cores ANSI reais.
@@ -24,7 +24,10 @@ _RE_TRACEBACK = re.compile(r'(?:File|Arquivo) "(.+?)", (?:line|linha) (\d+)')
 _RE_URL       = re.compile(r'https?://[^\s)"\'>]+')
 _RE_CAMINHO   = re.compile(r'[A-Za-z]:[/\\][^\s"\'<>|*?\r\n]+')
 # Detecta URLs de servidor local: http://127.0.0.1:PORT ou http://localhost:PORT
-_RE_SERVIDOR  = re.compile(r'http://(?:127\.0\.0\.1|localhost|0\.0\.0\.0):(\d+)', re.IGNORECASE)
+_RE_SERVIDOR  = re.compile(
+    r'https?://(?:127\.0\.0\.1|localhost|0\.0\.0\.0):(\d+)',
+    re.IGNORECASE,
+)
 
 # ── Helpers de cor ────────────────────────────────────────────────────────────
 

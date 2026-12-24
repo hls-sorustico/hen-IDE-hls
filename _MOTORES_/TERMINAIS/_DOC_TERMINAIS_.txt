@@ -1,8 +1,8 @@
-# 📁 _MOTORES_.TERMINAIS/_DOC_MOTORES_/terminal.txt
+# 📁 _MOTORES_/TERMINAIS/_DOC_TERMINAIS_.txt
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 hen IDE — Módulo _MOTORES_.TERMINAIS
-Última atualização: 2026-10-19 (integração do build de executáveis na aba inferior)
+Última atualização: 2026-12-18 (imports do AbaLogPip)
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 # OBJETIVO
@@ -76,6 +76,8 @@ EXPLORERS DE CONFIGURAÇÃO:
     tamanho (pt), SpinBox de inteiros (com limites e sufixo),
     QCheckBox de booleanos, QLineEdit para strings.
     Botões: Salvar + Recarregar. Hot-reload automático ao salvar.
+    Watcher e timers são filhos do painel; avisos e reset de salvamento
+    usam timers canceláveis, sem singleShot capturando QLabel destruído.
     Rota: Ctrl+5 → editor abre configurar.json → explorer no terminal.
 
   _MOTORES_.TERMINAIS/atalho_explorer.py
@@ -93,18 +95,10 @@ EXPLORERS DE CONFIGURAÇÃO:
     Botão Salvar grava autocomplete.json.
     Rota: Ctrl+6 → editor abre autocomplete.json → explorer no terminal.
 
-  _MOTORES_.TERMINAIS/nucleo_explorer.py
-    NucleoExplorer(QWidget) — painel visual para nucleo.json.
-    7 seções com controles adaptados por tipo:
-      formatador  — listas editáveis (pastas/arquivos/prefixos/stdlib)
-      diagnóstico — SpinBoxes de limites + checkboxes de alertas
-      índice      — listas opcionais
-      ambiente    — campo de texto para pasta_venv
-      ia          — ComboBox de provedor (ollama / rede)
-      documentador— QPlainTextEdit para system_prompt
-      exportar    — 4 checkboxes (readme/arquitetura/docs/push)
-    Chaves com prefixo _ são exibidas como dica e não editadas.
-    Rota: Ctrl+7 → editor abre nucleo.json → explorer no terminal.
+  sac.json
+    Configurações globais do SAC, abertas no editor com Ctrl+7.
+    Usa o JsonExplorer genérico; os controles visuais ficam na aba
+    SAC > Configurações, incluindo as opções do botão Atualizar cabeçalhos.
 
   _MOTORES_.TERMINAIS/prompt_nucleo_explorer.py                       [NOVO — Sessão 28]
     PromptNucleoExplorer(QWidget) — editor visual para nucleo_prompts.json.
@@ -121,7 +115,7 @@ EXPLORERS DE CONFIGURAÇÃO:
     _coletar_dados(): mescla valores editados com o JSON original (preserva
       chaves _ e outras seções não exibidas).
     QFileSystemWatcher: hot-reload bidirecional com debounce de 700ms;
-      _salvando flag evita loop (igual ao padrão NucleoExplorer).
+      _salvando flag evita loop.
     Zero hex hardcoded — tudo via tema_global().
 
 ── Execução de linguagens não-Python (Mult_Terminais/) ────────────
@@ -170,7 +164,7 @@ EXPLORERS DE CONFIGURAÇÃO:
     _DOC_SESSAO_DEPURADOR.txt — log histórico das sessões de debug
     PT_depurador_debug.txt    — documento de trabalho (formato engenheiro)
 
-── Painel de tarefas (F2-F10) ─────────────────────────────────────
+── Painel de tarefas (atalhos configuráveis) ──────────────────────
 
   _MOTORES_.TERMINAIS/Tarefas/                                         [PASTA]
     Pacote da UI de tarefas. A lógica de execução/persistência
@@ -179,44 +173,48 @@ EXPLORERS DE CONFIGURAÇÃO:
 
     __init__.py            — exporta TarefasExplorer
     tarefas_explorer.py    — TarefasExplorer(QWidget) + _CardTarefa
+      Atalhos editáveis por QKeySequence; F2–F10 são apenas opções
+      iniciais. Tarefas não têm limite vinculado à quantidade de F-keys.
     _DOC_TAREFAS_.txt       — documentação detalhada do sub-módulo
     _STATUS_TAREFAS_.txt    — status e histórico de sessões
 
-── ExecutavelExplorer ─────────────────────────────────────────────
+── Explorers de Executável e Release ──────────────────────────────
 
-  _MOTORES_.TERMINAIS/executavel_explorer.py
-    ExecutavelExplorer(QWidget) — editor tipado bidirecional do executavel.json.
-    Abre automaticamente via _ao_trocar_aba_editor_json() ao abrir executavel.json
-    no editor (Ctrl+9 / botões do PainelExecutavel).
-    Layout 3 painéis: QSplitter vertical (conteúdo [400px] + terminal build [150px])
-    + QSplitter horizontal interno (coluna esquerda [200px] + formulário [500px]).
-    Coluna esquerda: _txt_requirements (deps lidas de requirements.txt) +
-    _txt_arvore (lida de arvore.txt) — ambos em .hen/executavel/.
-    _ler_gitignore(raiz): parseia .gitignore e retorna set[str] de padrões simples.
-    _auto_detectar(): gera árvore, pip freeze e análise local; grava os campos
-    detectados em .hen/executavel/executavel.json.
-    _recarregar_se_necessario(): padrão dos outros Explorers (mtime).
+  Os editores pertencem ao motor _MOTORES_.DISTRIBUIR:
+    executavel_explorer.py — editor exclusivo do build local.
+    release_explorer.py    — editor exclusivo do Release GitHub.
 
-    _iniciar_release() / _ao_release_concluido() — release pelo GitHub Actions:
-      1. Gera .github/workflows/release-executavel.yml e um build_ci.py
-         autônomo dentro de .hen/executavel/ do projeto do usuário.
-      2. Inclui workflow, requirements.txt e configuração usando git add -f,
-         sem adicionar arquivos não relacionados que já estejam staged.
-      3. Usa config_github() e GerenciadorGit.executar_autenticado(); a
-         credencial fica no helper temporário, não na URL ou nos argumentos.
-      4. Recusa tag remota já publicada e tag local em outro commit; não usa
-         tag -f nem force-push. Falha entre push de branch/tag pode ser retomada
-         somente quando a tag local aponta para o HEAD atual e os arquivos estão iguais.
-      5. GitHub Actions instala requirements.txt, roda PyInstaller no Windows,
-         empacota onedir em ZIP e publica o artefato com contents: write.
-
-    Build local:
-      1. Usa a .venv do projeto ativo, instala PyInstaller nela e não depende
-         de conta ou conexão GitHub.
-      2. GerarSpecThread cria spec/version resource; ProcessoThread executa
-         PyInstaller sem abrir console auxiliar.
+  As classes dos painéis inferiores que os abrem ficam neste pacote:
+    painel_executavel.py   — painel inferior para build local.
+    painel_release.py      — painel inferior para publicação.
+    painel_config_base.py  — controles compartilhados entre os painéis.
+    painel_dist.py         — contêiner das subtabs de distribuição.
+    painel_apk.py          — placeholder para a futura geração Android.
+    _DOC_PAINEL_DIST_.txt  — estrutura e responsabilidades do contêiner Dist.
+    _DOC_PAINEL_EXECUTAVEL_.txt — fluxo e responsabilidades do painel local.
+    _DOC_PAINEL_APK_.txt   — requisitos e decisões para a implementação Android.
+  Elas são carregadas junto com o motor DISTRIBUIR, que depende de TERMINAIS.
+  A documentação geral do motor está em
+  `_MOTORES_/DISTRIBUIR/_DOC_DISTRIBUIR_.txt`.
+  A abertura de .hen/executavel/executavel.json ou
+  .hen/release/release.json no editor também encaminha para o Explorer do modo
+  correspondente.
 
 ── Explorer de código genérico ────────────────────────────────────
+
+── Visualizador e edição de imagens ───────────────────────────────
+
+  _MOTORES_.TERMINAIS/visualizador_imagem.py
+    VisualizadorImagem — visualização central com zoom.
+    ControlesImagem — painel inferior organizado em abas:
+      Ferramentas — conversões e utilitários preexistentes.
+      Editar imagem — texto livre no topo/centro/rodapé, família/tamanho/cor/
+      alinhamento, recorte por bordas com prévia, rotação de 90°, desfazer/
+      refazer, imprimir pelo diálogo do sistema e Salvar como.
+    A edição mantém uma cópia em memória e não sobrescreve a imagem original.
+    Não requer Pillow para texto, recorte, rotação, impressão ou salvamento;
+    esses recursos usam Qt. Conversões que já dependiam do Pillow continuam
+    usando o runtime compartilhado da IDE.
 
   _MOTORES_.TERMINAIS/json_explorer.py
     JsonExplorer(QWidget) — aba { } JSON para output do terminal Run.
@@ -233,8 +231,45 @@ EXPLORERS DE CONFIGURAÇÃO:
 
 ── Terminais de execução ──────────────────────────────────────────
 
+  Diagnóstico isolado:
+    tests/terminal_diagnostic.py abre os widgets reais PowerShell/PTY,
+    Run/QProcess e, opcionalmente, tarefas carregadas de JSON, sem iniciar
+    a MainWindow da IDE. O botão "Executar probe interativo" dispara um
+    processo que produz stdout enquanto aguarda respostas.
+    A implementação do registrador fica em COMPARTILHADO_/terminal_diagnostics.py;
+    COMPARTILHADO_ registra um alias compatível para o import legado, sem
+    carregar o motor TERMINAIS nem inserir caminhos manualmente em sys.path.
+    No Windows, a partir da raiz do repositório, rode no PowerShell com o
+    mesmo interpretador que inicia a IDE:
+      & "C:\\caminho\\do\\python.exe" .\\tests\\terminal_diagnostic.py --diagnostics
+    Para conferir esse caminho, rode:
+      python -c "import sys; print(sys.executable)"
+    --diagnostics habilita JSONL local com eventos de tecla, envio/recepção
+    no PTY, estado do documento/cursor e despacho de tarefas. Os registros
+    podem conter comandos e texto digitados; não habilitar ao digitar dados
+    sensíveis e apagar o arquivo após o diagnóstico.
+    Os rastros adicionais do terminal ficam desligados por padrão. Para
+    ativá-los temporariamente durante uma investigação, use
+    HEN_TERMINAL_DIAGNOSTICS=1: os metadados TERMINAL_TRACE vão para hen.log,
+    e o arquivo PASTA_LOGS/hen_terminal_ansi.jsonl guarda controles ANSI em
+    hexadecimal, sem texto digitado ou saída. HEN_TERMINAL_ANSI_TRACE=1
+    habilita somente o rastro ANSI no diretório de logs; também pode receber
+    um caminho de arquivo específico.
+    O modo HEN_TERMINAL_DIAGNOSTICS pode registrar texto/comandos no JSONL de
+    diagnóstico; não o habilite ao digitar dados sensíveis. Os rastros
+    adicionais não mantêm histórico em memória: cada registro é gravado
+    imediatamente. O hen.log é reiniciado conforme a política normal de logs
+    no início de uma sessão; o arquivo ANSI é reiniciado ao ativar o rastro
+    pela primeira vez em cada processo.
+    Os testes PowerShell reais em tests/test_terminal_live_integration.py
+    exigem Windows, PowerShell, PySide6 e WinPTY; habilitar com
+    HEN_TERMINAL_LIVE_TESTS=1. Eles não aceitam fallback QProcess como
+    substituto do WinPTY.
+
   _MOTORES_.TERMINAIS/terminal_run.py
     RunOutputWidget — terminal de execução do código do usuário.
+    Se stdout/stderr chega durante a edição de uma resposta, a entrada
+    ainda não enviada e a posição do cursor são preservadas após a saída.
     Atributo: _arquivo_exec (str) — caminho passado a executar_python();
       salvo em executar_python(); lido pelo main_window ao enviar para IA.
     Signal: explorar_json_solicitado = Signal(str)
@@ -257,10 +292,28 @@ EXPLORERS DE CONFIGURAÇÃO:
     PowerShellTerminalWidget — terminal PowerShell interativo.
     Atributo: _ultimo_comando (str) — último comando confirmado com Enter.
     Atributo: project_path (str) — diretório do projeto ativo.
+    Ao encerrar a sessão, callbacks adiados são cancelados, sinais do
+    QProcess são desconectados e o processo é terminado/morto e aguardado
+    antes de o widget ser destruído.
+    Callbacks adiados usam timers filhos da sessão e são cancelados no
+    encerramento. No WinPTY, a thread leitora termina a leitura antes de o
+    handle nativo ser fechado; se exceder a espera, o fechamento é adiado
+    para a saída da thread. O parser de saída trata Backspace/DEL como
+    movimento de cursor para suportar redesenhos do PSReadLine.
+    Quando um projeto é informado ao criar o terminal, o processo do shell
+    também recebe esse diretório como cwd inicial. A primeira aba e Ctrl+T
+    usam o mesmo widget, host e configuração de sessão.
+    Não inserir banners diretamente no documento enquanto o shell está ativo:
+    isso desloca o cursor de renderização da posição mantida pelo PSReadLine.
+    Em TTY, Ctrl+V e Shift+Insert encaminham o clipboard ao PTY como entrada
+    do shell; o documento não faz eco local concorrente com o PSReadLine.
     Método: set_project_path(path) — usa a .venv do projeto quando existe e
       acrescenta pacotes compartilhados compatíveis como fallback de importação.
       Sem .venv, o shell conserva o PATH da sessão; isso não altera a regra de
       que Run/Depurar exigem a .venv do projeto.
+    O texto e o link do cabeçalho inicial do PowerShell são configurados pelas
+    constantes TEXTO_CABECALHO_TERMINAL e LINK_CABECALHO_TERMINAL em
+    CONFIGURA_/__init__.py.
 
     Autocomplete básico [Sessão 23]:
       _listar_arquivos_cwd(): Tab cicla arquivos/pastas do cwd; detecta
@@ -451,7 +504,7 @@ SINCRONIZAÇÃO DE BREAKPOINTS EM TEMPO REAL:
 
   CONFIGURA_/__init__.py
     ARQUIVO_TEMA, ARQUIVO_CONFIG, ARQUIVO_ATALHOS,
-    ARQUIVO_NUCLEO, ARQUIVO_AUTOCOMPLETE — caminhos dos JSONs
+    ARQUIVO_SAC_CONFIG, ARQUIVO_AUTOCOMPLETE — caminhos dos JSONs
     ATALHO_* — constantes de atalho usadas no menu Configurações
     (desde 2026-07-15; antes ficavam misturadas no menu Projeto, apesar
     de serem ajustes da IDE e não do projeto aberto)
@@ -502,7 +555,7 @@ Mapeamento JSON → Explorer → Atalho:
   atalhos.json        → AtalhoExplorer         → Ctrl+4
   configurar.json     → ConfigurarExplorer     → Ctrl+5
   autocomplete.json   → AutocompleteExplorer   → Ctrl+6
-  nucleo.json         → NucleoExplorer         → Ctrl+7
+  sac.json            → JsonExplorer genérico  → Ctrl+7
   executavel.json     → ExecutavelExplorer     → Ctrl+9 (via abrir_executavel_config)
   nucleo_prompts.json → PromptNucleoExplorer   → Ctrl+0 (abertura direta, sem JSON no editor)
 
@@ -522,3 +575,8 @@ debugpy — modo de operação:
 
 Variáveis filtradas no depurador:
   Nomes com prefixo __ ou @py_ são excluídos (internas do Python/debugpy).
+
+
+  - 2026-12-18: aba_log_pip.py importa FONTE_MONO, COR_CINZA_TEXTO,
+    COR_SINTAXE_VARIAVEL_ESPECIAL e tema_global; antes faltavam e a aba de log
+    do pip falhava com NameError ao abrir.

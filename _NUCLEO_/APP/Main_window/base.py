@@ -1,4 +1,4 @@
-# _NUCLEO_.APP/main_window/base.py
+# 📁 _NUCLEO_/APP/Main_window/base.py
 
 """MainWindowBase — construção da janela, UI raiz e eventos de janela.
 
@@ -49,7 +49,6 @@ from PySide6.QtWidgets import (
     QProgressBar,
 
     QDockWidget,
-
 )
 
 from _NUCLEO_.APP.navegador_abas import NavegadorAbas
@@ -69,6 +68,7 @@ from _NUCLEO_.APP.intelligence_host_adapter import (
 from _NUCLEO_.APP.painel_abas_inferiores import PainelAbasInferiores
 from _NUCLEO_.APP.painel_git_indisponivel import PainelGitIndisponivel
 from _NUCLEO_.APP.painel_motor_indisponivel import PainelMotorIndisponivel
+from _NUCLEO_.APP.editor_empty_state import EditorArea, EditorEmptyState
 from _NUCLEO_.contratos import (
     CapabilityUnavailable,
     MotorFalhou,
@@ -238,6 +238,7 @@ class MainWindowBase(QMainWindow):
         self._config = config_global()
 
         self._config.carregar()
+        self._motor_loader.aplicar_selecao_tradutor()
 
         self._registro_menu_atalhos = RegistroAtalhosMenu()
         self._reportar_progresso("Construindo interface principal...")
@@ -261,6 +262,7 @@ class MainWindowBase(QMainWindow):
         self._registro_menu_atalhos.conectar(self._atalhos)
 
         self._atalhos.carregar()
+        self._editor_empty_state.definir_gerenciador_atalhos(self._atalhos)
         self._registro_menu_atalhos.atualizar()
 
         from CONFIGURA_.gerenciador_tarefas import GerenciadorTarefas
@@ -272,11 +274,6 @@ class MainWindowBase(QMainWindow):
 
         QApplication.instance().installEventFilter(self._navegador_abas)
 
-        # IMP-11: Ctrl+Q — fecha aba ativa com auto-save
-        from PySide6.QtGui import QShortcut, QKeySequence
-        QShortcut(QKeySequence("Ctrl+Q"), self).activated.connect(
-            self._fechar_aba_atual_com_save
-        )
         self._config._janela = self
 
         self._config._aplicar_em_tudo()
@@ -346,6 +343,20 @@ class MainWindowBase(QMainWindow):
             app.processEvents(
                 QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents
             )
+
+    def _atualizar_titulo_projeto(self) -> None:
+        caminho = getattr(self, "current_project_path", None)
+        nome_projeto = (
+            os.path.basename(os.path.normpath(caminho))
+            if caminho
+            else ""
+        )
+        titulo = (
+            f"{TITULO_APP} — {nome_projeto}"
+            if nome_projeto
+            else TITULO_APP
+        )
+        self.setWindowTitle(titulo)
 
     def _iniciar_interface(self):
         """Restaura o layout salvo antes de abrir o projeto ou o picker."""
@@ -443,12 +454,12 @@ class MainWindowBase(QMainWindow):
             return exc
 
     def _criar_painel_executavel(self):
-        """Cria o painel de build no núcleo quando EXECUTAVEL está habilitado."""
-        if not self._motor_loader.motor_ativo("EXECUTAVEL"):
+        """Cria o painel de build no núcleo quando DISTRIBUIR está habilitado."""
+        if not self._motor_loader.motor_ativo("DISTRIBUIR"):
             return None
         try:
             modulo = self._motor_loader.carregar_modulo(
-                "EXECUTAVEL", "painel_executavel"
+                "TERMINAIS", "painel_executavel"
             )
             painel = modulo.PainelExecutavel(host=self._executable_host)
             return painel
@@ -456,7 +467,49 @@ class MainWindowBase(QMainWindow):
             self._avisos_motores.append(str(exc))
             return None
         except Exception as exc:
-            self._registrar_falha_inicializacao_motor("EXECUTAVEL", exc)
+            self._registrar_falha_inicializacao_motor("DISTRIBUIR", exc)
+            return None
+
+    def _criar_painel_release(self):
+        """Cria o painel de Release quando DISTRIBUIR está habilitado."""
+        if not self._motor_loader.motor_ativo("DISTRIBUIR"):
+            return None
+        try:
+            modulo = self._motor_loader.carregar_modulo(
+                "TERMINAIS", "painel_release"
+            )
+            return modulo.PainelRelease(host=self._executable_host)
+        except MotorIndisponivel as exc:
+            self._avisos_motores.append(str(exc))
+            return None
+        except Exception as exc:
+            self._registrar_falha_inicializacao_motor("DISTRIBUIR", exc)
+            return None
+
+    def _criar_painel_dist(self):
+        """Agrupa os painéis locais, Release e APK no motor TERMINAIS."""
+        painel_executavel = self._criar_painel_executavel()
+        painel_release = self._criar_painel_release()
+        if painel_executavel is None or painel_release is None:
+            return None
+        try:
+            modulo_apk = self._motor_loader.carregar_modulo(
+                "TERMINAIS", "painel_apk"
+            )
+            painel_apk = modulo_apk.PainelApk()
+            modulo_dist = self._motor_loader.carregar_modulo(
+                "TERMINAIS", "painel_dist"
+            )
+            return modulo_dist.PainelDist(
+                painel_executavel,
+                painel_release,
+                painel_apk,
+            )
+        except MotorIndisponivel as exc:
+            self._avisos_motores.append(str(exc))
+            return None
+        except Exception as exc:
+            self._registrar_falha_inicializacao_motor("DISTRIBUIR", exc)
             return None
 
     def _criar_placeholder_painel(self, titulo: str, mensagem: str) -> QLabel:
@@ -537,6 +590,9 @@ class MainWindowBase(QMainWindow):
                 self.painel_hen.arquivo_selecionado.connect(
                     self._abrir_arquivo_via_inteligencia_host
                 )
+                self.painel_hen.zerar_ia_solicitado.connect(
+                    self.painel_ia.zerar_estado_ia
+                )
             except Exception as exc:
                 from LOG_.log import log
                 log.erro(
@@ -578,14 +634,15 @@ class MainWindowBase(QMainWindow):
         """Abre as configurações globais da IA no painel inferior."""
         self.terminal_tabs.abrir_aba_configuracoes_ia(self.painel_ia)
 
-    def _carregar_painel_executavel_lazy(self):
+    def _carregar_painel_dist_lazy(self):
         inicio = time.perf_counter()
-        painel = self._criar_painel_executavel()
+        painel = self._criar_painel_dist()
         if painel is None:
-            self._log_duracao_painel("EXECUTAVEL", inicio)
-            raise RuntimeError("O motor EXECUTAVEL não pôde ser inicializado.")
-        self._registrar_motor_ativo("EXECUTAVEL")
-        self._log_duracao_painel("EXECUTAVEL", inicio)
+            self._log_duracao_painel("DISTRIBUIR", inicio)
+            raise RuntimeError("O painel Dist não pôde ser inicializado.")
+        self._registrar_motor_ativo("DISTRIBUIR")
+        painel.set_projeto(self.current_project_path)
+        self._log_duracao_painel("DISTRIBUIR", inicio)
         return painel
 
     def _carregar_painel_hentree_lazy(self):
@@ -692,12 +749,17 @@ class MainWindowBase(QMainWindow):
         )
 
     def _anexar_saida_terminal_chat(self, conteudo: str, titulo: str) -> None:
-        resultado = self.anexar_contexto_chat(
-            "terminal",
-            titulo,
-            conteudo=conteudo,
-            focar_input=True,
-        )
+        host = getattr(self, "_intelligence_host", None)
+        enviar = getattr(host, "enviar_saida_terminal_chat", None)
+        if callable(enviar):
+            resultado = enviar(conteudo, titulo)
+        else:
+            resultado = self.anexar_contexto_chat(
+                "terminal",
+                titulo,
+                conteudo=conteudo,
+                focar_input=True,
+            )
         if isinstance(resultado, CapabilityUnavailable):
             self.statusBar().showMessage(resultado.message, 7000)
 
@@ -705,7 +767,11 @@ class MainWindowBase(QMainWindow):
         if getattr(editor, "_contexto_chat_conectado", False):
             return
         editor._contexto_chat_conectado = True
-        for nome_sinal in ("cursorPositionChanged", "selectionChanged"):
+        for nome_sinal in (
+            "cursorPositionChanged",
+            "selectionChanged",
+            "erros_atualizados",
+        ):
             sinal = getattr(editor, nome_sinal, None)
             conectar = getattr(sinal, "connect", None)
             if callable(conectar):
@@ -718,6 +784,8 @@ class MainWindowBase(QMainWindow):
         caminho = getattr(editor, "file_path", None) if editor is not None else None
         linhas = None
         conteudo = None
+        diagnosticos = []
+        modificado = False
         if editor is not None:
             cursor = editor.textCursor()
             if cursor.hasSelection():
@@ -736,8 +804,27 @@ class MainWindowBase(QMainWindow):
                     linha_fim = max(linha_inicio, linha_fim - 1)
                 linhas = (linha_inicio, linha_fim)
                 conteudo = cursor.selectedText().replace("\u2029", "\n")
+            erros = {
+                **getattr(editor, "_erros_lint", {}),
+                **getattr(editor, "_erros_imports", {}),
+            }
+            mensagens = getattr(editor, "_mensagens_erros", {})
+            for linha, valor in sorted(erros.items(), key=lambda item: item[0]):
+                severidade = (
+                    valor[0] if isinstance(valor, tuple) and valor else valor
+                )
+                diagnosticos.append({
+                    "linha": linha,
+                    "severidade": severidade,
+                    "mensagem": mensagens.get(linha, ""),
+                })
+            modificado = editor.document().isModified()
         self._intelligence_host.set_active_file_context(
-            caminho, lines=linhas, content=conteudo
+            caminho,
+            lines=linhas,
+            content=conteudo,
+            diagnostics=diagnosticos,
+            modified=modificado,
         )
 
     def _registrar_motor_ativo(self, nome: str) -> None:
@@ -1230,11 +1317,12 @@ class MainWindowBase(QMainWindow):
 
         projeto.addSeparator()
 
-        self._registrar_acao_menu_atalho(
-            projeto.addAction("Painel de Erros", self.abrir_painel_erros),
-            "Painel de Erros",
-            "ide::AbrirPainelErros",
-        )
+        # Painel de Erros: ainda iremos criar — entrada do menu comentada por enquanto.
+        # self._registrar_acao_menu_atalho(
+        #     projeto.addAction("Painel de Erros", self.abrir_painel_erros),
+        #     "Painel de Erros",
+        #     "ide::AbrirPainelErros",
+        # )
 
         # ── Menu "Configurações": ajustes da IDE, valem para todo projeto ──
         # Antes vinham misturados no menu "Projeto", apesar de não serem
@@ -1263,9 +1351,9 @@ class MainWindowBase(QMainWindow):
             ),
             ("Autocomplete", "ide::AbrirAutoComplete", self.abrir_autocomplete),
             (
-                "Configuração do Núcleo",
-                "ide::AbrirArquivoNucleo",
-                self.abrir_nucleo_config,
+                "Configuração do SAC",
+                "ide::AbrirConfiguracoesSAC",
+                self.abrir_configuracoes_sac,
             ),
             ("Executores", "ide::AbrirExecutores", self.abrir_executores),
         ):
@@ -1335,22 +1423,19 @@ class MainWindowBase(QMainWindow):
             painel_git_widget = PainelGitIndisponivel(str(classe_git))
 
         painel_executavel = None
-        placeholder_executavel = None
+        placeholder_dist = None
         paineis_inferiores = []
         if painel_git_widget is not None:
             paineis_inferiores.append(
                 ("Git", "fa5b.git-alt", painel_git_widget)
             )
-        if self._motor_loader.motor_ativo("EXECUTAVEL"):
-            placeholder_executavel = self._criar_placeholder_painel(
-                "Executável", "Carregará quando esta aba for aberta."
+        if self._motor_loader.motor_ativo("DISTRIBUIR"):
+            placeholder_dist = self._criar_placeholder_painel(
+                "Dist",
+                "Executável, Release e APK carregarão quando esta aba for aberta.",
             )
             paineis_inferiores.append(
-                (
-                    "Executável",
-                    "mdi.package-variant-closed",
-                    placeholder_executavel,
-                )
+                ("Dist", "mdi.package-variant-closed", placeholder_dist)
             )
         if (
             self._painel_ia_habilitado
@@ -1374,9 +1459,10 @@ class MainWindowBase(QMainWindow):
             paineis_inferiores,
             painel_git=painel_git_widget,
             painel_executavel=painel_executavel,
+            painel_release=None,
+            painel_dist=None,
             host_git=self._git_host,
             rotulos_exibicao={
-                "Executável": "Exec",
                 "HenTree": "IATree",
             },
         )
@@ -1385,9 +1471,15 @@ class MainWindowBase(QMainWindow):
         self.painel_git.abrir_executavel_config.connect(
             self.abrir_executavel_config
         )
-        if placeholder_executavel is not None:
+        self.painel_git.abrir_release_config.connect(
+            self.abrir_release_config
+        )
+        self.painel_git.saida_terminal_para_ia.connect(
+            self._anexar_saida_terminal_chat
+        )
+        if placeholder_dist is not None:
             self.painel_git.registrar_fabrica_lazy(
-                "Executável", self._carregar_painel_executavel_lazy
+                "Dist", self._carregar_painel_dist_lazy
             )
         if self._painel_ia_habilitado and self.painel_hen is not None:
             self.painel_git.registrar_fabrica_lazy(
@@ -1480,6 +1572,7 @@ class MainWindowBase(QMainWindow):
         splitter_col2 = QSplitter(Qt.Vertical)
 
         splitter_col2.setHandleWidth(6)
+        splitter_col2.setChildrenCollapsible(False)
 
         self._splitter_col2 = splitter_col2
 
@@ -1498,6 +1591,8 @@ class MainWindowBase(QMainWindow):
             editor_host=self._editor_host,
             motor_loader=self._motor_loader,
         )
+        self._editor_empty_state = EditorEmptyState(self)
+        self._editor_area = EditorArea(self.tabs, self._editor_empty_state)
 
         self.tabs.project_path = self.current_project_path
 
@@ -1542,7 +1637,7 @@ class MainWindowBase(QMainWindow):
         self._splitter_editor = QSplitter(Qt.Horizontal)
         self._splitter_editor.setHandleWidth(4)
         self._splitter_editor.setChildrenCollapsible(False)
-        self._splitter_editor.addWidget(self.tabs)
+        self._splitter_editor.addWidget(self._editor_area)
         self._paineis_secundarios: list = []   # TabWidget extras
         layout_central.addWidget(self._splitter_editor)
 
@@ -1551,6 +1646,8 @@ class MainWindowBase(QMainWindow):
         splitter_col2.addWidget(coluna_central)
         if splitter_col2.count() > 0:
             splitter_col2.setCollapsible(0, False)
+        coluna_central.setMinimumHeight(120)
+        splitter_col2.setStretchFactor(0, 1)
 
         # ── motor de busca ────────────────────────────────────────────
 
@@ -1631,10 +1728,17 @@ class MainWindowBase(QMainWindow):
             terminal_host=self._terminal_host,
             environment_host=self._environment_host,
             shared_venv_host=self._shared_venv_host,
+            navegador_host=self._navegador_host,
         )
 
         self.terminal_tabs.navegar_para_erro.connect(self._ao_navegar_erro_terminal)
         self.terminal_tabs.abrir_arquivo_solicitado.connect(self.abrir_arquivo)
+        self.terminal_tabs.url_local_servidor_detectada.connect(
+            self._navegador_host.abrir_url_local_dev
+        )
+        self.terminal_tabs.url_web_solicitada.connect(
+            self._navegador_host.abrir_url_de_terminal
+        )
         self.terminal_tabs.contexto_terminal_solicitado.connect(
             self._anexar_saida_terminal_chat
         )
@@ -1648,6 +1752,8 @@ class MainWindowBase(QMainWindow):
         splitter_col2.addWidget(self.terminal_tabs)
         if splitter_col2.count() > 1:
             splitter_col2.setCollapsible(1, False)
+        self.terminal_tabs.setMinimumHeight(32)
+        splitter_col2.setStretchFactor(1, 0)
         if self.terminal_tabs.terminal_disponivel:
             self.terminal_tabs.hide()  # terminais reais aparecem ao abrir projeto
         else:
@@ -1740,22 +1846,6 @@ class MainWindowBase(QMainWindow):
 
         )
 
-        self._btn_traducao = QPushButton()
-        self._btn_traducao.setFixedSize(52, 22)
-        self._btn_traducao.setCursor(Qt.PointingHandCursor)
-        self._btn_traducao.setStyleSheet(
-            "QPushButton {"
-            f" color: {tema_global().cor('interface.texto_destaque', '#4ec994')};"
-            " background: transparent; border: 1px solid "
-            f"{tema_global().cor('interface.texto_fraco', '#6b8f6b')};"
-            " border-radius: 3px; padding: 0 5px; font-weight: 600;"
-            "}"
-            "QPushButton:hover { background: rgba(80, 150, 100, 35); }"
-        )
-        self._btn_traducao.clicked.connect(self._alternar_traducao)
-        self._config.registrar_ouvinte_traducao(self._atualizar_botao_traducao)
-        self._atualizar_botao_traducao(self._config.traducao_ativa())
-
         btn_appdata = QPushButton()
 
         btn_appdata.setIcon(icone_tema("mdi.folder-cog-outline"))
@@ -1778,11 +1868,9 @@ class MainWindowBase(QMainWindow):
 
         btn_appdata.clicked.connect(self._abrir_pasta_appdata)
 
-        # ordem: projeto_info | tradução | python_picker | btn_appdata
+        # ordem: projeto_info | python_picker | btn_appdata
 
         self.statusBar().addPermanentWidget(self._lbl_projeto_info)
-
-        self.statusBar().addPermanentWidget(self._btn_traducao)
 
         self.statusBar().addPermanentWidget(self._python_picker)
 
@@ -1802,34 +1890,6 @@ class MainWindowBase(QMainWindow):
             pass
 
         self.tabs.currentChanged.connect(self._ao_trocar_aba_cursor)
-
-    def _atualizar_botao_traducao(self, ativo: bool | None = None) -> None:
-        botao = getattr(self, "_btn_traducao", None)
-        if botao is None:
-            return
-        ativo = self._config.traducao_ativa() if ativo is None else ativo
-        botao.setText("PT-BR" if ativo else "EN")
-        botao.setToolTip(
-            "Tradução PT-BR ativada. Clique para mostrar as mensagens originais."
-            if ativo
-            else "Mensagens originais em inglês. Clique para ativar a tradução PT-BR."
-        )
-
-    def _alternar_traducao(self) -> None:
-        try:
-            novo_estado = not self._config.traducao_ativa()
-            self._config.definir_traducao_ativa(novo_estado)
-            self.statusBar().showMessage(
-                "Tradução PT-BR ativada."
-                if novo_estado
-                else "Tradução desativada; mensagens originais serão exibidas.",
-                3500,
-            )
-        except Exception as erro:
-            self.statusBar().showMessage(
-                f"Não foi possível salvar a preferência de tradução: {erro}",
-                6000,
-            )
 
     def paintEvent(self, event):
         from PySide6.QtGui import QPainter, QColor
@@ -2184,8 +2244,13 @@ class MainWindowBase(QMainWindow):
             try:
                 from COMPARTILHADO_.APPDATA.backup import fazer_backup
                 fazer_backup()
-            except Exception:
-                pass
+            except Exception as exc:
+                from LOG_.log import log
+                log.erro(
+                    "base.py",
+                    "closeEvent",
+                    f"falha ao criar backup das configurações: {exc}",
+                )
 
             if hasattr(self, "_gerenciador_abas"):
                 try:

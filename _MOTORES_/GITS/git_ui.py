@@ -1,4 +1,4 @@
-# 📁 _MOTORES_/Git/git_ui.py
+# 📁 _MOTORES_/GITS/git_ui.py
 """
 📁 _MOTORES_/Git/git_ui.py
 Orquestrador do painel GitHub.
@@ -12,12 +12,17 @@ O App_.py importa apenas PainelGitHub — nada muda lá fora.
 """
 
 from PySide6.QtCore    import Signal
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QStackedWidget
+from PySide6.QtWidgets import (
+    QWidget,
+    QVBoxLayout,
+    QStackedWidget,
+    QSizePolicy,
+)
 from pathlib import Path
 from .git_config        import config_github
 from .a__git_ui_entrar  import GitTerminal, GitUIEntrar
 from .b__git_ui_conta   import GitUIConta
-from .c__git_ui_projeto import GitUIProjeto
+from .c__git_ui_projeto._projeto import GitUIProjeto
 from shiboken6 import isValid as _cpp_is_valid
 from _NUCLEO_.contratos import GitHost
 from LOG_.log    import log
@@ -51,6 +56,7 @@ class PainelGitHub(QWidget):
     criar_projeto_solicitado = Signal()
     commit_realizado         = Signal()
     push_realizado           = Signal()
+    contexto_terminal_solicitado = Signal(str, str)
 
     def __init__(
         self,
@@ -75,6 +81,13 @@ class PainelGitHub(QWidget):
 
         self._terminal = GitTerminal()
         self._pilha    = QStackedWidget()
+        self._pilha.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Preferred,
+        )
+        self._terminal.contexto_terminal_solicitado.connect(
+            self.contexto_terminal_solicitado
+        )
 
         self._tela_entrar  = GitUIEntrar(self._terminal)
         self._tela_conta   = GitUIConta(self._terminal)
@@ -95,8 +108,8 @@ class PainelGitHub(QWidget):
         self._pilha.addWidget(self._tela_conta)
         self._pilha.addWidget(self._tela_projeto)
 
-        raiz.addWidget(self._pilha, 1)
-        raiz.addWidget(self._terminal)
+        raiz.addWidget(self._pilha, 0)
+        raiz.addWidget(self._terminal, 1)
 
         if config_github().esta_logado():
             cfg  = config_github()

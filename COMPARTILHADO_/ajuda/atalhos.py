@@ -1,4 +1,4 @@
-# 📁 COMPARTILHADO_/_ajuda_/atalhos.py
+# 📁 COMPARTILHADO_/ajuda/atalhos.py
 """
 Helper pra qualquer conteúdo de ajuda mostrar a tecla ATUAL de uma ação,
 lendo o atalhos.json na hora — nunca hardcoded. Se o usuário remapear

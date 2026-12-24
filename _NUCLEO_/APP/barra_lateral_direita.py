@@ -1,4 +1,4 @@
-# 📁 _NUCLEO_.APP/barra_lateral_direita.py
+# 📁 _NUCLEO_/APP/barra_lateral_direita.py
 """
 Barra vertical estreita no lado direito da janela principal.
 Contém os botões de controle da janela (fechar, maximizar, minimizar)
@@ -28,6 +28,7 @@ from CONFIGURA_ import COR_BTN_ICONE_TEXTO_qta
 _LARGURA = 30    # largura fixa da barra em pixels
 _OP      = 0.35  # opacidade da imagem — 0.0 invisível, 1.0 totalmente opaco
 _CHAVE_IMAGEM = "interface/imagem_barra_lateral"
+_CHAVE_IMAGEM_VISIVEL = "interface/imagem_barra_lateral_visivel"
 
 
 def _imagens_bandeira_disponiveis() -> list[str]:
@@ -101,8 +102,12 @@ class BarraLateralDireita(QWidget):
         self._imagem_bandeira = disponiveis.get(
             nome_salvo, disponiveis.get(os.path.basename(IMAGEM_BAND), IMAGEM_BAND)
         )
+        self._imagem_visivel = bool(
+            settings.value(_CHAVE_IMAGEM_VISIVEL, True, type=bool)
+        )
 
         self._fundo = _FundoBandeira(self._imagem_bandeira, self)
+        self._fundo.setVisible(self._imagem_visivel)
         self._fundo.lower()
 
         layout = QVBoxLayout(self)
@@ -247,8 +252,12 @@ class BarraLateralDireita(QWidget):
             acao.setCheckable(True)
             acao.setChecked(caminho == self._imagem_bandeira)
             acao.setData(nome)
-        if not menu.actions():
-            return
+        if self._imagens_bandeira:
+            menu.addSeparator()
+        acao_sem_imagem = menu.addAction("Sem imagem")
+        acao_sem_imagem.setCheckable(True)
+        acao_sem_imagem.setChecked(not self._imagem_visivel)
+        acao_sem_imagem.setData("")
 
         escolhido = menu.exec(
             self._btn_imagem.mapToGlobal(
@@ -259,9 +268,13 @@ class BarraLateralDireita(QWidget):
             )
         )
         if escolhido is not None:
+            if str(escolhido.data()) == "":
+                self._definir_imagem_visivel(False)
+                return
             caminho = imagens.get(str(escolhido.data()))
             if caminho:
                 self._selecionar_imagem(caminho)
+                self._definir_imagem_visivel(True)
 
     def _selecionar_imagem(self, caminho: str) -> None:
         if not self._fundo.set_imagem(caminho):
@@ -272,6 +285,13 @@ class BarraLateralDireita(QWidget):
             _CHAVE_IMAGEM,
             os.path.basename(caminho),
         )
+        settings.sync()
+
+    def _definir_imagem_visivel(self, visivel: bool) -> None:
+        self._imagem_visivel = bool(visivel)
+        self._fundo.setVisible(self._imagem_visivel)
+        settings = QSettings("hen", "hen_IDE")
+        settings.setValue(_CHAVE_IMAGEM_VISIVEL, self._imagem_visivel)
         settings.sync()
 
     # ── helpers ──────────────────────────────────────────────────────────

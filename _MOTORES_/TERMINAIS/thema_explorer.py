@@ -1,4 +1,4 @@
-# 📁 _MOTORES_.TERMINAIS/thema_explorer.py
+# 📁 _MOTORES_/TERMINAIS/thema_explorer.py
 """
 ThemaExplorer — painel visual para thema.json.
 

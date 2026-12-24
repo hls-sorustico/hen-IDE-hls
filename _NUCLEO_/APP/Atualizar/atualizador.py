@@ -1,4 +1,4 @@
-# 📁 COMPARTILHADO_/atualizador.py
+# 📁 _NUCLEO_/APP/Atualizar/atualizador.py
 from PySide6.QtCore import QThread, Signal, QTimer
 from COMPARTILHADO_.THREAD.thread_segura import _ThreadSegura
 import requests

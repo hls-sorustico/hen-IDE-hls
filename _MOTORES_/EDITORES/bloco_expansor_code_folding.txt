@@ -1,3 +1,4 @@
+# 📁 _MOTORES_/EDITORES/bloco_expansor_code_folding.txt
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
   hen IDE — BLOCO EXPANSOR / CODE FOLDING
   Arquivo: bloco_expansor_code_folding.txt

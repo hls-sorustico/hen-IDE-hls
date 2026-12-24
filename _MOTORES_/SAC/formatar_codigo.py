@@ -1,4 +1,4 @@
-# _MOTORES_/SAC/formatar_codigo.py
+# 📁 _MOTORES_/SAC/formatar_codigo.py
 import ast
 from collections import Counter
 import os
@@ -61,143 +61,440 @@ def _limite_linhas() -> int:
 # Etapa 0: inserir nome do arquivo no topo
 # ─────────────────────────────────────────────────────
 
-_EXTENSOES_COMENTARIO_HASHTAG = {
-    ".py", ".pyi", ".txt", ".sh", ".bash", ".zsh", ".fish",
-    ".csh", ".tcsh", ".ksh", ".perl", ".pm", ".rb", ".r",
-    ".yaml", ".yml", ".toml",
-    ".ini", ".cfg", ".conf", ".properties", ".env", ".tf",
-    ".tfvars", ".hcl", ".nix", ".jl", ".ps1", ".psm1", ".psd1",
-    ".awk", ".mk", ".mak", ".ex", ".exs", ".service", ".desktop",
+_COMENTARIOS_CABECALHO = {
+    ".py": "hash",
+    ".txt": "hash",
+    ".hen": "hash",
+    ".pyw": "hash",
+    ".sh": "hash",
+    ".bash": "hash",
+    ".zsh": "hash",
+    ".ps1": "hash",
+    ".psm1": "hash",
+    ".yaml": "hash",
+    ".yml": "hash",
+    ".toml": "hash",
+    ".ini": "hash",
+    ".conf": "hash",
+    ".cfg": "hash",
+    ".r": "hash",
+    ".rb": "hash",
+    ".pl": "hash",
+    ".pm": "hash",
+    ".nix": "hash",
+    ".fish": "hash",
+    ".md": "html",
+    ".html": "html",
+    ".htm": "html",
+    ".xml": "html",
+    ".svg": "html",
+    ".js": "slash",
+    ".jsx": "slash",
+    ".ts": "slash",
+    ".tsx": "slash",
+    ".java": "slash",
+    ".c": "slash",
+    ".h": "slash",
+    ".cpp": "slash",
+    ".cc": "slash",
+    ".cxx": "slash",
+    ".hpp": "slash",
+    ".hh": "slash",
+    ".cs": "slash",
+    ".go": "slash",
+    ".rs": "slash",
+    ".swift": "slash",
+    ".kt": "slash",
+    ".kts": "slash",
+    ".scala": "slash",
+    ".php": "slash",
+    ".vue": "slash",
+    ".svelte": "slash",
+    ".css": "block",
+    ".scss": "block",
+    ".sass": "block",
+    ".less": "block",
+    ".sql": "dash",
+    ".lua": "dash",
+    ".json": "slash",
 }
-_NOMES_COMENTARIO_HASHTAG = {
-    ".env", ".gitignore", ".dockerignore", ".npmrc", ".editorconfig",
-    ".gitattributes", ".gitmodules", "dockerfile", "containerfile",
-    "makefile", "gemfile", "rakefile", "justfile", "pkgbuild",
-}
+_EXTENSOES_CABECALHO_PADRAO = [".hen", ".py", ".txt", ".md", ".html", ".js"]
+_RE_TAG_CABECALHO_LEGADA = re.compile(r"^[a-z]{2}[:;][ \t]*")
+_RE_SEPARADOR_CABECALHO = re.compile(r"^[─-]+/[─-]+$")
+_RE_FIM_CABECALHO = re.compile(r"^(?:fim:|SAC:END)$", re.IGNORECASE)
 _RE_COOKIE_CODIFICACAO = re.compile(
     r"^[ \t\f]*#.*?coding[:=][ \t]*[-\w.]+"
 )
 
 
-def _aceita_comentario_hashtag(caminho: str) -> bool:
-    nome = caminho.replace("\\", "/").rsplit("/", 1)[-1].lower()
-
-    return (
-        Path(nome).suffix.lower() in _EXTENSOES_COMENTARIO_HASHTAG
-        or nome in _NOMES_COMENTARIO_HASHTAG
-    )
-
-
-def _eh_cabecalho_arquivo(linha: str) -> bool:
-    """Reconhece cabeçalhos do SAC em nomes de arquivo com comentário #."""
-    if not linha.startswith("# "):
-
-        return False
-
-    valor = linha[2:].strip()
-    if valor.startswith("📁 "):
-        caminho = valor[2:].strip().replace("\\", "/")
-
-        return "/" in caminho and _aceita_comentario_hashtag(caminho)
-
-    return (
-        not any(caractere.isspace() for caractere in valor)
-        and _aceita_comentario_hashtag(valor)
-    )
+def _normalizar_extensoes_cabecalho(valores) -> list[str]:
+    if not isinstance(valores, (list, tuple)):
+        return list(_EXTENSOES_CABECALHO_PADRAO)
+    extensoes = []
+    for valor in valores:
+        if not isinstance(valor, str):
+            continue
+        extensao = valor.strip().lower()
+        if extensao and not extensao.startswith("."):
+            extensao = "." + extensao
+        if (
+            extensao
+            and extensao not in {".", ".."}
+            and "/" not in extensao
+            and "\\" not in extensao
+            and extensao not in extensoes
+        ):
+            extensoes.append(extensao)
+    return extensoes
 
 
 def _linha_cookie_codificacao(linha: str) -> bool:
     return _RE_COOKIE_CODIFICACAO.match(linha.rstrip("\r\n")) is not None
 
 
-def _indice_cabecalho(linhas: list[str]) -> int:
-    """Mantém shebangs e cookies de codificação nas posições exigidas."""
-    if (
-        len(linhas) > 1
-        and _eh_cabecalho_arquivo(linhas[0].rstrip("\r\n"))
-        and linhas[1].startswith("#!")
-    ):
-        linhas[0], linhas[1] = linhas[1], linhas[0]
+def _cfg_cabecalhos() -> dict:
+    from .configuracao import normalizar_marcador_cabecalho, sac_config_global
 
-    if (
-        len(linhas) > 2
-        and linhas[0].startswith("#!")
-        and _eh_cabecalho_arquivo(linhas[1].rstrip("\r\n"))
-        and _linha_cookie_codificacao(linhas[2])
-    ):
-        linhas[1], linhas[2] = linhas[2], linhas[1]
-
-    cookies = [
-        indice
-        for indice, linha in enumerate(linhas[:2])
-        if _linha_cookie_codificacao(linha)
-    ]
-    if cookies:
-        indice_cookie = cookies[-1]
-        if indice_cookie == 1:
-
-            return (
-                0
-                if _eh_cabecalho_arquivo(linhas[0].rstrip("\r\n"))
-                else 2
+    configuracao = sac_config_global()
+    texto = configuracao.obter("cabecalhos", "texto", "")
+    marcador = normalizar_marcador_cabecalho(
+        configuracao.obter("cabecalhos", "marcador", "ao:")
+    )
+    return {
+        "nome": bool(configuracao.obter("cabecalhos", "nome", True)),
+        "marcador": marcador,
+        "texto": texto if isinstance(texto, str) else "",
+        "extensoes": _normalizar_extensoes_cabecalho(
+            configuracao.obter(
+                "cabecalhos", "extensoes", _EXTENSOES_CABECALHO_PADRAO
             )
-
-        return indice_cookie + 1
-
-    return 1 if linhas and linhas[0].startswith("#!") else 0
+        ),
+    }
 
 
-def _inserir_nome_no_topo(
-    path: Path, raiz: Path, *, estrito: bool = False
-) -> bool:
-    """
-    # arquivo.py          ← RAIZ (sem emoji)
-    # 📁 pasta/arquivo.py ← COM PASTA (com emoji)
-    """
+def _indice_insercao(linhas: list[str]) -> int:
+    """Preserva shebangs e cookies de codificação na posição válida."""
+    if linhas and linhas[0].startswith("#!"):
+        if len(linhas) > 1 and _linha_cookie_codificacao(linhas[1]):
+            return 2
+        return 1
+    if linhas and _linha_cookie_codificacao(linhas[0]):
+        return 1
+    return 0
+
+
+def _comentario_linha(
+    corpo: str,
+    estilo: str,
+    *,
+    marcador: str = "",
+    nome: bool = False,
+    realcar: bool = False,
+) -> str:
+    if estilo == "html":
+        if "-->" in corpo:
+            raise ValueError("O texto do cabeçalho não pode conter '-->' em HTML.")
+        return f"<!-- {corpo} -->" if corpo else "<!-- -->"
+    prefixos = {
+        "hash": "#",
+        "slash": "//",
+        "dash": "--",
+        "block": "/*",
+    }
+    prefixo = prefixos.get(estilo, "#")
+    sufixo = " */" if estilo == "block" else ""
+    if realcar and nome and marcador:
+        prefixo = f"{prefixo}{marcador}"
+        return f"{prefixo} {corpo}{sufixo}"
+    if realcar and marcador:
+        prefixo = f"{prefixo}:"
+        return f"{prefixo} {corpo}{sufixo}"
+    return f"{prefixo} {corpo}{sufixo}" if corpo else prefixo
+
+
+def _gerar_bloco_cabecalho(relativo: str, cfg: dict, extensao: str) -> list[str]:
+    estilo = _COMENTARIOS_CABECALHO.get(extensao)
+    if estilo is None:
+        raise ValueError(
+            f"Não há sintaxe de comentário configurada para {extensao or 'esta extensão'}."
+        )
+    bloco: list[str] = []
+    realcar = extensao in {".py", ".hen"}
+    if cfg["nome"] and relativo:
+        bloco.append(
+            _comentario_linha(
+                relativo,
+                estilo,
+                marcador=cfg["marcador"],
+                nome=True,
+                realcar=realcar,
+            )
+        )
+    if cfg["texto"]:
+        texto = cfg["texto"].replace("\r\n", "\n").replace("\r", "\n")
+        linhas_texto = texto.split("\n")
+        bloco.append(_comentario_linha(
+            "─" * 17 + "/" + "─" * 23,
+            estilo,
+            marcador=cfg["marcador"],
+            realcar=realcar,
+        ))
+        bloco.extend(
+            _comentario_linha(
+                linha,
+                estilo,
+                marcador=cfg["marcador"],
+                realcar=realcar,
+            )
+            for linha in linhas_texto
+        )
+        bloco.append(_comentario_linha(
+            "─" * 23 + "/" + "─" * 17,
+            estilo,
+            marcador=cfg["marcador"],
+            realcar=realcar,
+        ))
+    bloco.append("")
+    return bloco
+
+
+def _caminho_relativo_cabecalho(path: Path, raiz: Path) -> str | None:
     try:
-        conteudo = path.read_bytes()
-        bom = b"\xef\xbb\xbf" if conteudo.startswith(b"\xef\xbb\xbf") else b""
-        texto = conteudo[len(bom):].decode("utf-8")
-    except Exception:
-        if estrito:
-            raise
+        return path.resolve().relative_to(raiz.resolve()).as_posix()
+    except ValueError:
+        return None
 
-        return False
 
-    caminho_relativo = path.relative_to(raiz)
-    nome_completo = str(caminho_relativo).replace("\\", "/")
+def preparar_cabecalho_novo_arquivo(
+    caminho: Path | str,
+    raiz: Path | str,
+    conteudo: str,
+) -> tuple[int, str] | None:
+    """Retorna posição e texto do cabeçalho para inserir num buffer novo."""
+    path = Path(caminho)
+    cfg = _cfg_cabecalhos()
+    extensao = path.suffix.lower()
+    if extensao not in cfg["extensoes"]:
+        return None
 
+    relativo = _caminho_relativo_cabecalho(path, Path(raiz))
+    if relativo is None:
+        return None
+
+    quebra_linha = "\r\n" if "\r\n" in conteudo else "\n"
+    linhas = conteudo.splitlines(keepends=True)
+    indice = _indice_insercao(linhas)
+    posicao = sum(len(linha) for linha in linhas[:indice])
+    bloco = _gerar_bloco_cabecalho(relativo, cfg, extensao)
+    texto = "".join(linha + quebra_linha for linha in bloco)
+    if posicao and not conteudo[:posicao].endswith(("\n", "\r")):
+        texto = quebra_linha + texto
+    return posicao, texto
+
+
+def _corpo_comentario(linha: str, estilo: str) -> str | None:
+    texto = linha.rstrip("\r\n").strip()
+    if estilo == "html":
+        if not (texto.startswith("<!--") and texto.endswith("-->")):
+            return None
+        return texto[4:-3].strip()
+    prefixos = {
+        "hash": "#",
+        "slash": "//",
+        "dash": "--",
+        "block": "/*",
+    }
+    prefixo = prefixos.get(estilo, "#")
+    if not texto.startswith(prefixo):
+        return None
+    corpo = texto[len(prefixo):]
+    if estilo == "block" and corpo.endswith("*/"):
+        corpo = corpo[:-2].strip()
+    if corpo.startswith(":"):
+        corpo = corpo[1:]
+    else:
+        marca = re.match(r"^[a-z]{2}[:;][ \t]*", corpo)
+        if marca:
+            corpo = corpo[marca.end():]
+    return corpo.strip()
+
+
+def _nome_de_arquivo_cabecalho(corpo: str) -> bool:
+    corpo = corpo.strip()
+    if corpo.startswith("📁 "):
+        corpo = corpo[2:].strip()
+    marca = _RE_TAG_CABECALHO_LEGADA.match(corpo)
+    if marca:
+        corpo = corpo[marca.end():]
+    extensao = Path(corpo).suffix.lower()
+    return bool(corpo and extensao in _COMENTARIOS_CABECALHO)
+
+
+def _nome_normalizado_cabecalho(corpo: str) -> str:
+    corpo = corpo.strip()
+    if corpo.startswith("📁 "):
+        corpo = corpo[2:].strip()
+    marca = _RE_TAG_CABECALHO_LEGADA.match(corpo)
+    if marca:
+        corpo = corpo[marca.end():]
+    return corpo
+
+
+def _nome_cabecalho_coincide(corpo_nome: str, nome_esperado: str) -> bool:
+    corpo_nome = corpo_nome.replace("\\", "/").strip()
+    nome_esperado = nome_esperado.replace("\\", "/").strip()
+    if corpo_nome == nome_esperado:
+        return True
+    if Path(corpo_nome).name == Path(nome_esperado).name:
+        return True
+    return False
+
+
+def _fim_bloco_legado(
+    linhas: list[str], indice: int, estilo: str
+) -> int | None:
+    triplo = False
+    for atual in range(indice + 1, min(len(linhas), indice + 258)):
+        linha = linhas[atual].rstrip("\r\n").strip()
+        if _RE_FIM_CABECALHO.fullmatch(linha.lstrip("# ").strip()):
+            return atual + 1
+        if '"""' in linha:
+            triplo = not triplo
+            continue
+        if triplo:
+            continue
+        if _corpo_comentario(linhas[atual], estilo) is None:
+            return None
+    return None
+
+
+def _separador(corpo: str) -> bool:
+    return bool(_RE_SEPARADOR_CABECALHO.fullmatch(corpo.strip()))
+
+
+def _bloco_estruturado(
+    linhas: list[str], indice: int, estilo: str, *,
+    nome_esperado: str,
+) -> int | None:
+    corpo = _corpo_comentario(linhas[indice], estilo)
+    if corpo is None:
+        return None
+    corpo_nome = _nome_normalizado_cabecalho(corpo)
+
+    if _nome_de_arquivo_cabecalho(corpo):
+        if indice + 1 < len(linhas):
+            proximo = _corpo_comentario(linhas[indice + 1], estilo)
+            if proximo is not None and _separador(proximo):
+                for fim in range(indice + 2, min(len(linhas), indice + 258)):
+                    parte = _corpo_comentario(linhas[fim], estilo)
+                    if parte is None:
+                        break
+                    if _separador(parte):
+                        return fim + 1
+                return None
+        fim_legado = _fim_bloco_legado(linhas, indice, estilo)
+        if fim_legado is not None:
+            return fim_legado
+        if _nome_cabecalho_coincide(corpo_nome, nome_esperado):
+            return indice + 1
+
+    if _separador(corpo):
+        for fim in range(indice + 1, min(len(linhas), indice + 258)):
+            parte = _corpo_comentario(linhas[fim], estilo)
+            if parte is None:
+                break
+            if _separador(parte) and fim > indice + 1:
+                return fim + 1
+    return None
+
+
+def _parece_cabecalho_sem_estrutura(
+    linhas: list[str], indice: int, estilo: str
+) -> bool:
+    corpo = _corpo_comentario(linhas[indice], estilo)
+    return bool(corpo and _nome_de_arquivo_cabecalho(corpo))
+
+
+def _inserir_cabecalho(
+    path: Path, raiz: Path, cfg: dict
+) -> bool:
+    conteudo = path.read_bytes()
+    bom = b"\xef\xbb\xbf" if conteudo.startswith(b"\xef\xbb\xbf") else b""
+    texto = conteudo[len(bom):].decode("utf-8")
+    extensao = path.suffix.lower()
+    estilo = _COMENTARIOS_CABECALHO.get(extensao)
+    if estilo is None:
+        raise ValueError(f"Sintaxe de comentário não suportada para {extensao}.")
+
+    nome_final = _caminho_relativo_cabecalho(path, raiz) or path.name
+    bloco = _gerar_bloco_cabecalho(nome_final, cfg, extensao)
     quebra_linha = "\r\n" if "\r\n" in texto else "\n"
-
-    if caminho_relativo.parent == Path("."):
-        comentario = f"# {path.name}{quebra_linha}"
-    else:
-        comentario = f"# 📁 {nome_completo}{quebra_linha}"
-
     linhas = texto.splitlines(keepends=True)
-    indice = _indice_cabecalho(linhas)
-    esperado = comentario.rstrip("\r\n")
-    if indice < len(linhas):
-        atual = linhas[indice].rstrip("\r\n")
-        if atual == esperado:
-            resultado = "".join(linhas)
-        elif _eh_cabecalho_arquivo(atual):
-            linhas[indice] = comentario
-            resultado = "".join(linhas)
-        else:
-            linhas.insert(indice, comentario)
-            resultado = "".join(linhas)
-    else:
-        linhas.insert(indice, comentario)
-        resultado = "".join(linhas)
+    indice = _indice_insercao(linhas)
+    if (
+        indice
+        and linhas[indice - 1]
+        and not linhas[indice - 1].endswith(("\n", "\r"))
+    ):
+        linhas[indice - 1] += quebra_linha
+    nome_esperado = nome_final
+    spans = []
+    i = 0
+    while i < len(linhas):
+        fim = _bloco_estruturado(
+            linhas, i, estilo,
+            nome_esperado=nome_esperado,
+        )
+        if fim is not None:
+            spans.append((i, fim))
+            i = fim
+            continue
+        if _parece_cabecalho_sem_estrutura(linhas, i, estilo):
+            corpo = _corpo_comentario(linhas[i], estilo) or ""
+            corpo_nome = _nome_normalizado_cabecalho(corpo)
+            if i == indice and _nome_cabecalho_coincide(
+                corpo_nome, nome_esperado
+            ):
+                spans.append((i, i + 1))
+                i += 1
+                continue
+            if i == indice:
+                raise ValueError(
+                    "Há um possível cabeçalho sem estrutura reconhecível; "
+                    "o conteúdo foi preservado."
+                )
+        i += 1
 
+    for inicio, fim in reversed(spans):
+        fim_bloco = fim
+        if fim_bloco < len(linhas) and not linhas[fim_bloco].strip():
+            fim_bloco += 1
+        del linhas[inicio:fim_bloco]
+    indice = _indice_insercao(linhas)
+    linhas[indice:indice] = [linha + quebra_linha for linha in bloco]
+    resultado = "".join(linhas)
     if resultado == texto:
-
         return False
-
     path.write_bytes(bom + resultado.encode("utf-8"))
-
     return True
+
+
+def aplicar_cabecalho_arquivo(caminho: Path, raiz: Path | None = None) -> bool:
+    """Aplica a configuração atual do SAC a um arquivo recém-criado."""
+    path = Path(caminho)
+    cfg = _cfg_cabecalhos()
+    extensao = path.suffix.lower()
+    if extensao not in cfg["extensoes"]:
+        return False
+    base = Path(raiz) if raiz is not None else path.parent
+    return _inserir_cabecalho(path, base, cfg)
+
+
+def _inserir_nome_no_topo(path: Path, raiz: Path) -> bool:
+    cfg = _cfg_cabecalhos()
+    if path.suffix.lower() not in cfg["extensoes"]:
+        return False
+    return _inserir_cabecalho(path, raiz, cfg)
 
 
 def _listar_arquivos_python(
@@ -206,57 +503,47 @@ def _listar_arquivos_python(
     """Lista os arquivos Python processados pelo formatador completo."""
     ignorados = _pastas_nao()
     nome_este_script = Path(__file__).name
-    arquivos: list[Path] = []
-
-    for root, dirs, files in os.walk(raiz):
-        dirs[:] = [d for d in dirs if d not in ignorados]
-
-        for file in files:
-            if (
-                file.endswith(".py")
-                and (incluir_formatar_codigo or file != nome_este_script)
-                and file not in ignorados
-            ):
-                arquivos.append(Path(root) / file)
-
-    return arquivos
-
-
-def _listar_arquivos_com_cabecalho_hashtag(raiz: Path) -> list[Path]:
-    """Lista formatos conhecidos em que # inicia um comentário."""
-    ignorados = _pastas_nao()
-    arquivos: list[Path] = []
-
+    arquivos = []
     for root, dirs, files in os.walk(raiz):
         dirs[:] = [diretorio for diretorio in dirs if diretorio not in ignorados]
         for nome in files:
-            if nome in ignorados:
-                continue
+            if (
+                nome.endswith(".py")
+                and (incluir_formatar_codigo or nome != nome_este_script)
+                and nome not in ignorados
+            ):
+                arquivos.append(Path(root) / nome)
+    return arquivos
 
+
+def _listar_arquivos_cabecalho(raiz: Path, extensoes: set[str]) -> list[Path]:
+    ignorados = _pastas_nao()
+    arquivos = []
+    for root, dirs, files in os.walk(raiz):
+        dirs[:] = [diretorio for diretorio in dirs if diretorio not in ignorados]
+        for nome in files:
             path = Path(root) / nome
-            if _aceita_comentario_hashtag(path.name):
+            if nome not in ignorados and path.suffix.lower() in extensoes:
                 arquivos.append(path)
-
     return arquivos
 
 
 def atualizar_cabecalhos(projeto_path: Path) -> tuple[int, int, list[str]]:
-    """Atualiza .py, .txt e outros formatos conhecidos com comentários #."""
+    """Atualiza os cabeçalhos dos arquivos nas extensões configuradas."""
     raiz = Path(projeto_path)
     if not raiz.is_dir():
         raise NotADirectoryError(f"Projeto não encontrado: {raiz}")
 
-    arquivos = _listar_arquivos_com_cabecalho_hashtag(raiz)
+    cfg = _cfg_cabecalhos()
+    arquivos = _listar_arquivos_cabecalho(raiz, set(cfg["extensoes"]))
     atualizados = 0
     erros: list[str] = []
-
     for path in arquivos:
         try:
-            if _inserir_nome_no_topo(path, raiz, estrito=True):
+            if _inserir_cabecalho(path, raiz, cfg):
                 atualizados += 1
-        except Exception as exc:
+        except (OSError, UnicodeError, ValueError) as exc:
             erros.append(f"{path.relative_to(raiz)}: {exc}")
-
     return len(arquivos), atualizados, erros
 
 # ─────────────────────────────────────────────────────

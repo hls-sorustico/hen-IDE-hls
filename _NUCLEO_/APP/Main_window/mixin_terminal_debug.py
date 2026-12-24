@@ -1,3 +1,4 @@
+# 📁 _NUCLEO_/APP/Main_window/mixin_terminal_debug.py
 """MixinTerminalDebug — execução, debug, breakpoints e terminal.
 
 Parte do pacote main_window/ — ver main_window/__init__.py.
@@ -456,35 +457,56 @@ class MixinTerminalDebug:
         painel_dbg.sincronizar_breakpoints(arquivo, bps)
 
     def abrir_executavel_config(self, modo="executavel"):
-        """Abre ou reutiliza a configuração sem iniciar o build automaticamente."""
+        """Abre a configuração do executável local."""
+        if modo != "executavel":
+            self.statusBar().showMessage(
+                "Use a aba Release para publicar no GitHub.", 5000
+            )
+            return
+        self._abrir_config_executavel("executavel")
+
+    def abrir_release_config(self, modo="release"):
+        """Abre ou reutiliza a configuração do Release."""
+        if modo != "release":
+            self.statusBar().showMessage("Modo de Release inválido.", 5000)
+            return
+        self._abrir_config_executavel("release")
+
+    def _abrir_config_executavel(self, modo: str) -> None:
+        """Abre o editor adequado sem iniciar build ou publicação."""
         from LOG_.log import log
 
         if not self.terminal_tabs.terminal_disponivel:
             self.statusBar().showMessage(
-                "A configuração do executável depende do motor TERMINAIS."
+                "A configuração depende do motor TERMINAIS."
             )
             log.erro(
                 "mixin_terminal_debug.py",
-                "abrir_executavel_config",
+                "_abrir_config_executavel",
                 "o motor TERMINAIS não está disponível",
             )
             return
-        if not self._motor_loader.motor_ativo("EXECUTAVEL"):
+        if not self._motor_loader.motor_ativo("DISTRIBUIR"):
             self.statusBar().showMessage(
-                "O motor EXECUTAVEL está desativado no perfil ativo.", 5000
+                "O motor DISTRIBUIR está desativado no perfil ativo.", 5000
             )
             log.erro(
                 "mixin_terminal_debug.py",
-                "abrir_executavel_config",
-                "o motor EXECUTAVEL está desativado no perfil ativo",
+                "_abrir_config_executavel",
+                "o motor DISTRIBUIR está desativado no perfil ativo",
             )
             return
-        resultado_aba = self.painel_git.mostrar_executavel()
+        mostrar_painel = (
+            self.painel_git.mostrar_release
+            if modo == "release"
+            else self.painel_git.mostrar_executavel
+        )
+        resultado_aba = mostrar_painel()
         if isinstance(resultado_aba, CapabilityUnavailable):
             self.statusBar().showMessage(resultado_aba.message, 5000)
             log.erro(
                 "mixin_terminal_debug.py",
-                "abrir_executavel_config",
+                "_abrir_config_executavel",
                 resultado_aba.message,
             )
             return
@@ -493,31 +515,40 @@ class MixinTerminalDebug:
             QMessageBox.warning(self, "Projeto não selecionado", "Abra um projeto primeiro.")
             log.erro(
                 "mixin_terminal_debug.py",
-                "abrir_executavel_config",
+                "_abrir_config_executavel",
                 "não há um projeto ativo válido",
             )
             return
 
         try:
-            obter_arquivo_config = self._motor_loader.carregar_modulo(
-                "EXECUTAVEL", "config"
-            ).obter_arquivo_config
-            ExecutavelExplorer = self._motor_loader.carregar_modulo(
-                "EXECUTAVEL", "executavel_explorer"
-            ).ExecutavelExplorer
+            config = self._motor_loader.carregar_modulo("DISTRIBUIR", "config")
+            if modo == "release":
+                obter_caminho = config.obter_arquivo_config_release
+                ClasseExplorer = self._motor_loader.carregar_modulo(
+                    "DISTRIBUIR", "release_explorer"
+                ).ReleaseExplorer
+            else:
+                obter_caminho = config.obter_arquivo_config
+                ClasseExplorer = self._motor_loader.carregar_modulo(
+                    "DISTRIBUIR", "executavel_explorer"
+                ).ExecutavelExplorer
         except Exception as exc:
             self.statusBar().showMessage(
-                f"Não foi possível carregar o motor EXECUTAVEL: {exc}", 7000
+                f"Não foi possível carregar o motor DISTRIBUIR: {exc}", 7000
             )
             log.erro(
                 "mixin_terminal_debug.py",
-                "abrir_executavel_config",
-                f"falha ao carregar o painel de build: {exc!r}",
+                "_abrir_config_executavel",
+                f"falha ao carregar o editor: {exc!r}",
             )
             return
 
-        caminho = obter_arquivo_config(projeto)
-        painel = getattr(self.painel_git, "executavel", None)
+        caminho = obter_caminho(projeto)
+        painel = getattr(
+            self.painel_git,
+            "release" if modo == "release" else "executavel",
+            None,
+        )
         for i in range(self.terminal_tabs.count()):
             widget = self.terminal_tabs.widget(i)
             projeto_widget = getattr(widget, "_project_path", None)
@@ -526,7 +557,7 @@ class MixinTerminalDebug:
                 and os.path.normcase(os.path.abspath(projeto_widget))
                 == os.path.normcase(os.path.abspath(projeto))
             )
-            if isinstance(widget, ExecutavelExplorer) and (
+            if isinstance(widget, ClasseExplorer) and (
                 widget._caminho == caminho or mesmo_projeto
             ):
                 widget.set_projeto(projeto)
@@ -537,17 +568,24 @@ class MixinTerminalDebug:
                 widget.setFocus()
                 return
 
-        explorer = ExecutavelExplorer(
+        argumentos = (
+            {"painel_release": painel}
+            if modo == "release"
+            else {"painel_executavel": painel}
+        )
+        explorer = ClasseExplorer(
             caminho,
-            painel_executavel=painel,
             host=self._executable_host,
             projeto_path=projeto,
-            modo=modo,
+            **argumentos,
         )
         indice = self.terminal_tabs.addTab(
             explorer,
-            icone_tema("mdi.package-variant-closed"),
-            "Executável",
+            icone_tema(
+                "mdi.github" if modo == "release"
+                else "mdi.package-variant-closed"
+            ),
+            "Release" if modo == "release" else "Executável",
         )
         self.terminal_tabs.setCurrentIndex(indice)
         self.terminal_tabs.setVisible(True)
@@ -576,7 +614,7 @@ class MixinTerminalDebug:
 
     def abrir_painel_erros(self):
         self.statusBar().showMessage(
-            "O painel de erros não está disponível nesta versão.", 5000
+            "O painel de erros ainda será criado.", 5000
         )
 
     # ══════════════════════════════════════════════════════════════════

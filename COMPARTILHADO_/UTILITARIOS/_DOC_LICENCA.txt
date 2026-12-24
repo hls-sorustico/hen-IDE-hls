@@ -1,3 +1,4 @@
+# 📁 COMPARTILHADO_/UTILITARIOS/_DOC_LICENCA.txt
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 MAPA DE IMPLEMENTAÇÃO — SISTEMA DE LICENÇA
 Sessão 20 · 2026-07-08 · aguardando autorização para implementar

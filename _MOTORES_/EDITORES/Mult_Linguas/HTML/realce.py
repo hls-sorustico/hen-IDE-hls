@@ -1,4 +1,4 @@
-# 📁 _MOTORES_.EDITORES/Funcionalidades/realce_sintaxe_html.py
+# 📁 _MOTORES_/EDITORES/Mult_Linguas/HTML/realce.py
 """
 Realce de sintaxe HTML — suporta:
   - Tags <div>, </div>, <br/>          → palavra-chave (roxo)

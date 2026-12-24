@@ -1,9 +1,11 @@
+# 📁 _MOTORES_/TERMINAIS/pty_backend.py
 """Backend de pseudo-terminal para sessões interativas."""
 
 from __future__ import annotations
 
 import codecs
 import errno
+import importlib.util
 import logging
 import os
 import platform
@@ -15,6 +17,10 @@ import sys
 import threading
 import time
 from COMPARTILHADO_.processos.processo_sem_console import opcoes_processo_sem_console
+from COMPARTILHADO_.terminal_diagnostics import (
+    registrar_evento,
+    registrar_evento_operacional,
+)
 
 
 def codificar_linha_comando(comando, *, tty: bool) -> bytes:
@@ -93,6 +99,11 @@ class TerminalOutputParser:
 
         while indice < len(dados):
             caractere = dados[indice]
+            if caractere in {"\b", "\x7f"}:
+                descarregar_trecho()
+                eventos.append(("move_column_delta", -1))
+                indice += 1
+                continue
             if caractere == "\r":
                 descarregar_trecho()
                 if indice + 1 == len(dados):
@@ -142,6 +153,23 @@ class TerminalOutputParser:
                     except ValueError:
                         coluna = 1
                     eventos.append(("move_column", max(0, coluna - 1)))
+                elif final in {"H", "f"}:
+                    descarregar_trecho()
+                    partes = parametros.split(";")
+                    try:
+                        linha = int(partes[0] or "1")
+                    except (ValueError, IndexError):
+                        linha = 1
+                    try:
+                        coluna = int(partes[1] or "1")
+                    except (ValueError, IndexError):
+                        coluna = 1
+                    eventos.append(
+                        (
+                            "move_cursor",
+                            (max(0, linha - 1), max(0, coluna - 1)),
+                        )
+                    )
                 elif final == "K":
                     descarregar_trecho()
                     try:
@@ -218,6 +246,9 @@ class PtyBackend:
         self._reader_queue = queue.Queue(maxsize=256)
         self._reader_stop = threading.Event()
         self._reader_thread = None
+        self._winpty_close_lock = threading.Lock()
+        self._winpty_handle_closed = False
+        self._winpty_close_pending = False
         self._reader_output_received = threading.Event()
         self._winpty_failure_lock = threading.Lock()
         self._fallback_lock = threading.Lock()
@@ -324,8 +355,7 @@ class PtyBackend:
         self._mode = "posix_pty"
 
     def _iniciar_winpty(self, *, cwd, env):
-        if getattr(sys, "frozen", False):
-            self._preparar_caminhos_winpty_frozen(env)
+        self._preparar_caminhos_winpty(env)
         from winpty import PtyProcess
 
         kwargs = {
@@ -341,6 +371,9 @@ class PtyBackend:
             # Compatibilidade com versões do pywinpty sem o argumento codec.
             self._winpty = PtyProcess.spawn(self._command, **kwargs)
         self.process = self._winpty
+        with self._winpty_close_lock:
+            self._winpty_handle_closed = False
+            self._winpty_close_pending = False
         self._mode = "winpty"
         self.pid = self._obter_pid()
         self._reader_thread = threading.Thread(
@@ -350,59 +383,77 @@ class PtyBackend:
         )
         self._reader_thread.start()
 
-    def _preparar_caminhos_winpty_frozen(self, env):
-        """Encontra e registra os binários WinPTY incluídos no executável."""
+    def _preparar_caminhos_winpty(self, env):
+        """Prepara os diretórios dos binários antes de carregar pywinpty."""
         raizes = []
         meipass = getattr(sys, "_MEIPASS", None)
         if meipass:
             raizes.append(meipass)
-        executavel = getattr(sys, "executable", "")
-        if executavel:
-            raizes.append(os.path.dirname(executavel))
+            raizes.append(os.path.join(meipass, "winpty"))
+
+        especificacao = importlib.util.find_spec("winpty")
+        if especificacao is not None:
+            raizes.extend(especificacao.submodule_search_locations or ())
+            if especificacao.origin:
+                raizes.append(os.path.dirname(especificacao.origin))
 
         diretorios = []
         agente_encontrado = None
         raizes_visitadas = set()
-        nomes_binarios = {"winpty-agent.exe", "winpty.dll"}
+        nomes_binarios = {"winpty-agent.exe", "winpty.dll", "conpty.dll"}
+        raiz_meipass = os.path.abspath(meipass) if meipass else None
         for raiz in raizes:
             raiz = os.path.abspath(raiz)
             chave_raiz = os.path.normcase(raiz)
             if chave_raiz in raizes_visitadas or not os.path.isdir(raiz):
                 continue
             raizes_visitadas.add(chave_raiz)
-            if chave_raiz not in {os.path.normcase(item) for item in diretorios}:
-                diretorios.append(raiz)
-            for pasta, subpastas, arquivos in os.walk(raiz):
-                subpastas[:] = [
-                    nome for nome in subpastas
-                    if nome.lower() not in {"__pycache__", ".git"}
-                ]
-                nomes = {nome.lower() for nome in arquivos}
-                if nomes & nomes_binarios:
-                    if pasta not in diretorios:
-                        diretorios.append(pasta)
-                    agente = next(
-                        (
-                            nome for nome in arquivos
-                            if nome.lower() == "winpty-agent.exe"
-                        ),
-                        None,
-                    )
-                    if agente and agente_encontrado is None:
-                        agente_encontrado = os.path.join(pasta, agente)
+            if raiz_meipass and chave_raiz == os.path.normcase(raiz_meipass):
+                pastas = [raiz, os.path.join(raiz, "winpty")]
+            else:
+                pastas = []
+                for pasta, subpastas, _ in os.walk(raiz):
+                    subpastas[:] = [
+                        nome for nome in subpastas
+                        if nome.lower() not in {"__pycache__", ".git"}
+                    ]
+                    pastas.append(pasta)
+
+            for pasta in pastas:
+                if not os.path.isdir(pasta):
+                    continue
+                try:
+                    arquivos = os.listdir(pasta)
+                except OSError:
+                    continue
+                por_nome = {nome.lower(): nome for nome in arquivos}
+                if not (por_nome.keys() & nomes_binarios):
+                    continue
+                if pasta not in diretorios:
+                    diretorios.append(pasta)
+                agente = por_nome.get("winpty-agent.exe")
+                if agente and agente_encontrado is None:
+                    agente_encontrado = os.path.join(pasta, agente)
 
         self.winpty_agent_path = agente_encontrado
-        path_atual = env.get("PATH", os.environ.get("PATH", ""))
-        partes_path = [parte for parte in path_atual.split(os.pathsep) if parte]
-        conhecidos = {os.path.normcase(os.path.abspath(parte)) for parte in partes_path}
+        prefixo = []
+        conhecidos = set()
         for caminho in diretorios:
             normalizado = os.path.normcase(os.path.abspath(caminho))
             if normalizado not in conhecidos:
-                partes_path.append(caminho)
+                prefixo.append(caminho)
                 conhecidos.add(normalizado)
-        novo_path = os.pathsep.join(partes_path)
-        env["PATH"] = novo_path
-        os.environ["PATH"] = novo_path
+
+        def preceder_path(path_atual):
+            partes = [parte for parte in path_atual.split(os.pathsep) if parte]
+            partes_filtradas = [
+                parte for parte in partes
+                if os.path.normcase(os.path.abspath(parte)) not in conhecidos
+            ]
+            return os.pathsep.join(prefixo + partes_filtradas)
+
+        env["PATH"] = preceder_path(env.get("PATH", os.environ.get("PATH", "")))
+        os.environ["PATH"] = preceder_path(os.environ.get("PATH", ""))
 
         adicionar_dll = getattr(os, "add_dll_directory", None)
         if callable(adicionar_dll):
@@ -451,6 +502,11 @@ class PtyBackend:
 
     def _registrar_erro_leitura_winpty(self, exc):
         mensagem = f"Falha na leitura do PTY WinPTY: {exc}"
+        if self._closed or self._reader_stop.is_set():
+            logging.getLogger(__name__).debug(
+                "Leitura WinPTY encerrada durante shutdown: %s", exc
+            )
+            return
         try:
             from LOG_.log import log
             log.erro("pty_backend.py", "_ler_winpty", mensagem)
@@ -467,6 +523,13 @@ class PtyBackend:
                 )
 
     def _ler_winpty(self):
+        try:
+            self._ler_winpty_loop()
+        finally:
+            if self._winpty_close_pending:
+                self._fechar_handle_winpty()
+
+    def _ler_winpty_loop(self):
         while not self._reader_stop.is_set():
             try:
                 data = self._winpty.read(4096)
@@ -500,6 +563,16 @@ class PtyBackend:
             if data:
                 if isinstance(data, str):
                     data = data.encode("utf-8", errors="replace")
+                registrar_evento(
+                    "pty",
+                    "read",
+                    session_id=getattr(self.parent, "_terminal_id", None),
+                    mode=self._mode,
+                    pid=self.pid,
+                    data_hex=bytes(data).hex(),
+                    text=bytes(data).decode("utf-8", errors="replace"),
+                    reader_thread=threading.current_thread().name,
+                )
                 self._reader_output_received.set()
                 try:
                     self._reader_queue.put(bytes(data), timeout=0.1)
@@ -531,17 +604,10 @@ class PtyBackend:
                 return
             self.winpty_morreu_sem_saida = True
             self.winpty_motivo_falha = "WinPTY morreu antes de produzir saída"
-            processo = self._winpty
 
         self._reader_stop.set()
-        fechar = getattr(processo, "close", None)
-        if callable(fechar):
-            try:
-                fechar()
-            except Exception as exc:
-                logging.getLogger(__name__).debug(
-                    "Fechamento do WinPTY morto ignorado: %s", exc
-                )
+        self._winpty_close_pending = True
+        self._fechar_handle_winpty()
 
     def obter_falha_winpty(self):
         """Lê atomicamente o sinal e o motivo da falha prematura do WinPTY."""
@@ -656,7 +722,18 @@ class PtyBackend:
                     break
                 blocos.append(bloco)
                 total += len(bloco)
-            return b"".join(blocos)
+            data = b"".join(blocos)
+            if data:
+                registrar_evento(
+                    "pty",
+                    "read",
+                    session_id=getattr(self.parent, "_terminal_id", None),
+                    mode=self._mode,
+                    pid=self.pid,
+                    data_hex=data.hex(),
+                    text=data.decode("utf-8", errors="replace"),
+                )
+            return data
 
         if self._mode == "winpty":
             blocos = []
@@ -674,31 +751,123 @@ class PtyBackend:
 
     def escrever(self, data):
         if self._closed:
+            registrar_evento_operacional(
+                "pty",
+                "write_rejected",
+                session_id=getattr(self.parent, "_terminal_id", None),
+                task_id=getattr(self.parent, "_task_trace_id", None),
+                source=getattr(self.parent, "_terminal_write_source", None),
+                reason="closed",
+            )
             return 0
         if isinstance(data, str):
             data = data.encode("utf-8")
         data = bytes(data)
+        source = getattr(self.parent, "_terminal_write_source", None)
+        trace_id = (
+            getattr(self.parent, "_terminal_trace_event_id", None)
+            or getattr(self.parent, "_terminal_write_trace_id", None)
+        )
+        task_id = getattr(self.parent, "_task_trace_id", None)
+        if source is None:
+            if trace_id:
+                source = "keyboard"
+            elif getattr(self.parent, "_suprimindo_setup", False):
+                source = "setup"
+            else:
+                source = "terminal"
+        contexto = {
+            "session_id": getattr(self.parent, "_terminal_id", None),
+            "task_id": task_id,
+            "trace_id": trace_id,
+            "source": source,
+            "mode": self._mode,
+            "pid": self.pid,
+            "bytes_count": len(data),
+        }
+        registrar_evento_operacional("pty", "write_request", **contexto)
+        registrar_evento(
+            "pty",
+            "write",
+            session_id=getattr(self.parent, "_terminal_id", None),
+            mode=self._mode,
+            pid=self.pid,
+            data_hex=data.hex(),
+            text=data.decode("utf-8", errors="replace"),
+        )
 
         if self._mode == "posix_pty" and self._master_fd is not None:
             view = memoryview(data)
             while view:
                 escritos = os.write(self._master_fd, view)
                 view = view[escritos:]
+            registrar_evento_operacional(
+                "pty",
+                "write_result",
+                **contexto,
+                bytes_written=len(data),
+            )
+            registrar_evento(
+                "pty", "write_result",
+                session_id=getattr(self.parent, "_terminal_id", None),
+                mode=self._mode, pid=self.pid, bytes_written=len(data),
+            )
             return len(data)
 
         if self._mode == "winpty":
             if not self._winpty_ativo():
+                registrar_evento_operacional(
+                    "pty",
+                    "write_result",
+                    **contexto,
+                    bytes_written=0,
+                    reason="inactive",
+                )
                 return 0
             try:
-                return self._winpty.write(data.decode("utf-8", errors="replace"))
+                escritos = self._winpty.write(
+                    data.decode("utf-8", errors="replace")
+                )
+                registrar_evento_operacional(
+                    "pty",
+                    "write_result",
+                    **contexto,
+                    bytes_written=escritos,
+                )
+                registrar_evento(
+                    "pty", "write_result",
+                    session_id=getattr(self.parent, "_terminal_id", None),
+                    mode=self._mode, pid=self.pid, bytes_written=escritos,
+                )
+                return escritos
             except Exception as exc:
                 logging.getLogger(__name__).debug(
                     "Escrita no PTY Winpty ignorada: %s", exc
                 )
+                registrar_evento_operacional(
+                    "pty",
+                    "write_result",
+                    **contexto,
+                    bytes_written=0,
+                    reason="error",
+                    error_type=type(exc).__name__,
+                )
                 return 0
 
         if self._mode == "qprocess":
-            return self.process.write(data)
+            escritos = self.process.write(data)
+            registrar_evento_operacional(
+                "pty",
+                "write_result",
+                **contexto,
+                bytes_written=escritos,
+            )
+            registrar_evento(
+                "pty", "write_result",
+                session_id=getattr(self.parent, "_terminal_id", None),
+                mode=self._mode, pid=self.pid, bytes_written=escritos,
+            )
+            return escritos
 
         return 0
 
@@ -848,6 +1017,7 @@ class PtyBackend:
         if self._mode in {"winpty", "qprocess"}:
             pid = self._obter_pid()
             if self._mode == "winpty":
+                self._reader_stop.set()
                 try:
                     enviar = getattr(self._winpty, "sendintr", None)
                     if callable(enviar):
@@ -859,33 +1029,66 @@ class PtyBackend:
                     )
                     pass
             else:
-                try:
-                    self.process.terminate()
-                except (AttributeError, RuntimeError):
-                    pass
+                processo_encerrado = self._encerrar_qprocess(timeout)
 
-            if pid:
-                self._taskkill(pid, force=False)
-            self._aguardar_windows(timeout)
-            if pid:
-                self._taskkill(pid, force=True)
-            if self._mode == "qprocess":
-                try:
-                    if self.esta_ativo():
-                        self.process.kill()
-                        self.process.waitForFinished(300)
-                except (AttributeError, RuntimeError):
-                    pass
-            else:
+            if self._mode == "winpty":
+                if pid:
+                    self._taskkill(pid, force=False)
+                self._aguardar_windows(timeout)
+                if pid:
+                    self._taskkill(pid, force=True)
                 try:
                     if self.esta_ativo():
                         self._terminar_winpty()
                 except (AttributeError, PermissionError, ProcessLookupError, OSError, RuntimeError, TypeError):
                     pass
             self._fechar_winpty()
-            return True
+            return processo_encerrado if self._mode == "qprocess" else True
 
         return False
+
+    def _encerrar_qprocess(self, timeout):
+        processo = self.process
+        if processo is None:
+            return True
+
+        try:
+            processo.terminate()
+        except (AttributeError, RuntimeError):
+            pass
+        try:
+            processo.waitForFinished(1000)
+        except (AttributeError, RuntimeError):
+            pass
+
+        pid = self._obter_pid()
+        if pid:
+            self._taskkill(pid, force=False)
+        self._aguardar_windows(timeout)
+        if pid:
+            self._taskkill(pid, force=True)
+
+        if not self.esta_ativo():
+            return True
+        try:
+            processo.kill()
+        except (AttributeError, RuntimeError):
+            pass
+        try:
+            processo.waitForFinished(3000)
+        except (AttributeError, RuntimeError):
+            pass
+        if self.esta_ativo():
+            try:
+                processo.waitForFinished(-1)
+            except (AttributeError, RuntimeError):
+                pass
+        encerrado = not self.esta_ativo()
+        if not encerrado:
+            logging.getLogger(__name__).error(
+                "QProcess permaneceu ativo após terminate/kill e aguardo."
+            )
+        return encerrado
 
     @staticmethod
     def _sinalizar_grupo(grupo, sinal):
@@ -1072,8 +1275,30 @@ class PtyBackend:
 
     def _fechar_winpty(self):
         self._reader_stop.set()
+        self._winpty_close_pending = True
+        thread = self._reader_thread
+        if (
+            thread is not None
+            and thread is not threading.current_thread()
+            and thread.is_alive()
+        ):
+            thread.join(timeout=2)
+        if thread is not None and thread.is_alive():
+            logging.getLogger(__name__).warning(
+                "A thread leitora WinPTY ainda está ativa; "
+                "o handle será fechado quando a leitura terminar."
+            )
+            return False
+        return self._fechar_handle_winpty()
+
+    def _fechar_handle_winpty(self):
+        with self._winpty_close_lock:
+            if self._winpty_handle_closed or self._winpty is None:
+                return True
+            self._winpty_handle_closed = True
+            processo = self._winpty
         try:
-            fechar = getattr(self._winpty, "close", None)
+            fechar = getattr(processo, "close", None)
         except Exception as exc:
             logging.getLogger(__name__).debug(
                 "Fechamento do PTY Winpty indisponível: %s", exc
@@ -1084,8 +1309,7 @@ class PtyBackend:
                 fechar()
             except Exception:
                 pass
-        if self._reader_thread and self._reader_thread.is_alive():
-            self._reader_thread.join(timeout=0.2)
+        return True
 
     def _descartar_winpty_parcial(self):
         """Não deixa ConPTY vivo se a inicialização do leitor falhar."""
@@ -1105,8 +1329,9 @@ class PtyBackend:
                     pass
             except Exception:
                 pass
-        self._fechar_winpty()
-        self._winpty = None
+        handle_fechado = self._fechar_winpty()
+        if handle_fechado:
+            self._winpty = None
+            self._reader_thread = None
         self.process = None
-        self._reader_thread = None
         self._mode = "not_started"

@@ -153,7 +153,7 @@ A árvore de arquivos não é um motor: é um componente permanente do núcleo e
 | Git/GitHub | `_MOTORES_/GITS/` | Operações Git do projeto, autenticação e contas GitHub, repositórios, diferenças, branches e histórico. |
 | Buscas | `_MOTORES_/BUSCAS/` | Despacho de buscas por arquivos, texto, linhas, símbolos, anotações e comandos. |
 | Ambiente Python | `_MOTORES_/AMBIENTE_python/` | Seleção de interpretador, gerenciamento de pacotes e migração da venv do projeto. |
-| Executável | `_MOTORES_/EXECUTAVEL/` | Configuração e processo de build local e de release do projeto aberto. |
+| Distribuição | `_MOTORES_/DISTRIBUIR/` | Build local do executável e publicação de Release; a aba APK está preparada para desenvolvimento futuro. |
 | Venv compartilhada | `_MOTORES_/_VENV_HEN_/` | Interface de gerenciamento do ambiente Python compartilhado usado por recursos da própria IDE em runtime. |
 | Inteligência Artificial | `_MOTORES_/INTELIGENCIA_ARTIFICIAL/` | Assistentes, agentes, ferramentas e HenTree. |
 | SAC | `_MOTORES_/SAC/` | Análise do projeto, contexto e documentação. |
@@ -165,7 +165,7 @@ Alguns detalhes internos importantes:
   `Funcionalidades/`, `Autocomplete/`, `Editor_hen/`, `Indexador/`, `Outline/`
   e `Ui/`.
 - O motor `TERMINAIS` inclui `Debug/`, `Mult_Terminais/` e `Tarefas/`.
-- O motor `EXECUTAVEL` separa partes de build local em `exec_local/` e release
+- O motor `DISTRIBUIR` separa partes de build local em `exec_local/` e release
   em `release/`.
 - A integração entre File Tree e Git usa o contrato `FileTreeHost`/`GitHost`;
   `GITS` não depende da presença de um motor `FILE_TREE`.
@@ -227,7 +227,7 @@ Existe uma base de contratos em `_NUCLEO_/contratos.py`:
   pacotes do projeto não dependem de TERMINAIS ou VENV_HEN;
 - `ExecutableHost` fornece projeto, tema, status, execução de processos de build,
   consulta opcional da venv compartilhada e operações Git autenticadas sem
-  entregar o token ao motor EXECUTAVEL;
+  entregar o token ao motor DISTRIBUIR;
 - `SharedVenvHost` fornece caminhos e estado da venv compartilhada, tema e status;
 - `CapabilityUnavailable` representa uma capacidade que não está disponível;
 - `MotorDesativado`, `MotorAusente`, `MotorFalhou` e

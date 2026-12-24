@@ -1,4 +1,4 @@
-# _MOTORES_.EDITORES/Mult_Linguas/Dockerfile/__init__.py
+# 📁 _MOTORES_/EDITORES/Mult_Linguas/Dockerfile/__init__.py
 """
 DockerfileProvider — suporte para Dockerfile.
 

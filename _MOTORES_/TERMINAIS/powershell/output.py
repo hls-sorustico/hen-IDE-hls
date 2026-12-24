@@ -1,3 +1,4 @@
+# 📁 _MOTORES_/TERMINAIS/powershell/output.py
 """Responsabilidades de output do terminal PowerShell."""
 
 from ._shared import *
@@ -5,6 +6,26 @@ from ._shared import *
 
 class OutputMixin:
     def _processar_saida(self, text):
+        from COMPARTILHADO_.terminal_diagnostics import (
+            registrar_evento,
+            registrar_evento_operacional,
+        )
+
+        registrar_evento(
+            "powershell",
+            "output_received",
+            session_id=getattr(self, "_terminal_id", None),
+            mode=getattr(self._pty_backend, "mode", None),
+            text=text,
+        )
+        registrar_evento_operacional(
+            "powershell",
+            "output_received",
+            session_id=getattr(self, "_terminal_id", None),
+            task_id=getattr(self, "_task_trace_id", None),
+            mode=getattr(self._pty_backend, "mode", None),
+            output_chars=len(text),
+        )
         prompt_qprocess_cwd = None
         prompt_qprocess_concluido = False
         if (
@@ -37,7 +58,9 @@ class OutputMixin:
                 else:
                     # Prompt ainda não chegou → aguarda próximo readyRead
                     self._aguardando_prompt_natural = True
-                    QTimer.singleShot(1000, self._fallback_aguardo_prompt)
+                    self._agendar_callback_sessao(
+                        1000, self._fallback_aguardo_prompt
+                    )
             elif self._aguardando_prompt_natural:
                 # Próximo readyRead: verifica padrão de prompt do PS
                 prompt = self._extrair_prompt_terminal(text)
@@ -85,7 +108,7 @@ class OutputMixin:
         # Remove apenas a linha do sentinela, preservando todas as outras quebras
         text = re.sub(r'HEN_SETUP_OK\r?\n?', '', text)
         if text:
-            self._inserir_ansi(self._traduzir_saida_sem_prompt(text))
+            self._inserir_ansi(self._traduzir_saida_terminal(text))
         self._mark_input_start()
         self._detectar_pip_instalado(text)
         self._detectar_servidor(text)
@@ -174,6 +197,12 @@ class OutputMixin:
                 resultado.message,
             )
 
+    def _traduzir_saida_terminal(self, text: str) -> str:
+        backend = getattr(self, "_pty_backend", None)
+        if backend is not None and backend.is_tty():
+            return text
+        return self._traduzir_saida_sem_prompt(text)
+
 
     def _avisar_aba_pacotes(self) -> None:
         """Pede ao núcleo a atualização da aba Pacotes, se disponível."""
@@ -198,12 +227,14 @@ class OutputMixin:
         block = cursor.block()
         self._terminal_output_line_start = block.position()
         self._terminal_output_column = max(0, cursor.position() - block.position())
+        self._terminal_output_screen_row_origin = None
 
 
     def _resetar_saida_terminal(self) -> None:
         self._terminal_output_parser.reset()
         self._terminal_output_line_start = 0
         self._terminal_output_column = 0
+        self._terminal_output_screen_row_origin = None
         cursor = self.console.textCursor()
         cursor.movePosition(QTextCursor.End)
         self.console.setTextCursor(cursor)
@@ -222,7 +253,6 @@ class OutputMixin:
             cursor = QTextCursor(documento)
             cursor.setPosition(fim)
             cursor.insertText(" ", formato)
-            self._terminal_output_column += 1
             bloco = documento.findBlock(inicio)
             fim = inicio + max(0, bloco.length() - 1)
 
@@ -251,7 +281,9 @@ class OutputMixin:
 
         if self._terminal_output_column > largura:
             while self._terminal_output_column > largura:
-                self._inserir_caractere_saida(" ", formato)
+                cursor = QTextCursor(documento)
+                cursor.setPosition(fim)
+                cursor.insertText(" ", formato)
                 bloco = documento.findBlock(self._terminal_output_line_start)
                 fim = bloco.position() + max(0, bloco.length() - 1)
                 largura = fim - bloco.position()
@@ -338,6 +370,17 @@ class OutputMixin:
             self._terminal_output_column = max(
                 0, self._terminal_output_column + int(valor)
             )
+        elif tipo == "move_cursor":
+            linha, coluna = valor
+            origem = self._terminal_output_screen_row_origin
+            if origem is None:
+                origem = linha
+                self._terminal_output_screen_row_origin = origem
+            linhas = max(1, int(getattr(self, "_terminal_pty_rows", 24)))
+            colunas = max(1, int(getattr(self, "_terminal_pty_columns", 80)))
+            linha_relativa = min(max(0, linha - origem), linhas - 1)
+            coluna = min(max(0, coluna), colunas - 1)
+            self._terminal_output_column = linha_relativa * colunas + coluna
         elif tipo == "clear_line":
             modo = int(valor)
             coluna = min(inicio + self._terminal_output_column, fim)
@@ -361,10 +404,112 @@ class OutputMixin:
             cursor.insertText("\n")
             self._terminal_output_line_start = cursor.position()
             self._terminal_output_column = 0
+            self._terminal_output_screen_row_origin = None
 
+
+    def _estado_diagnostico_saida(self):
+        cursor = self.console.textCursor()
+        return {
+            "input_start": self._input_start,
+            "document_cursor": cursor.position(),
+            "document_selection": cursor.selectedText(),
+            "document_tail": self.console.toPlainText()[-500:],
+            "output_line_start": self._terminal_output_line_start,
+            "output_column": self._terminal_output_column,
+        }
+
+    def _estado_rastro_saida(self):
+        cursor = self.console.textCursor()
+        return {
+            "document_length": self.console.document().characterCount(),
+            "document_cursor": cursor.position(),
+            "selection_length": len(cursor.selectedText()),
+            "output_line_start": self._terminal_output_line_start,
+            "output_column": self._terminal_output_column,
+        }
+
+    def _rastrear_controles_ansi(self, raw: bytes) -> None:
+        if not getattr(self, "_ansi_trace_ativo", False):
+            return
+        from COMPARTILHADO_.terminal_diagnostics import (
+            extrair_controles_ansi,
+            registrar_controles_ansi,
+        )
+
+        controles, pendente, dentro_osc = extrair_controles_ansi(
+            raw,
+            getattr(self, "_ansi_trace_pending", b""),
+            getattr(self, "_ansi_trace_in_osc", False),
+        )
+        self._ansi_trace_pending = pendente
+        self._ansi_trace_in_osc = dentro_osc
+        registrar_controles_ansi(
+            getattr(self, "_terminal_id", None),
+            controles,
+        )
 
     def _inserir_ansi(self, text: str):
-        for tipo, valor in self._terminal_output_parser.feed(text):
+        from COMPARTILHADO_.terminal_diagnostics import (
+            registrar_evento,
+            registrar_evento_operacional,
+        )
+
+        registrar_evento(
+            "powershell",
+            "render_before",
+            session_id=getattr(self, "_terminal_id", None),
+            text=text,
+            **self._estado_diagnostico_saida(),
+        )
+        registrar_evento_operacional(
+            "powershell",
+            "render_before",
+            session_id=getattr(self, "_terminal_id", None),
+            task_id=getattr(self, "_task_trace_id", None),
+            output_chars=len(text),
+            ansi_escape_count=text.count("\x1b"),
+            **self._estado_rastro_saida(),
+        )
+        self._processar_ansi(text)
+        registrar_evento(
+            "powershell",
+            "render_after",
+            session_id=getattr(self, "_terminal_id", None),
+            **self._estado_diagnostico_saida(),
+        )
+        registrar_evento_operacional(
+            "powershell",
+            "render_after",
+            session_id=getattr(self, "_terminal_id", None),
+            task_id=getattr(self, "_task_trace_id", None),
+            output_chars=len(text),
+            ansi_escape_count=text.count("\x1b"),
+            **self._estado_rastro_saida(),
+        )
+
+    def _processar_ansi(self, text: str):
+        eventos = self._terminal_output_parser.feed(text)
+        controles = {}
+        texto_parseado = 0
+        for tipo, valor in eventos:
+            if tipo == "text":
+                texto_parseado += len(valor)
+            else:
+                controles[tipo] = controles.get(tipo, 0) + 1
+        from COMPARTILHADO_.terminal_diagnostics import (
+            registrar_evento_operacional,
+        )
+
+        registrar_evento_operacional(
+            "powershell",
+            "ansi_parsed",
+            session_id=getattr(self, "_terminal_id", None),
+            task_id=getattr(self, "_task_trace_id", None),
+            parser_events=len(eventos),
+            parser_text_chars=texto_parseado,
+            parser_control_counts=controles,
+        )
+        for tipo, valor in eventos:
             if tipo == "text":
                 for chunk, formato in _parse_ansi(
                     valor, self._cores_ansi, self._cor_texto, self._cor_fundo

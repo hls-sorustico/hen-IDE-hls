@@ -1,9 +1,16 @@
-# 📁 _MOTORES_/FileTree/_STATUS_FILETREE_.txt
+# 📁 _NUCLEO_/FILE_TREE/_STATUS_FILETREE_.txt
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
   hen IDE — Componente permanente _NUCLEO_.FILE_TREE
-  Última atualização: 2026-11-30 (subprocessos seguros e abertura do Explorer)
+  Última atualização: 2026-12-19 (linhas-guia da hierarquia configuráveis)
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+• Arquivos e outras folhas do primeiro nível recebem uma guia horizontal
+  discreta no espaço da seta, indicando vínculo com a raiz sem sugerir expansão.
+• O botão da barra oculta/mostra todas as linhas-guia, incluindo as trilhas
+  entre pastas aninhadas. A escolha persiste em QSettings.
+• As setas de expansão permanecem visíveis quando as linhas-guia são ocultadas.
+• A pintura visual não foi validada nesta máquina porque PySide6 não está instalado.
 
 • `git status`/`git add` declaram pipes e handles seguros; Explorer abre via
   `os.startfile` no Windows, sem criar subprocesso que herde streams nulos.
@@ -199,3 +206,21 @@ PROBLEMAS CONHECIDOS  ⚠️
    _ao_clique_simples(): em staging, clique togla checkbox (não abre arquivo)
    _eh_pasta_no_status(): detecta pastas no dict sem acessar disco
    trocar_pack_icones(): delegate recriado já com staging_checks e estado atual
+
+--- 2026-12-18: Alinhamento dos itens da raiz ---
+✅ _modelo.py _ArvoreArquivos: novo helper _pais_ate_raiz() — sobe pelos pais
+   parando quando o pai tem o mesmo caminho no modelo fonte que o rootIndex()
+   (além da comparação por igualdade de índice). _nivel() passou a usá-lo.
+✅ drawBranches() monta os ancestrais pelo mesmo helper, mantendo setas e
+   trilhas coerentes com o recuo.
+   Motivo: com ordenação dinâmica no proxy, o QModelIndex da raiz guardado no
+   tree podia não ser idêntico ao pai devolvido pelos itens da raiz; a
+   comparação só por igualdade somava um nível e desalinhava os arquivos da
+   raiz em relação às pastas.
+
+--- 2026-12-18: Nível da árvore calculado pelo caminho relativo ---
+✅ _modelo.py _ArvoreArquivos._nivel(): passa a calcular o nível pelo
+   caminho relativo à raiz no modelo fonte (arquivo solto da raiz = 0, filho
+   de pasta = 1). Mantém _pais_ate_raiz() como reserva. Assim o recuo dos
+   arquivos da raiz não depende de o parent() do proxy ser igual ao
+   rootIndex() — no Windows o proxy devolvia um nível a mais nos arquivos.

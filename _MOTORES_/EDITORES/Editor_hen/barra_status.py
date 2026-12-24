@@ -1,4 +1,4 @@
-# 📁 _EDITOR_/Funcionalidades/barra_status.py
+# 📁 _MOTORES_/EDITORES/Editor_hen/barra_status.py
 """
 BarraStatus  — rodapé horizontal do CodeEditor, colado na borda inferior.
 BarraOutline — rodapé horizontal do PainelOutline, usa as mesmas cores/altura.

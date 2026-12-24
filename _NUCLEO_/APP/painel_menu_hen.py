@@ -1,4 +1,4 @@
-# 📁 _NUCLEO_.APP/painel_menu_hen.py
+# 📁 _NUCLEO_/APP/painel_menu_hen.py
 """
 PainelMenuhen — aba de menu da IDE exibida no TerminalTabWidget.
 Substitui o QMenu popup do botão 'hen', listando todas as opções

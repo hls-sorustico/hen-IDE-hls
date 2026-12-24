@@ -55,6 +55,8 @@ que não foi o usuário quem escreveu.
 
 
 class HenWorker(_WorkerBase):
+    papel = "hen"
+
     analise_pronta = Signal(str)
     erro           = Signal(str)
 

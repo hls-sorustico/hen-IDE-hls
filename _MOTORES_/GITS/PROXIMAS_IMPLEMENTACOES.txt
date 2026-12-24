@@ -1,4 +1,4 @@
-# 📁 _MOTORES_/Git/PROXIMAS_IMPLEMENTACOES.txt
+# 📁 _MOTORES_/GITS/PROXIMAS_IMPLEMENTACOES.txt
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 hen IDE — Módulo _MOTORES_/Git

@@ -1,3 +1,4 @@
+# 📁 _NUCLEO_/APP/intelligence_host_adapter.py
 """Fronteira entre o motor de IA e as capacidades opcionais da IDE."""
 
 from __future__ import annotations
@@ -104,13 +105,15 @@ class LegacyMainWindowIntelligenceHost:
         path: str | None,
         lines: tuple[int, int] | None = None,
         content: str | None = None,
+        diagnostics: list[dict] | None = None,
+        modified: bool = False,
     ) -> EditorActionResult:
         resultado = self.set_active_file(path)
         if isinstance(resultado, CapabilityUnavailable):
             return resultado
         atualizar = getattr(self._painel_ia, "atualizar_contexto_editor", None)
         if callable(atualizar):
-            atualizar(path, lines, content)
+            atualizar(path, lines, content, diagnostics, modified)
         return None
 
     def anexar_contexto_chat(
@@ -152,6 +155,36 @@ class LegacyMainWindowIntelligenceHost:
             conteudo=conteudo,
             focar_input=focar_input,
         )
+        return None
+
+    def enviar_saida_terminal_chat(
+        self,
+        conteudo: str,
+        origem: str,
+    ) -> EditorActionResult:
+        janela = self._window
+        carregar = getattr(janela, "_carregar_paineis_inteligencia", None)
+        if not callable(carregar) or not carregar():
+            return CapabilityUnavailable(
+                "enviar_saida_terminal_chat",
+                "O painel de IA não pôde ser inicializado.",
+            )
+        if not self._motor_ativo("INTELIGENCIA_ARTIFICIAL"):
+            return self._indisponivel(
+                "enviar_saida_terminal_chat", "INTELIGENCIA_ARTIFICIAL"
+            )
+        painel = self._painel_ia
+        injetar = getattr(painel, "injetar_contexto_terminal", None)
+        if not callable(injetar):
+            return CapabilityUnavailable(
+                "enviar_saida_terminal_chat",
+                "O painel de IA não aceita saída do terminal.",
+            )
+        alternar = getattr(janela, "alternar_painel_ia", None)
+        card = getattr(janela, "_card_ia", None)
+        if card is not None and not card.isVisible() and callable(alternar):
+            alternar()
+        injetar(str(conteudo or "").strip(), str(origem or "Terminal"))
         return None
 
     def open_file(self, path: str) -> EditorActionResult:
@@ -484,7 +517,7 @@ class LegacyMainWindowIntelligenceHost:
         if not python:
             return CapabilityUnavailable(
                 "project_venv",
-                "A venv do projeto não está disponível; o Python da IDE não será usado.",
+                "A .venv do projeto não está disponível; o Python da IDE não será usado.",
             )
         return str(python)
 
@@ -541,18 +574,22 @@ class LegacyMainWindowIntelligenceHost:
                     util = self._window._motor_loader.carregar_modulo(
                         "AMBIENTE_python", "hen_pacotes_util"
                     )
-                    nome, versao = util.extrair_nome_versao(pacote)
+                    nome, versao = util.normalizar_spec_pacote(pacote)
                     util.registrar(raiz, nome, versao)
-                except Exception as exc:
-                    try:
-                        from LOG_.log import log
-                        log.aviso(
-                            "intelligence_host_adapter.py",
-                            "install_project_package",
-                            f"pacote instalado, mas não registrado: {exc}",
-                        )
-                    except Exception:
-                        pass
+                except (
+                    ImportError,
+                    AttributeError,
+                    OSError,
+                    RuntimeError,
+                    ValueError,
+                ) as exc:
+                    from LOG_.log import log
+
+                    log.aviso(
+                        "intelligence_host_adapter.py",
+                        "install_project_package",
+                        f"pacote instalado, mas não registrado: {exc}",
+                    )
             on_finished(int(code), texto)
             if processo in self._processes:
                 self._processes.remove(processo)
@@ -560,6 +597,74 @@ class LegacyMainWindowIntelligenceHost:
         processo.finished.connect(terminou)
         processo.start(python, ["-m", "pip", "install", pacote])
         self._processes.append(processo)
+        return None
+
+    def validate_project_package_install(
+        self, package: str
+    ) -> EditorActionResult:
+        """Valida o motor, a especificação e a .venv antes de HEN-PIP."""
+        if not self._motor_ativo("AMBIENTE_python"):
+            return self._indisponivel(
+                "install_project_package", "AMBIENTE_python"
+            )
+        if not _PACKAGE_SPEC.fullmatch(package.strip()):
+            return CapabilityUnavailable(
+                "install_project_package",
+                "O nome do pacote contém caracteres inválidos.",
+            )
+        raiz = self.project_path
+        if not raiz:
+            return CapabilityUnavailable(
+                "install_project_package",
+                "Abra um projeto antes de instalar pacotes.",
+            )
+        python = self._python_da_venv(raiz)
+        if isinstance(python, CapabilityUnavailable):
+            return python
+        return None
+
+    def register_installed_packages(
+        self, package_specs: Sequence[str]
+    ) -> EditorActionResult:
+        """Registra instalações concluídas pela IA no índice do projeto."""
+        if not self._motor_ativo("AMBIENTE_python"):
+            return self._indisponivel(
+                "register_installed_packages", "AMBIENTE_python"
+            )
+        raiz = self.project_path
+        if not raiz:
+            return CapabilityUnavailable(
+                "register_installed_packages",
+                "Abra um projeto para registrar os pacotes instalados.",
+            )
+        loader = getattr(self._window, "_motor_loader", None)
+        carregar = getattr(loader, "carregar_modulo", None)
+        if not callable(carregar):
+            return CapabilityUnavailable(
+                "register_installed_packages",
+                "O carregador do motor de pacotes não está disponível.",
+            )
+        try:
+            util = carregar("AMBIENTE_python", "hen_pacotes_util")
+            for spec in package_specs:
+                nome, versao = util.normalizar_spec_pacote(spec)
+                util.registrar(raiz, nome, versao)
+        except Exception as exc:
+            return CapabilityUnavailable(
+                "register_installed_packages",
+                f"Não foi possível registrar os pacotes instalados: {exc}",
+            )
+
+        terminais = getattr(self._window, "terminal_tabs", None)
+        atualizar = getattr(terminais, "atualizar_aba_pacotes", None)
+        if callable(atualizar):
+            try:
+                atualizar()
+            except Exception as exc:
+                return CapabilityUnavailable(
+                    "register_installed_packages",
+                    f"Pacote registrado, mas a aba Pacotes não foi atualizada: {exc}",
+                )
         return None
 
     def open_shared_venv(self, package: str | None = None) -> EditorActionResult:
@@ -697,20 +802,26 @@ class LegacyMainWindowIntelligenceHost:
                 "show_status", f"Não foi possível atualizar a barra de status: {exc}"
             )
 
-    def obter_contexto_pagina_ativa(self):
-        """A IA só recebe contexto web quando invoca esta capacidade."""
+    def solicitar_contexto_pagina_ativa(self) -> EditorActionResult:
+        """Pede ao navegador uma captura assíncrona após ação explícita."""
         if not self._motor_ativo("NAVEGADOR"):
             return self._indisponivel(
-                "obter_contexto_pagina_ativa", "NAVEGADOR"
+                "solicitar_contexto_pagina_ativa", "NAVEGADOR"
             )
         navegador = getattr(self._window, "_navegador_host", None)
-        obter = getattr(navegador, "obter_contexto_pagina_ativa", None)
-        if not callable(obter):
+        solicitar = getattr(navegador, "solicitar_contexto_pagina_ia", None)
+        if not callable(solicitar):
             return CapabilityUnavailable(
-                "obter_contexto_pagina_ativa",
+                "solicitar_contexto_pagina_ativa",
                 "O host do NAVEGADOR não está disponível.",
             )
-        return obter()
+        try:
+            return solicitar()
+        except (RuntimeError, TypeError) as exc:
+            return CapabilityUnavailable(
+                "solicitar_contexto_pagina_ativa",
+                f"Não foi possível solicitar a página ao navegador: {exc}",
+            )
 
     def encerrar(self) -> None:
         for processo in tuple(self._processes):

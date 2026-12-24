@@ -1,3 +1,4 @@
+# 📁 _MOTORES_/EDITORES/Editor_hen/autocomplete/autocomplete.py
 """Ponto de entrada do autocomplete usado pelo Editor Hen.
 
 O gerenciador geral continua implementado em ``CONFIGURA_`` porque ele

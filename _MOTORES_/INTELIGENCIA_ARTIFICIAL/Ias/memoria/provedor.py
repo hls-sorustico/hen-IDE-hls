@@ -40,6 +40,11 @@ from langchain_core.outputs import (
 )
 
 from LOG_.log import log
+from .._chunks import (
+    limite_menor_para_custo as _limite_menor_para_custo,
+    texto_do_chunk as _texto_do_chunk,
+)
+
 # ── Helpers de conversão de mensagens ────────────────────────────────────────
 
 def _msgs_para_dict(messages: List[BaseMessage]) -> list:
@@ -154,13 +159,50 @@ class ProvedorHen(BaseChatModel):
             f"tipo={self.tipo} | url={self.url_base} | modelo={self.modelo}",
         )
 
-        if self.tipo == "interna":
+        streamed_chars = 0
+        erro_stream: Exception | None = None
+        try:
+            fonte = (
+                self._stream_ollama(msgs, run_manager)
+                if self.tipo == "interna"
+                else self._stream_rede(msgs, run_manager)
+            )
+            for chunk in fonte:
+                conteudo = _texto_do_chunk(chunk)
+                if conteudo:
+                    streamed_chars += len(conteudo)
+                yield chunk
+        except Exception as exc:
+            erro_stream = exc
 
-            yield from self._stream_ollama(msgs, run_manager)
+        if streamed_chars > 0 and erro_stream is not None:
+            raise erro_stream
+        if streamed_chars > 0:
+            return
+        if erro_stream is not None:
+            raise erro_stream
 
-        else:
-
-            yield from self._stream_rede(msgs, run_manager)
+        log.aviso(
+            "memoria/provedor.py",
+            "_stream",
+            "Streaming encerrou sem conteúdo; tentando chamada síncrona no mesmo provedor.",
+        )
+        resultado = self._generate(
+            messages,
+            stop=stop,
+            run_manager=run_manager,
+            **kwargs,
+        )
+        texto = resultado.generations[0].message.content or ""
+        if not texto:
+            raise RuntimeError(
+                "A IA não retornou conteúdo nem no streaming nem na chamada síncrona. "
+                "Selecione um modelo específico nas configurações da IA "
+                "(em vez de openrouter/free)."
+            )
+        if run_manager:
+            run_manager.on_llm_new_token(str(texto))
+        yield ChatGenerationChunk(message=AIMessageChunk(content=str(texto)))
 
     # ── Implementações OpenAI-compatible (rede) ───────────────────────────────
 
@@ -179,14 +221,31 @@ class ProvedorHen(BaseChatModel):
                 "Edite o provedor e preencha a URL da API."
             )
 
-        client = OpenAI(base_url=url, api_key=self.api_key or "sem-chave")
-        resposta = client.chat.completions.create(
-            model=self.modelo,
-            messages=msgs,
-            max_tokens=self.max_tokens,
-            temperature=self.temperatura,
-            stream=False,
+        client = OpenAI(
+            base_url=url,
+            api_key=self.api_key or "sem-chave",
+            timeout=self.timeout,
         )
+        limite = self.max_tokens
+        while True:
+            try:
+                resposta = client.chat.completions.create(
+                    model=self.modelo,
+                    messages=msgs,
+                    max_tokens=limite,
+                    temperature=self.temperatura,
+                    stream=False,
+                )
+                break
+            except Exception as exc:
+                novo = _limite_menor_para_custo(exc, limite)
+                if novo is None:
+                    raise
+                log.aviso(
+                    "memoria/provedor.py", "_generate_rede",
+                    f"custo acima do saldo; repetindo com max_tokens={novo}",
+                )
+                limite = novo
 
         return resposta.choices[0].message.content or ""
 
@@ -209,14 +268,31 @@ class ProvedorHen(BaseChatModel):
                 "Edite o provedor e preencha a URL da API."
             )
 
-        client = OpenAI(base_url=url, api_key=self.api_key or "sem-chave")
-        stream = client.chat.completions.create(
-            model=self.modelo,
-            messages=msgs,
-            max_tokens=self.max_tokens,
-            temperature=self.temperatura,
-            stream=True,
+        client = OpenAI(
+            base_url=url,
+            api_key=self.api_key or "sem-chave",
+            timeout=self.timeout,
         )
+        limite = self.max_tokens
+        while True:
+            try:
+                stream = client.chat.completions.create(
+                    model=self.modelo,
+                    messages=msgs,
+                    max_tokens=limite,
+                    temperature=self.temperatura,
+                    stream=True,
+                )
+                break
+            except Exception as exc:
+                novo = _limite_menor_para_custo(exc, limite)
+                if novo is None:
+                    raise
+                log.aviso(
+                    "memoria/provedor.py", "_stream_rede",
+                    f"custo acima do saldo; repetindo com max_tokens={novo}",
+                )
+                limite = novo
 
         full = ""
         for chunk in stream:

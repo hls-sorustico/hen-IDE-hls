@@ -1,3 +1,4 @@
+# 📁 COMPARTILHADO_/ajuda/conteudos/editor.py
 """Ajuda da área central do editor de código."""
 
 from CONFIGURA_.gerenciador_tema import tema_global

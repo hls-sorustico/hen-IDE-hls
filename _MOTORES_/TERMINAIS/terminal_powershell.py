@@ -1,3 +1,4 @@
+# 📁 _MOTORES_/TERMINAIS/terminal_powershell.py
 """Fachada de compatibilidade para o terminal PowerShell."""
 
 from _MOTORES_.TERMINAIS.powershell import *

@@ -1,4 +1,4 @@
-# 📁 _MOTORES_.TERMINAIS/cursor_terminal.py
+# 📁 _MOTORES_/TERMINAIS/cursor_terminal.py
 """
 CursorTerminal — cursor personalizado (forma + piscar + cor) para qualquer
 QPlainTextEdit ou QTextEdit de terminal da hen IDE.

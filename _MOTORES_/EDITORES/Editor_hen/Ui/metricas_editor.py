@@ -1,4 +1,4 @@
-# 📁 _EDITOR_/Editor_Hen/Ui/metricas_editor.py
+# 📁 _MOTORES_/EDITORES/Editor_hen/Ui/metricas_editor.py
 # -*- coding: utf-8 -*-
 """
 MetricasEditor — cálculo de largura da calha e aplicação de margens do viewport.

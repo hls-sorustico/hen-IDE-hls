@@ -1,4 +1,4 @@
-# 📁 _MOTORES_.BUSCAS/busca_simbolos.py
+# 📁 _MOTORES_/BUSCAS/busca_simbolos.py
 # coding: utf-8
 import ast
 import os

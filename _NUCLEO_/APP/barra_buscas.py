@@ -1,4 +1,4 @@
-# 📁 _NUCLEO_.APP/barra_buscas.py
+# 📁 _NUCLEO_/APP/barra_buscas.py
 # -*- coding: utf-8 -*-
 """
 Três barras de busca independentes — uma por painel da IDE hen.

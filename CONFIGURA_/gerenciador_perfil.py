@@ -1,4 +1,4 @@
-# CONFIGURA_/gerenciador_perfil.py
+# 📁 CONFIGURA_/gerenciador_perfil.py
 """
 Gerenciador de Perfil do Usuário da hen IDE.
 

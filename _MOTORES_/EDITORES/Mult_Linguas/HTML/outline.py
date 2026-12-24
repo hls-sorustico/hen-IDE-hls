@@ -1,4 +1,4 @@
-# _MOTORES_.EDITORES/Mult_Linguas/HTML/outline.py
+# 📁 _MOTORES_/EDITORES/Mult_Linguas/HTML/outline.py
 """
 Preview de HTML para o PainelOutline.
 Extraído de _MOTORES_.EDITORES/Outline/painel_outline.py na Fase 2.

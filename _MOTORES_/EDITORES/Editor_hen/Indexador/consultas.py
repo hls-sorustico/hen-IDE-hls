@@ -1,4 +1,4 @@
-# 📁 _EDITOR_/Editor_Hen/Indexador/consultas.py
+# 📁 _MOTORES_/EDITORES/Editor_hen/Indexador/consultas.py
 # -*- coding: utf-8 -*-
 """
 Centraliza todas as consultas ao banco do indexador.

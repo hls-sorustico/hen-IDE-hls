@@ -1,3 +1,4 @@
+# 📁 _NUCLEO_/APP/Main_window/painel_card.py
 """PainelCard — widget de card com cantos arredondados.
 
 Parte do pacote main_window/ — ver main_window/__init__.py.

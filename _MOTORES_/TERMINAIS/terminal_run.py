@@ -1,10 +1,10 @@
-# 📁 _MOTORES_.TERMINAIS/terminal_run.py
+# 📁 _MOTORES_/TERMINAIS/terminal_run.py
 """
 _MOTORES_.TERMINAIS/terminal_run.py
 Terminal de output para execução de código (Run), com suporte a input interativo.
 Widget que mostra output do Python rodando e permite enviar entrada para o processo (stdin).
 """
-import re, os
+import re, os, uuid
 from PySide6.QtCore import QProcess, Qt, Signal, QTimer, QProcessEnvironment, QSize
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout,
@@ -17,47 +17,11 @@ _RE_URL       = re.compile(r'https?://[^\s)"\'>]+')
 _RE_CAMINHO   = re.compile(r'[A-Za-z]:[/\\][^\s"\'<>|*?\r\n]+')
 from CONFIGURA_.gerenciador_tema import tema_global
 from CONFIGURA_ import FONTE_MONO, COR_INFO, COR_SINTAXE_NUMERO
-from _MOTORES_.TRADUTOR import traduzir as _traduzir_erros, traducao_ativa
-# Traduções adicionais para saída de help() / pydoc (não cobertas por _traduzir_erros)
-_PYDOC_PT: list[tuple[str, str]] = [
-    ("Help on built-in function",              "Ajuda sobre função embutida"),
-    ("Help on built-in method",                "Ajuda sobre método embutido"),
-    ("Help on function",                       "Ajuda sobre função"),
-    ("Help on class",                          "Ajuda sobre classe"),
-    ("Help on module",                         "Ajuda sobre módulo"),
-    ("Help on package",                        "Ajuda sobre pacote"),
-    ("Help on method",                         "Ajuda sobre método"),
-    ("in module builtins:",                    "do módulo builtins:"),
-    ("in module",                              "no módulo"),
-    ("No documentation found for",             "Nenhuma documentação encontrada para"),
-    ("Prints the values to a stream, or to sys.stdout by default.",
-                                               "Imprime os valores para um fluxo ou para sys.stdout por padrão."),
-    ("string inserted between values, default a space.",
-                                               "string inserida entre os valores; padrão: espaço."),
-    ("string appended after the last value, default a newline.",
-                                               "string adicionada após o último valor; padrão: nova linha."),
-    ("a file-like object (stream); defaults to the current sys.stdout.",
-                                               "objeto tipo arquivo (stream); padrão: sys.stdout."),
-    ("whether to forcibly flush the stream.",  "se o buffer do fluxo deve ser forçado a esvaziar."),
-    ("Return None",                            "Retorna None"),
-    ("Return True",                            "Retorna True"),
-    ("Return False",                           "Retorna False"),
-    ("Traceback (most recent call last):",     "Rastreamento (chamada mais recente por último):"),
-]
-
-def traduzir(texto: str) -> str:
-    """Traduz mensagens do Run e documentação do pydoc."""
-    if not traducao_ativa():
-        return str(texto)
-    for en, pt in _PYDOC_PT:
-        if en in texto:
-            texto = texto.replace(en, pt)
-    texto = _traduzir_erros(texto, contexto="TERMINAIS/Run")
-
-    return texto
+from _MOTORES_.TRADUTOR import traduzir
 
 from COMPARTILHADO_.UTILITARIOS.icones import icone_tema
 from COMPARTILHADO_.THREAD.ciclo_vida import encerrar_processo
+from _NUCLEO_.APP.terminal_local_url_scanner import TerminalLocalUrlScanner
 
 class RunOutputWidget(QWidget):
     """Widget para mostrar output do Run, com suporte a input interativo (stdin)."""
@@ -65,6 +29,8 @@ class RunOutputWidget(QWidget):
     explorar_json_solicitado = Signal(str)         # texto JSON detectado
     processo_iniciado        = Signal(int)         # pid
     processo_terminou_sinal  = Signal(int)         # exit_code
+    url_local_servidor_detectada = Signal(str)
+    url_web_solicitada = Signal(str)
 
     # ⚠️  função grande (135 linhas)
     def __init__(self):
@@ -78,10 +44,15 @@ class RunOutputWidget(QWidget):
         self._executor_prefixo: list[str] = []
         self._working_directory = ""
         self._cursor_override_ativo = False
+        self._terminal_diagnostic_id = uuid.uuid4().hex[:8]
+        self._scanner_url_local = TerminalLocalUrlScanner()
 
         self.ui = QPlainTextEdit()
         self.ui.setReadOnly(False)
         self.ui.setLineWrapMode(QPlainTextEdit.WidgetWidth)
+        self.ui.document().contentsChange.connect(
+            self._registrar_alteracao_documento
+        )
         self.ui.installEventFilter(self)
         self.ui.viewport().installEventFilter(self)  # ContextMenu e links chegam aqui
         self._input_start = 0
@@ -249,12 +220,25 @@ class RunOutputWidget(QWidget):
 
         self._aplicar_tema()
 
+    def _registrar_alteracao_documento(self, posicao, removidos, adicionados):
+        from terminal_diagnostics import registrar_evento
+
+        cursor = self.ui.textCursor()
+        registrar_evento(
+            "run",
+            "document_change",
+            session_id=getattr(self, "_terminal_diagnostic_id", None),
+            position=posicao,
+            chars_removed=removidos,
+            chars_added=adicionados,
+            cursor=cursor.position(),
+            input_start=self._input_start,
+            document_tail=self.ui.toPlainText()[-500:],
+        )
+
     def _copiar_run(self):
-        if self.ui.textCursor().hasSelection():
-            self.ui.copy()
-        else:
-            self.ui.selectAll()
-            self.ui.copy()
+        self.ui.selectAll()
+        self.ui.copy()
 
     # ---
     # Tema
@@ -283,17 +267,53 @@ class RunOutputWidget(QWidget):
 
     def _ler_saida(self):
         out = self.process.readAllStandardOutput().data().decode("utf-8", errors="replace")
-        out = traduzir(out)
+        self._detectar_urls_local(out)
+        from terminal_diagnostics import registrar_evento
+
+        registrar_evento(
+            "run", "stdout_received",
+            session_id=getattr(self, "_terminal_diagnostic_id", None),
+            pid=int(self.process.processId()),
+            text=out,
+        )
+        out = traduzir(out, contexto="TERMINAIS/Run")
         cor = tema_global().cor("terminal_run.texto_saida", "#e0e0e0")
         self._imprimir_com_links(out, cor)
 
     def _ler_erro(self):
         err = self.process.readAllStandardError().data().decode("utf-8", errors="replace")
-        err = traduzir(err)
+        self._detectar_urls_local(err)
+        from terminal_diagnostics import registrar_evento
+
+        registrar_evento(
+            "run", "stderr_received",
+            session_id=getattr(self, "_terminal_diagnostic_id", None),
+            pid=int(self.process.processId()),
+            text=err,
+        )
+        err = traduzir(err, contexto="TERMINAIS/Run")
         cor_erro = tema_global().cor("terminal_run.texto_erro", "#e06c75")
         self._imprimir_com_links(f"\n[ERRO] {err}\n", cor_erro)
 
+    def _detectar_urls_local(self, texto: str, *, finalizar: bool = False) -> None:
+        urls = (
+            self._scanner_url_local.flush()
+            if finalizar
+            else self._scanner_url_local.feed(texto)
+        )
+        for url in urls:
+            self.url_local_servidor_detectada.emit(url)
+
     def _imprimir_com_links(self, texto: str, cor: str):
+        from terminal_diagnostics import registrar_evento
+
+        registrar_evento(
+            "run", "render_before",
+            session_id=getattr(self, "_terminal_diagnostic_id", None),
+            text=texto,
+            **self._estado_diagnostico_input(),
+        )
+        entrada_pendente = self._capturar_entrada_pendente()
         cursor   = self.ui.textCursor()
         fmt_norm = QTextCharFormat()
         fmt_norm.setForeground(QColor(cor))
@@ -340,9 +360,16 @@ class RunOutputWidget(QWidget):
             self.ui.verticalScrollBar().maximum()
         )
         self._input_start = self.ui.textCursor().position()
+        self._restaurar_entrada_pendente(entrada_pendente)
+        registrar_evento(
+            "run", "render_after",
+            session_id=getattr(self, "_terminal_diagnostic_id", None),
+            **self._estado_diagnostico_input(),
+        )
         QTimer.singleShot(0, self._verificar_json)
 
     def _processo_terminou(self, exit_code, exit_status):
+        self._detectar_urls_local("", finalizar=True)
         self.processo_terminou_sinal.emit(exit_code)
         t   = tema_global()
         sep = t.cor("terminal_run.texto_separador", "#555555")
@@ -359,6 +386,15 @@ class RunOutputWidget(QWidget):
     # ---
 
     def _imprimir(self, texto: str):
+        from terminal_diagnostics import registrar_evento
+
+        registrar_evento(
+            "run", "render_before",
+            session_id=getattr(self, "_terminal_diagnostic_id", None),
+            text=texto,
+            **self._estado_diagnostico_input(),
+        )
+        entrada_pendente = self._capturar_entrada_pendente()
         cursor = self.ui.textCursor()
         cursor.movePosition(QTextCursor.MoveOperation.End)
         cursor.insertText(texto)
@@ -367,6 +403,12 @@ class RunOutputWidget(QWidget):
             self.ui.verticalScrollBar().maximum()
         )
         self._input_start = self.ui.textCursor().position()
+        self._restaurar_entrada_pendente(entrada_pendente)
+        registrar_evento(
+            "run", "render_after",
+            session_id=getattr(self, "_terminal_diagnostic_id", None),
+            **self._estado_diagnostico_input(),
+        )
         QTimer.singleShot(0, self._verificar_json)
 
     def append_output(self, texto: str) -> None:
@@ -402,6 +444,15 @@ class RunOutputWidget(QWidget):
             self.explorar_json_solicitado.emit(self._ultimo_json_detectado)
 
     def _imprimir_colorido(self, texto: str, cor: str):
+        from terminal_diagnostics import registrar_evento
+
+        registrar_evento(
+            "run", "render_before",
+            session_id=getattr(self, "_terminal_diagnostic_id", None),
+            text=texto,
+            **self._estado_diagnostico_input(),
+        )
+        entrada_pendente = self._capturar_entrada_pendente()
         cursor = self.ui.textCursor()
         fmt    = QTextCharFormat()
         fmt.setForeground(QColor(cor))
@@ -412,6 +463,64 @@ class RunOutputWidget(QWidget):
             self.ui.verticalScrollBar().maximum()
         )
         self._input_start = self.ui.textCursor().position()
+        self._restaurar_entrada_pendente(entrada_pendente)
+        registrar_evento(
+            "run", "render_after",
+            session_id=getattr(self, "_terminal_diagnostic_id", None),
+            **self._estado_diagnostico_input(),
+        )
+
+    def _estado_diagnostico_input(self):
+        cursor = self.ui.textCursor()
+        return {
+            "input_start": self._input_start,
+            "document_cursor": cursor.position(),
+            "document_selection": cursor.selectedText(),
+            "document_tail": self.ui.toPlainText()[-500:],
+        }
+
+    def _capturar_entrada_pendente(self):
+        if self.process.state() != QProcess.ProcessState.Running:
+            return None
+
+        documento = self.ui.document()
+        fim = documento.characterCount() - 1
+        inicio = min(max(0, self._input_start), fim)
+        if inicio >= fim:
+            return None
+
+        cursor = self.ui.textCursor()
+        posicao = min(max(cursor.position() - inicio, 0), fim - inicio)
+        ancora = min(max(cursor.anchor() - inicio, 0), fim - inicio)
+        selecao = cursor.hasSelection()
+        cursor.setPosition(inicio)
+        cursor.setPosition(fim, QTextCursor.MoveMode.KeepAnchor)
+        texto = cursor.selectedText().replace("\u2029", "\n")
+        cursor.removeSelectedText()
+        cursor.movePosition(QTextCursor.MoveOperation.End)
+        if self.ui.toPlainText() and not self.ui.toPlainText().endswith("\n"):
+            cursor.insertText("\n")
+        self.ui.setTextCursor(cursor)
+        return texto, posicao, ancora, selecao
+
+    def _restaurar_entrada_pendente(self, entrada):
+        if entrada is None:
+            return
+        texto, posicao, ancora, selecao = entrada
+        cursor = self.ui.textCursor()
+        cursor.movePosition(QTextCursor.MoveOperation.End)
+        self._input_start = cursor.position()
+        cursor.insertText(texto)
+        fim = cursor.position()
+        if selecao:
+            cursor.setPosition(self._input_start + ancora)
+            cursor.setPosition(
+                self._input_start + posicao,
+                QTextCursor.MoveMode.KeepAnchor,
+            )
+        else:
+            cursor.setPosition(min(self._input_start + posicao, fim))
+        self.ui.setTextCursor(cursor)
 
     def imprimir_info(self, texto: str):
         cor = tema_global().cor("terminal_run.texto_info", "#61afef")
@@ -431,6 +540,29 @@ class RunOutputWidget(QWidget):
     # ---
 
     def _tratar_tecla(self, event) -> bool:
+        from terminal_diagnostics import registrar_evento
+
+        registrar_evento(
+            "run", "key_before",
+            session_id=getattr(self, "_terminal_diagnostic_id", None),
+            key=event.key(),
+            text=event.text(),
+            modifiers=int(event.modifiers().value),
+            **self._estado_diagnostico_input(),
+        )
+        try:
+            return self._processar_tecla(event)
+        finally:
+            registrar_evento(
+                "run", "key_after",
+                session_id=getattr(self, "_terminal_diagnostic_id", None),
+                key=event.key(),
+                text=event.text(),
+                modifiers=int(event.modifiers().value),
+                **self._estado_diagnostico_input(),
+            )
+
+    def _processar_tecla(self, event) -> bool:
         cursor = self.ui.textCursor()
         key    = event.key()
 
@@ -454,7 +586,17 @@ class RunOutputWidget(QWidget):
             texto_digitado = texto_digitado.replace('\u2029', '\n')
 
             if self.process.state() == QProcess.ProcessState.Running:
-                self.process.write((texto_digitado + "\n").encode("utf-8"))
+                payload = (texto_digitado + "\n").encode("utf-8")
+                from terminal_diagnostics import registrar_evento
+
+                registrar_evento(
+                    "run", "stdin_write",
+                    session_id=getattr(self, "_terminal_diagnostic_id", None),
+                    pid=int(self.process.processId()),
+                    data_hex=payload.hex(),
+                    text=texto_digitado + "\n",
+                )
+                self.process.write(payload)
 
             cursor.movePosition(QTextCursor.MoveOperation.End)
             cursor.insertText("\n")
@@ -726,8 +868,7 @@ class RunOutputWidget(QWidget):
 
                 for ini, fim, url in self._links_url:
                     if ini <= pos_cursor <= fim:
-                        from PySide6.QtCore import QUrl
-                        QDesktopServices.openUrl(QUrl(url))
+                        self.url_web_solicitada.emit(url)
 
                         return True
 

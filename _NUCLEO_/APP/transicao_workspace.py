@@ -1,3 +1,4 @@
+# 📁 _NUCLEO_/APP/transicao_workspace.py
 """Coordena a passagem do picker para a janela principal."""
 
 

@@ -1,4 +1,4 @@
-# 📁 _NUCLEO_.APP/navegador_abas.py
+# 📁 _NUCLEO_/APP/navegador_abas.py
 from PySide6.QtCore    import Qt, QObject, QEvent
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QListWidget, QListWidgetItem, QApplication
 from CONFIGURA_.gerenciador_tema import tema_global

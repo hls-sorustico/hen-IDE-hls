@@ -1,3 +1,4 @@
+# 📁 COMPARTILHADO_/ajuda/conteudos/navegador.py
 """Ajuda do navegador integrado."""
 
 from CONFIGURA_.gerenciador_tema import tema_global

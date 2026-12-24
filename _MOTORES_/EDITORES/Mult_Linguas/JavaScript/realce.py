@@ -1,4 +1,4 @@
-# _MOTORES_.EDITORES/Mult_Linguas/JavaScript/realce.py
+# 📁 _MOTORES_/EDITORES/Mult_Linguas/JavaScript/realce.py
 """
 Realce de sintaxe JavaScript / TypeScript — usa as chaves do tema hen.
 Suporta: palavras-chave JS+TS, tipos TS, strings simples e template literals,
@@ -11,6 +11,15 @@ from PySide6.QtGui  import QSyntaxHighlighter, QTextCharFormat, QColor, QFont
 _NORMAL            = 0
 _COMENTARIO_BLOCO  = 1   # /* ... */
 _TEMPLATE_STRING   = 2   # `...`
+_TAG_STATE_BASE = 100
+_PALETA_TAGS = {
+    "al": "#3B82F6", "vo": "#E53935", "po": "#000000",
+    "ao": "#FBC02D", "ca": "#9E9E9E", "co": "#00ACC1",
+    "ba": "#F5F5F5", "ve": "#43A047", "ra": "#EC407A",
+    "ro": "#8E24AA", "mm": "#8D6E43", "la": "#FB8C00",
+}
+_CODIGOS_TAGS = list(_PALETA_TAGS)
+_N_TAGS = len(_CODIGOS_TAGS)
 
 
 class RealceSintaxeJS(QSyntaxHighlighter):
@@ -23,6 +32,8 @@ class RealceSintaxeJS(QSyntaxHighlighter):
     # ──────────────────────────────────────────────────────────────────
     def aplicar_tema(self, tema: dict):
         sintaxe = tema.get("editor", {}).get("sintaxe", {})
+        editor = tema.get("editor", {})
+        fundo_editor = QColor(editor.get("fundo", "#0d0d0d"))
 
         def cor(chave, fallback="#e0e0e0") -> QColor:
             v = sintaxe.get(chave, fallback)
@@ -52,6 +63,22 @@ class RealceSintaxeJS(QSyntaxHighlighter):
             "coment_l": fmt(cor("comentario",       "#5c6370"), italico=italico_cmt),
             "coment_b": fmt(cor("comentario",       "#5c6370"), italico=italico_cmt),
         }
+        self._fmt_tag_fundo = {}
+        self._fmt_tag_fonte = {}
+        self._fmt_tag_mini = QTextCharFormat()
+        self._fmt_tag_mini.setFontPointSize(1)
+        self._fmt_tag_mini.setForeground(fundo_editor)
+        self._fmt_tag_mini.setBackground(fundo_editor)
+        for codigo, hexadecimal in _PALETA_TAGS.items():
+            fundo = QTextCharFormat()
+            cor_fundo = QColor(hexadecimal)
+            cor_fundo.setAlpha(70)
+            fundo.setBackground(cor_fundo)
+            self._fmt_tag_fundo[codigo] = fundo
+
+            fonte = QTextCharFormat()
+            fonte.setForeground(QColor(hexadecimal))
+            self._fmt_tag_fonte[codigo] = fonte
 
         kw_js = [
             "break","case","catch","class","const","continue","debugger",
@@ -104,6 +131,25 @@ class RealceSintaxeJS(QSyntaxHighlighter):
         self._regras.append((QRegularExpression(r'//[^\n]*'),            self._fmt["coment_l"], 0))
 
         self.rehighlight()
+
+    def _aplicar_tag_cabecalho(self, texto: str) -> None:
+        estado = self.previousBlockState()
+        eh_nome = texto.startswith("// ") and texto.rstrip().endswith(".js")
+        eh_comentario = texto.startswith("// ")
+        eh_bloco = estado == 1 or eh_nome
+
+        if eh_bloco and eh_comentario:
+            self.setFormat(0, len(texto), self._fmt["coment_l"])
+            if "─" in texto and "/" in texto:
+                corpo = texto[3:]
+                esquerda = corpo.split("/", 1)[0]
+                self.setCurrentBlockState(0 if len(esquerda) >= 23 else 1)
+            elif eh_nome:
+                self.setCurrentBlockState(1)
+            else:
+                self.setCurrentBlockState(estado or 1)
+            return
+        self.setCurrentBlockState(_NORMAL)
 
     # ──────────────────────────────────────────────────────────────────
     def highlightBlock(self, texto: str):
@@ -166,3 +212,5 @@ class RealceSintaxeJS(QSyntaxHighlighter):
                 i = fim_b + 2
             else:
                 i += 1
+
+        self._aplicar_tag_cabecalho(texto)

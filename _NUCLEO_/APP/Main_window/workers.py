@@ -1,3 +1,4 @@
+# 📁 _NUCLEO_/APP/Main_window/workers.py
 """Threads de background (criação de venv, análise de projeto) e helpers.
 
 Parte do pacote main_window/ — ver main_window/__init__.py.

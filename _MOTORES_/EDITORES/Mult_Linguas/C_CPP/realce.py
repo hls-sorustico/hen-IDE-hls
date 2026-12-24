@@ -1,4 +1,4 @@
-# _MOTORES_.EDITORES/Mult_Linguas/C_CPP/realce.py
+# 📁 _MOTORES_/EDITORES/Mult_Linguas/C_CPP/realce.py
 """
 Realce de sintaxe C/C++ — usa chaves do tema hen.
 Suporta: palavras-chave C e C++, tipos primitivos, diretivas #,

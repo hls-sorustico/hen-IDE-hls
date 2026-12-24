@@ -1,4 +1,4 @@
-# 📁 _EDITOR_/Editor_Hen/Ui/numeros_linha.py
+# 📁 _MOTORES_/EDITORES/Editor_hen/Ui/numeros_linha.py
 # -*- coding: utf-8 -*-
 """
 Widget de numeração de linhas — calha completa da IDE hen.

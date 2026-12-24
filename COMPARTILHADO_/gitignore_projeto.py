@@ -1,3 +1,4 @@
+# 📁 COMPARTILHADO_/gitignore_projeto.py
 from pathlib import Path
 
 

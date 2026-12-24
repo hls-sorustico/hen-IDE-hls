@@ -1,4 +1,4 @@
-# 📁 _MOTORES_.BUSCAS/modelo_resultado.py
+# 📁 _MOTORES_/BUSCAS/modelo_resultado.py
 # coding: utf-8
 from dataclasses import dataclass
 from enum import Enum, auto

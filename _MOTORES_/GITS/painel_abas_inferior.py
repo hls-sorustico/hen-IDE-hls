@@ -1,4 +1,4 @@
-# 📁 _MOTORES_/painel_abas_inferior.py
+# 📁 _MOTORES_/GITS/painel_abas_inferior.py
 """Painel inferior esquerdo com abas Git e Executável."""
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout,
@@ -266,8 +266,8 @@ class PainelAbasInferior(QWidget):
     def mostrar_executavel(self):
         if self._executavel is None:
             return CapabilityUnavailable(
-                "EXECUTAVEL",
-                "O motor EXECUTAVEL está desativado ou indisponível no perfil ativo.",
+                "DISTRIBUIR",
+                "O motor DISTRIBUIR está desativado ou indisponível no perfil ativo.",
             )
         self._trocar(1)
 

@@ -1,4 +1,4 @@
-# 📁 _EDITOR_/Editor_Hen/Ui/sticky_scroll.py
+# 📁 _MOTORES_/EDITORES/Editor_hen/Ui/sticky_scroll.py
 # -*- coding: utf-8 -*-
 """
 StickyScroll — overlay de contexto (def/class atual) no topo do editor.

@@ -1,4 +1,4 @@
-# 📁 _MOTORES_.EDITORES/Funcionalidades/corretor_ortografico.py
+# 📁 _MOTORES_/EDITORES/Funcionalidades/corretor_ortografico.py
 # -*- coding: utf-8 -*-
 """
 Corretor ortográfico PT-BR da hen IDE — modo 100 % manual.

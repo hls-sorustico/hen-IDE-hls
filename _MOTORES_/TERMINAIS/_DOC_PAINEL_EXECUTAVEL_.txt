@@ -1,0 +1,57 @@
+# Painel Executável — documentação
+
+## Objetivo
+
+O painel Executável configura e inicia o build desktop local do projeto
+selecionado. É uma subaba de Dist. Não é a interface do Release nem a lógica de
+geração Android.
+
+O painel aplica-se ao projeto aberto na IDE; também pode ser usado para
+construir e testar a própria hen IDE quando ela for o projeto selecionado.
+
+## Separação entre painel e motor
+
+- `painel_executavel.py` define `PainelExecutavel`, baseado em
+  `_PainelConfiguracaoBase` com `modo="executavel"`.
+- `painel_config_base.py` contém os controles compartilhados de configuração.
+- O painel solicita a abertura do Explorer de build local.
+- Durante o pipeline local, o cabeçalho do terminal mostra uma barra
+  indeterminada. Ela indica atividade enquanto o pipeline está rodando; não
+  representa percentual concluído, pois PyInstaller não fornece essa métrica
+  de forma confiável neste fluxo.
+- `_MOTORES_/DISTRIBUIR/executavel_explorer.py` e os módulos associados
+  conduzem análise, configuração técnica e execução do build.
+- O agrupamento visual das opções fica em `painel_dist.py`.
+
+O painel é interface; as regras e processos do build pertencem ao motor
+DISTRIBUIR. Não duplicar essa lógica no widget.
+
+## Dados e ferramentas do build
+
+- A configuração local do projeto fica em `.hen/executavel/`.
+- O build usa PyInstaller e produz os artefatos desktop do projeto.
+- O motor procura PyInstaller na venv do projeto e na venv compartilhada
+  configurada pela IDE; se precisar instalar PyInstaller, a instalação é feita
+  na venv do projeto.
+- Dependências do aplicativo alvo são responsabilidade da venv desse projeto.
+- O build local não exige uma sessão GitHub; publicação remota é responsabilidade
+  da subaba Release.
+
+Consulte `_MOTORES_/DISTRIBUIR/_DOC_DISTRIBUIR_.txt` para a ordem de busca da
+venv, geração do `.spec`, análise de dependências, arquivos extras e detalhes
+do workflow de Release.
+
+## Limites
+
+- Este painel não publica tags, branches ou Releases no GitHub.
+- Este painel não prepara SDK/NDK nem gera APK.
+- Não usar a venv de desenvolvimento da IDE como fallback implícito para o
+  build do projeto.
+- Não confundir o executável da IDE com o executável de outro projeto: o alvo
+  é sempre o projeto atualmente selecionado.
+
+## Testes
+
+Manter cobertura para a configuração do modo local, seleção da venv e chamadas
+do host de build. Para verificação funcional completa, testar em desktop com
+PySide6 e uma venv de projeto que contenha as dependências do alvo.

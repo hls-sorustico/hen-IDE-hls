@@ -1,3 +1,4 @@
+# 📁 _MOTORES_/EDITORES/PT_EDITOR_hen.txt
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
   PT_MOTORES_/editorhen.txt — Planejamento Técnico: Editor de Notas + _BarraSalto
   hen IDE · Python + PySide6 · 100% desktop

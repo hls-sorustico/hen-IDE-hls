@@ -1,3 +1,4 @@
+# 📁 _NUCLEO_/APP/Main_window/__init__.py
 """main_window/ — janela principal do hen IDE, dividida em módulos.
 
 Antes um único arquivo main_window.py de 4607 linhas; agora organizada em:

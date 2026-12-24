@@ -1,4 +1,4 @@
-# _MOTORES_.EDITORES/Mult_Linguas/JavaScript/__init__.py
+# 📁 _MOTORES_/EDITORES/Mult_Linguas/JavaScript/__init__.py
 """
 JavaScriptProvider — suporte para JS/TS/JSX/TSX.
 

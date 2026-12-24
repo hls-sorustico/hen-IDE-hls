@@ -1,4 +1,4 @@
-# 📁 _MOTORES_.EDITORES/Outline/delegate_outline.py
+# 📁 _MOTORES_/EDITORES/Outline/delegate_outline.py
 # -*- coding: utf-8 -*-
 import re
 from PySide6.QtCore    import Qt

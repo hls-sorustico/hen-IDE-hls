@@ -1,4 +1,4 @@
-# _MOTORES_/SAC/painel_sac_terminal.py
+# 📁 _MOTORES_/SAC/painel_sac_terminal.py
 from CONFIGURA_ import (VERDE, COR_GRAFO_NO_BG, COR_GRAFO_NO_BORDA, COR_GRAFO_SETA, COR_GRAFO_FUNDO, COR_GRAFO_LABEL, FONTE_MONO)
 """
 Painel do SAC que abre como aba dedicada no terminal.

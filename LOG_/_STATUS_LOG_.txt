@@ -1,4 +1,4 @@
-# 📁 LOG_/_STATUSLOG_.txt
+# 📁 LOG_/_STATUS_LOG_.txt
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
   LOG_ — STATUS DO MÓDULO

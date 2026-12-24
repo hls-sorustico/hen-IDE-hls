@@ -1,4 +1,4 @@
-# _MOTORES_/SAC/painel_projeto.py
+# 📁 _MOTORES_/SAC/painel_projeto.py
 from CONFIGURA_ import (VERDE, COR_GRAFO_NO_BG, COR_GRAFO_NO_BORDA, COR_GRAFO_SETA, COR_GRAFO_FUNDO, COR_GRAFO_LABEL, FONTE_MONO)
 
 import contextlib
@@ -14,6 +14,7 @@ from COMPARTILHADO_.THREAD.thread_segura import _ThreadSegura
 from PySide6.QtGui import QColor, QPen, QBrush, QFont, QPainter
 from .sac_documentador import DocumentarThread
 from COMPARTILHADO_.ajuda import criar_botao_ajuda
+from COMPARTILHADO_.ajuda.conteudos import sac as _ajuda_sac
 from LOG_.log import log
 from LOG_.log_print import log_print
 from COMPARTILHADO_.UTILITARIOS.icones import icone_tema
@@ -398,10 +399,10 @@ class _AbaStatus(QWidget): # ⚠️ função grande (84 linhas)
         lay_topo.addWidget(self._btn_limpar_temp)
         lay_topo.addStretch()
         self._btn_ajuda = criar_botao_ajuda(
-            "<h2>SAC</h2><p>Analisa a estrutura do projeto sem IA, "
-            "mantém contexto local e gera documentação quando solicitado.</p>",
+            _ajuda_sac.texto,
             titulo="Como usar o SAC",
             tooltip="Como usar o SAC",
+            acao_atalho="ide::AbrirConfiguracoesSAC",
             parent=self,
         )
         lay_topo.addWidget(self._btn_ajuda)
@@ -430,7 +431,8 @@ class _AbaStatus(QWidget): # ⚠️ função grande (84 linhas)
         self._btn_cabecalhos.setIcon(icone_tema("mdi.file-edit-outline"))
         self._btn_cabecalhos.setIconSize(QSize(14, 14))
         self._btn_cabecalhos.setToolTip(
-            "Inclui # nome/caminho em .py, .txt e formatos compatíveis com #."
+            "Atualiza nome e texto nas extensões definidas em "
+            "SAC > Configurações. O JSON global abre com Ctrl+7."
         )
         self._btn_cabecalhos.setEnabled(False)
         lay.addWidget(self._btn_cabecalhos)
@@ -516,7 +518,8 @@ class _AbaStatus(QWidget): # ⚠️ função grande (84 linhas)
         self._btn_analisar.setEnabled(True)
         self._btn_cabecalhos.setEnabled(True)
         self._btn_cabecalhos.setToolTip(
-            "Inclui # nome/caminho em .py, .txt e formatos compatíveis com #."
+            "Atualiza nome e texto nas extensões definidas em "
+            "SAC > Configurações. O JSON global abre com Ctrl+7."
         )
         _tip = "Execute 'Analisar projeto' primeiro"
         for btn in (self._btn_formatar, self._btn_docstrings,
@@ -545,7 +548,8 @@ class _AbaStatus(QWidget): # ⚠️ função grande (84 linhas)
             btn.setEnabled(True)
             btn.setToolTip("")
         self._btn_cabecalhos.setToolTip(
-            "Inclui # nome/caminho em .py, .txt e formatos compatíveis com #."
+            "Atualiza nome e texto nas extensões definidas em "
+            "SAC > Configurações. O JSON global abre com Ctrl+7."
         )
         # Ícones do topo: restaura tooltip descritivo (é o único label visível)
         self._btn_readme.setEnabled(True)
@@ -621,9 +625,12 @@ class PainelProjeto(QWidget):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
 
-        # Sem QTabWidget — apenas o painel de status direto
+        scroll = QScrollArea(self)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
         self._aba_status = _AbaStatus()
-        lay.addWidget(self._aba_status)
+        scroll.setWidget(self._aba_status)
+        lay.addWidget(scroll, 1)
 
         self._aba_status._btn_analisar.clicked.connect(self._analisar)
         self._aba_status._btn_cabecalhos.clicked.connect(
@@ -739,7 +746,6 @@ class PainelProjeto(QWidget):
                         or sum(v.get("linhas", 0) for v in indice.values())
 
         log.ok(_ARQ, "_ao_indexado", f"{total_arqs} arquivos · {total_fns} funções · {total_linhas} linhas")
-        log_print.ok(f"✓ {total_arqs} arq · {total_fns} funções · {total_classes} classes · {total_linhas} linhas")
         self._aba_status.parar_spinner()
         self._aba_status.desbloquear_botoes()
         self._aba_status.set_status(f"✓ {total_arqs} arquivos indexados", "status_ok")
@@ -748,7 +754,6 @@ class PainelProjeto(QWidget):
     def _ao_alerta(self, mensagem: str, total: int):
         log.aviso(_ARQ, "_ao_alerta", mensagem)
         if total > 0:
-            log_print.aviso(f"⚠ {total} alerta(s) detectado(s) no projeto")
             self._aba_status.set_status(f"⚠ {total} alerta(s)", "status_alerta")
             self._aba_status._lbl_alertas.setText(f"Alertas: {total}")
 
@@ -794,14 +799,14 @@ class PainelProjeto(QWidget):
         if removidos == 0:
             msg = "Nenhum arquivo temporário encontrado"
             log.info(_ARQ, "_limpar_temp", msg)
-            log_print.info(f"ℹ {msg}")
+            log_print.info(f"ℹ {msg}", focar=True)
             self._aba_status.set_status(msg, "status")
         else:
             mb = tamanho_bytes / (1024 * 1024)
             unidade = f"{mb:.1f} MB" if mb >= 1 else f"{tamanho_bytes / 1024:.0f} KB"
             msg = f"✓ {removidos} arquivo(s) temporário(s) removido(s) · {unidade} liberado(s)"
             log.ok(_ARQ, "_limpar_temp", msg)
-            log_print.ok(msg)
+            log_print.ok(msg, focar=True)
             self._aba_status.set_status(f"✓ {removidos} temp(s) removido(s)", "status_ok")
 
     def _analisar(self):
@@ -811,7 +816,7 @@ class PainelProjeto(QWidget):
             return
 
         log.info(_ARQ, "_analisar", "reindexação manual solicitada")
-        log_print.info("Analisando projeto...")
+        log_print.info("Analisando projeto...", focar=True)
         self._aba_status.bloquear_botoes()
         self._aba_status.iniciar_spinner("Analisando projeto...")
         self._sac._indice._indexar_projeto_completo()
@@ -831,7 +836,9 @@ class PainelProjeto(QWidget):
             _ARQ, "_atualizar_cabecalhos",
             "atualização dos cabeçalhos solicitada",
         )
-        log_print.info("Atualizando cabeçalhos dos arquivos com comentário #...")
+        log_print.info(
+            "Atualizando cabeçalhos nas extensões configuradas...", focar=True
+        )
         self._aba_status.bloquear_botoes()
         self._aba_status.iniciar_spinner("Atualizando cabeçalhos...")
         self._thread_cabecalhos = _CabecalhosThread(
@@ -883,7 +890,7 @@ class PainelProjeto(QWidget):
             return
 
         log.info(_ARQ, "_formatar", "iniciando formatação do código")
-        log_print.info("Formatando código do projeto...")
+        log_print.info("Formatando código do projeto...", focar=True)
         self._aba_status.bloquear_botoes()
         self._aba_status.iniciar_spinner("Formatando código...")
         self._thread_formata = _FormataThread(self._sac._projeto_path, self)
@@ -917,7 +924,7 @@ class PainelProjeto(QWidget):
             return
 
         log.info(_ARQ, "_gerar_docstrings", "iniciando geração de docstrings")
-        log_print.info("Gerando docstrings com IA...")
+        log_print.info("Gerando docstrings com IA...", focar=True)
         self._aba_status.bloquear_botoes()
         self._aba_status.iniciar_spinner("Gerando docstrings com IA...")
         self._thread_docstrings = _DocstringsThread(self._sac, self)
@@ -941,7 +948,7 @@ class PainelProjeto(QWidget):
 
     def _ao_docstrings_erro(self, erro: str):
         log.erro(_ARQ, "_ao_docstrings_erro", erro)
-        log_print.erro(f"✗ Erro nas docstrings: {erro[:80]}")
+        log_print.erro(f"✗ Erro nas docstrings: {erro[:80]}", focar=True)
         self._aba_status.parar_spinner()
         self._aba_status.set_status(f"✗ {erro[:60]}", "status_alerta")
         self._aba_status.desbloquear_botoes()
@@ -959,7 +966,7 @@ class PainelProjeto(QWidget):
             return
 
         log.info(_ARQ, "_documentar", "iniciando documentação do projeto")
-        log_print.info("Documentando o projeto com IA...")
+        log_print.info("Documentando o projeto com IA...", focar=True)
         self._aba_status.bloquear_botoes()
         self._aba_status.iniciar_spinner("Documentando pastas...")
         self._thread_documentar = DocumentarThread(self._sac, self)
@@ -983,7 +990,7 @@ class PainelProjeto(QWidget):
 
     def _ao_documentar_erro(self, erro: str):
         log.erro(_ARQ, "_ao_documentar_erro", erro)
-        log_print.erro(f"✗ Erro na documentação: {erro[:80]}")
+        log_print.erro(f"✗ Erro na documentação: {erro[:80]}", focar=True)
         self._aba_status.parar_spinner()
         self._aba_status.set_status(f"✗ {erro[:60]}", "status_alerta")
         self._aba_status.desbloquear_botoes()
@@ -996,7 +1003,7 @@ class PainelProjeto(QWidget):
         if not self._sac:
             return
         log.info(_ARQ, "_gerar_readme", "iniciando geração do README GitHub")
-        log_print.info("Gerando README GitHub com IA...")
+        log_print.info("Gerando README GitHub com IA...", focar=True)
         self._aba_status.bloquear_botoes()
         self._aba_status.iniciar_spinner("Gerando README GitHub...")
         self._thread_readme = _ReadmeThread(self._sac, self)
@@ -1013,7 +1020,7 @@ class PainelProjeto(QWidget):
 
     def _ao_readme_erro(self, erro: str):
         log.erro(_ARQ, "_ao_readme_erro", erro)
-        log_print.erro(f"✗ Erro no README: {erro[:80]}")
+        log_print.erro(f"✗ Erro no README: {erro[:80]}", focar=True)
         self._aba_status.parar_spinner()
         self._aba_status.set_status(f"✗ {erro[:60]}", "status_alerta")
         self._aba_status.desbloquear_botoes()
@@ -1026,7 +1033,10 @@ class PainelProjeto(QWidget):
         if not self._sac:
             return
         log.info(_ARQ, "_gerar_performance", "iniciando atualização do log de performance")
-        log_print.info("Atualizando _DOC_PERFORMANCE.txt com base nas notas...")
+        log_print.info(
+            "Atualizando _DOC_PERFORMANCE.txt com base nas notas...",
+            focar=True,
+        )
         self._aba_status.bloquear_botoes()
         self._aba_status.iniciar_spinner("Atualizando Log de Performance...")
         self._thread_performance = _PerformanceThread(self._sac, self)
@@ -1056,7 +1066,7 @@ class PainelProjeto(QWidget):
         if not self._sac:
             return
         log.info(_ARQ, "_gerar_site", "iniciando geração da estrutura do site")
-        log_print.info("Gerando Estrutura do Site com IA...")
+        log_print.info("Gerando Estrutura do Site com IA...", focar=True)
         self._aba_status.bloquear_botoes()
         self._aba_status.iniciar_spinner("Gerando Estrutura do Site...")
         self._thread_site = _SiteThread(self._sac, self)
@@ -1073,7 +1083,7 @@ class PainelProjeto(QWidget):
 
     def _ao_site_erro(self, erro: str):
         log.erro(_ARQ, "_ao_site_erro", erro)
-        log_print.erro(f"✗ Erro na estrutura: {erro[:80]}")
+        log_print.erro(f"✗ Erro na estrutura: {erro[:80]}", focar=True)
         self._aba_status.parar_spinner()
         self._aba_status.set_status(f"✗ {erro[:60]}", "status_alerta")
         self._aba_status.desbloquear_botoes()

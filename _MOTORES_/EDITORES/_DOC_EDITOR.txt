@@ -1,9 +1,9 @@
-# 📁 _MOTORES_.EDITORES/_DOC_MOTORES_/EDITORES.txt
+# 📁 _MOTORES_/EDITORES/_DOC_EDITOR.txt
 
 ════════════════════════════════════════════════════════════════════════════════
   MÓDULO: _MOTORES_.EDITORES
   Documento: _DOC__MOTORES_/EDITORES.txt
-  Gerado em: 2026-06-16 · Última atualização: 2026-10-25 (limpeza do diagnóstico e validação Windows)
+  Gerado em: 2026-06-16 · Última atualização: 2026-12-18 (realce reutilizado, usages em worker, quick-fix)
 ════════════════════════════════════════════════════════════════════════════════
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -42,6 +42,9 @@ integra diretamente com CONFIGURA_, LOG_, _NUCLEO_ e _MOTORES_.
   Responsabilidades do CodeEditor (__init__.py):
   - Instancia e orquestra todos os subcomponentes do módulo.
   - Gerencia eventos de teclado, mouse e scroll.
+  - Todos os QTimers pertencem ao CodeEditor; ao fechar a aba,
+    encerrar_threads_bg() desconecta os sinais que os agendam e cancela
+    timers e callbacks adiados antes de deleteLater().
   - Expõe API pública: abrir_arquivo(), salvar(), ir_para_linha(),
     aplicar_tema(), conectar_outline(), ir_para_proxima_mudanca_git(), etc.
     ir_para_linha(n) centraliza a linha n no viewport (revealLineInCenter);
@@ -50,6 +53,16 @@ integra diretamente com CONFIGURA_, LOG_, _NUCLEO_ e _MOTORES_.
   - Hospeda o overlay de CodeLens (_CodeLensOverlay) sobre o viewport.
   - Executa linting assíncrono via _ThreadLint (importado de
     Mult_Linguas/Python/lint.py; pyflakes/flake8) com debounce.
+    Imports não usados (F401) não geram aviso nem sublinhado; somente o
+    identificador não utilizado é esmaecido pelo realce de sintaxe. Em uma
+    lista como `from typing import Optional, Literal`, cada alias é tratado
+    separadamente, usando o nome completo informado pelo Pyflakes para
+    associar cada diagnóstico ao alias exato.
+    Em `from pacote import *`, a análise verifica exports estáticos no módulo
+    local (`.py`/`.pyi`), reexports relativos e `__all__` estaticamente
+    resolvível. Símbolos encontrados são aceitos; exports dinâmicos ou não
+    resolvíveis mantêm o aviso conservador do Pyflakes. O módulo do usuário
+    nunca é executado.
   - Coordena o estado persistente por arquivo via EstadoEditor.
   - Instala módulos ausentes via _ThreadInstalador(QThread): usa
     subprocess.Popen com leitura linha a linha — saída do pip emitida
@@ -58,6 +71,10 @@ integra diretamente com CONFIGURA_, LOG_, _NUCLEO_ e _MOTORES_.
   - O botão "Instalar via pip" no menu de contexto só é exibido quando
     self._erros_imports.get(linha) == "error" — sem falsos positivos para
     módulos locais do projeto que o ValidadorImports já reconhece como válidos.
+  - O menu de contexto dos editores normal e hen inclui "Criar QR Code".
+    A ação abre um campo editável preenchido com a seleção atual (ou vazio,
+    sem seleção), aceita texto, URLs e números, e salva o QR Code como PNG.
+    A geração reutiliza qrcode/Pillow disponíveis no runtime da IDE.
   - Tags de Comentário hen (ver Mult_Linguas/_DOC_MULT_LINGUAS.txt 2.6): em
     _configurar(), cursorPositionChanged → _atualizar_linha_cursor_tag() e
     selectionChanged → _atualizar_selecao_tag() avisam self._realce (quando
@@ -104,6 +121,10 @@ integra diretamente com CONFIGURA_, LOG_, _NUCLEO_ e _MOTORES_.
     _CACHE_FONTES deste módulo quando os arquivos são editados fora da IDE.
   - WorkerSubprocess: roda `jedi` em processo filho separado para isolar
     falhas e não bloquear a UI; comunica via subprocess + JSON.
+    No Python, também consulta Jedi quando o cursor está após `import `,
+    `from pacote import ` ou uma vírgula de continuação. O worker recebe os
+    diretórios `site-packages` da `.venv` do projeto via `added_sys_path`,
+    permitindo sugerir exports de `__init__.py` e submódulos instalados.
   - PopupQuickFix (Autocomplete/quick_fix.py): oferece "import X" / "instalar X"
     em linhas com erro, ancorado por hover do mouse (_checar_tooltip_erro) ou
     por cursor de teclado parado (_checar_quick_fix_por_cursor, Editor.py).
@@ -174,6 +195,11 @@ integra diretamente com CONFIGURA_, LOG_, _NUCLEO_ e _MOTORES_.
     (from X import nome), 4) def/class local (AST), 5) fallback regex.
     Ctrl+Click com destaque hover visual (sublinhado azul). Histórico de
     navegação com Alt+←.
+    Imports de biblioteca padrão e dependências consultam primeiro fontes
+    instaladas na virtualenv `.venv` do projeto. A resolução usa o interpretador
+    do projeto sem importar o pacote; caminhos temporários `_MEIPASS` nunca são
+    abertos. Módulos nativos/frozen sem arquivo `.py` ou `.pyi` exibem aviso
+    explícito, pois não há fonte navegável.
     BUG-01: _limpar_destaque_hover usa markContentsDirty (não setForeground).
     BUG-02: cache_navegavel dict + _invalidar_cache conectado a arquivo_salvo.
     BUG-05: cores de hover/destaque via tema_global().cor() — sem hardcode.
@@ -465,9 +491,13 @@ _MOTORES_.EDITORES/
     2. _resolver_modulo(palavra)              → <nome>.py no projeto
     3. _resolver_importado_de(palavra, arq)  → from X import → X.py
     4. _encontrar_def_local(palavra)          → AST/regex local
-    5. fallback: mensagem na status bar
+    5. imports externos                     → fonte na `.venv` do projeto
+    6. fallback: mensagem na status bar
   Resultado → _abrir_em_outro_arquivo() ou ir_para_linha()
               → _historico.append() para Alt+←
+  No executável, `_MEIPASS` não é tratado como pasta de fontes do usuário.
+  Módulos built-in/frozen sem fonte recebem aviso em vez de uma tentativa de
+  abrir um caminho inexistente.
   ──────────────────────────────────────────────────────────────────────────
 
 4.6 Indexação do projeto
@@ -675,3 +705,51 @@ _MOTORES_.EDITORES/
   - O dobramento de blocos (_EditorDobramentoMixin) oculta linhas via
     setVisible(False) nos blocos do QTextDocument, o que é compatível com
     a numeração da AreaNumerosLinha (que itera apenas blocos visíveis).
+
+  - 2026-12-18: Editor/__init__.py reutiliza o highlighter quando o provider
+    não muda (_realce_provider) e não chama realce.rehighlight() duas vezes no
+    construtor. Os usages (CodeLens/calha) rodam em worker próprio
+    (_RunnableUsages/_SinaisUsages) e são aplicados por _aplicar_usages.
+    _avaliar_e_mostrar_quick_fix() obtém e valida o popup (_popup_quick_fix).
+
+  - 2026-12-18: as setas ↑/↓ da BarraStatus navegam também pelo diff aberto
+    (_VisualizadorDiffUnificado.ir_para_linha), centralizando a linha alterada
+    no painel visível; _PainelCodigoDiff expõe ir_para_linha_atual().
+
+  - 2026-12-19: arquivos fora da raiz do projeto usam a cor de destaque nas
+    abas do editor. A cor é recalculada ao abrir/salvar arquivos, trocar de
+    projeto e atualizar o preview; painéis de editor divididos também seguem
+    o projeto atual. Arquivos dentro de ambientes Python e site-packages,
+    mesmo sob a raiz do projeto, também são tratados como externos. Imports
+    Python não usados ficam em cinza neutro, por
+    alias individual, sem usar a cor potencialmente amarela dos comentários.
+
+  - 2026-12-18: PopupQuickFix é o ÚNICO popup de import/instalação. O
+    QMenu "Instalar via pip" (validador.py eventFilter) foi desligado — não
+    instalar o eventFilter no viewport. Regra de decisão do quick-fix:
+      • import inválido e módulo existente (stdlib/.venv/projeto) → nenhum
+        popup (falso positivo); módulo ausente → botão Instalar;
+      • nome indefinido (pyflakes): stdlib/.venv → "import X"; símbolo
+        (função/classe/módulo) do projeto → "from modulo import X" via
+        resolver_import_do_projeto() (Indexador + varredura AST de reserva);
+        ausente em tudo → botão Instalar.
+    nome_valido() impede nomes com lixo colado (ex.: "os\nimport"). O
+    fallback regex do ValidadorImports também usa [A-Za-z_][\w.]*, então
+    "import os\nimport tkinter..." (linha com \n literal) reconhece "os".
+
+  - 2026-12-18: instalar pelo PopupQuickFix também registra o pacote em
+    .hen/pacots_instal.json (hen_pacotes_util.registrar, com versão lida do
+    "Successfully installed" no stdout+stderr do pip) e pede
+    refresh_package_manager() ao host. Mesmo cadastro feito pelo Gerenciador
+    de Pacotes e pelo terminal. Importar módulo no código NÃO grava no JSON —
+    só instalação.
+
+  - 2026-12-18 (quick-fix, itens 1-3):
+    • Editor/__init__.py: _avaliar_e_mostrar_quick_fix só marca pode_instalar
+      para nome indefinido se usado_como_modulo(texto_linha, nome) — uso com
+      ponto. Nome de função digitado errado não oferece instalar.
+    • Autocomplete/quick_fix.py: resolver_stmt_modulo_projeto() substitui o
+      "import nome" fixo; em subpasta gera "from pasta import utils".
+      _ao_instalar abre open_pip_log("pip: modulo"), lê stdout+stderr juntos
+      (MergedChannels) e manda para append_log(); ao terminar chama
+      ao_concluir(ok, saida) e registra o pacote em .hen/pacots_instal.json.

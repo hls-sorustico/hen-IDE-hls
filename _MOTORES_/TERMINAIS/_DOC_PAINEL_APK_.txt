@@ -1,0 +1,87 @@
+# Painel APK — documentação de implementação futura
+
+## Objetivo
+
+O painel APK permitirá que uma pessoa usuária da hen IDE prepare e gere um
+pacote Android para um projeto compatível. Ele não serve para empacotar a
+própria hen IDE: a IDE continua sendo um aplicativo desktop para Windows.
+
+Atualmente `painel_apk.py` é somente um placeholder. Não há geração, instalação
+de ferramentas Android ou configuração de projeto implementada.
+
+## Ferramenta considerada
+
+Para projetos Python com PySide6, a ferramenta oficial documentada pelo Qt é
+`pyside6-android-deploy`. Ela configura o Buildozer para empacotar o projeto
+com `python-for-android`.
+
+Essa não é uma solução universal para qualquer projeto ou framework. Antes de
+implementar o fluxo, definir explicitamente quais tipos de projeto a IDE
+suportará e validar que suas dependências possuem suporte Android.
+
+## Requisitos documentados atualmente
+
+- Host Linux ou macOS; a ferramenta não suporta Windows nativo.
+- Python 3.10 ou superior no host.
+- JDK 17 ou superior.
+- Android SDK com `platform-tools`, `platforms;android-35` e
+  `build-tools;35.0.0`.
+- Android NDK r28c, versão `28.2.13676358`.
+- Wheels Android correspondentes de PySide6 e Shiboken6. As arquiteturas
+  documentadas são `aarch64` e `x86_64`.
+- Ponto de entrada chamado `main.py`.
+- Buildozer e Cython são instalados no ambiente Python usado pela ferramenta.
+  O Python incorporado ao aplicativo Android é fornecido pelo
+  `python-for-android`; a documentação consultada informa CPython 3.14.
+
+Os requisitos e versões devem ser conferidos novamente ao iniciar a
+implementação, pois podem mudar.
+
+## APK, AAB e publicação
+
+Segundo a documentação consultada, o modo `debug` gera APK e o modo `release`
+gera AAB. Definir se a primeira versão da IDE vai gerar APK para teste, AAB
+para publicação, ou oferecer os dois fluxos. Assinatura e gestão de chaves de
+publicação exigem decisão própria e não devem reutilizar tokens do GitHub.
+
+## Instalação e execução do build
+
+O SDK, o NDK e os wheels Android são componentes externos grandes e específicos
+para cada plataforma/arquitetura. Não os incluir dentro do instalador da hen
+IDE. Buildozer e Cython também devem ser instalados em ambiente isolado, não na
+venv compartilhada da IDE nem na venv do projeto alvo sem consentimento.
+
+Alternativas a avaliar:
+
+1. Baixar e configurar a toolchain sob demanda, em cache separado do projeto,
+   quando a pessoa usuária iniciar o primeiro build.
+2. Executar o build em um host Linux/macOS configurado.
+3. Criar integração com um runner Linux remoto explicitamente configurado.
+
+WSL pode ser investigado para uso local no Windows, mas precisa de validação
+prática; a documentação oficial apenas declara suporte a hosts Linux e macOS.
+Não enviar código do projeto a um serviço remoto sem informar o destino e obter
+consentimento explícito.
+
+## Integração prevista na IDE
+
+- O painel fica em `_MOTORES_/TERMINAIS/painel_apk.py` e é uma subaba de Dist.
+- A lógica de build deve ficar em um módulo próprio do motor de distribuição,
+  sem colocar SDK, NDK ou chamadas de processo diretamente no widget.
+- Usar o projeto selecionado como alvo; nunca tratar a pasta de instalação da
+  hen IDE como projeto Android automaticamente.
+- Separar configurações, ambiente de build, logs e artefatos do executável e
+  do Release existentes.
+- Mostrar pré-requisitos ausentes, progresso, cancelamento e erros reais;
+  não indicar sucesso se a ferramenta não produzir o artefato esperado.
+- Definir o local do JSON de configuração e do cache de ferramentas antes de
+  codificar o fluxo. Nenhum caminho `.hen/apk/` está definido ainda.
+- Adicionar testes para seleção do projeto, validação dos pré-requisitos e
+  tratamento de falhas sem exigir uma instalação Android completa no CI.
+
+## Referência oficial
+
+Qt for Python — implantação Android com `pyside6-android-deploy`:
+https://doc.qt.io/qtforpython-6/deployment/deployment-pyside6-android-deploy.html
+
+Última consulta registrada: 2026-12-21.

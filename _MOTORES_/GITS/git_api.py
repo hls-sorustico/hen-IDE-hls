@@ -1,4 +1,4 @@
-# 📁 _MOTORES_/Git/git_api.py
+# 📁 _MOTORES_/GITS/git_api.py
 
 """
 Comunicação com a API REST do GitHub v3.
@@ -7,6 +7,7 @@ PyNaCl é usado somente para cifrar valores destinados ao Actions Secrets API.
 import base64
 import json
 import re
+import sys
 import urllib.request
 import urllib.parse
 import urllib.error
@@ -14,6 +15,24 @@ from LOG_.log import log
 _ARQ = "git_api.py"
 from .git_config import config_github
 _BASE = "https://api.github.com"
+
+
+def _erro_importacao_pynacl(exc: ImportError) -> RuntimeError:
+    python_ide = sys.executable or "(interpretador desconhecido)"
+    causa = str(exc) or repr(exc)
+    if getattr(sys, "frozen", False):
+        return RuntimeError(
+            "PyNaCl (módulo nacl) não está disponível no executável da IDE "
+            f"({python_ide}). Causa real: {causa}. Esta versão precisa ser "
+            "empacotada novamente incluindo PyNaCl; instalar dependências na "
+            ".venv do projeto do usuário não altera o executável da IDE."
+        )
+    return RuntimeError(
+        "PyNaCl (módulo nacl) não está disponível no Python que executa a IDE "
+        f"({python_ide}). Causa real: {causa}. Instale no ambiente da IDE com "
+        f'"{python_ide}" -m pip install PyNaCl; não na .venv do projeto do usuário.'
+    )
+
 
 class GitHubAPI:
     def __init__(self):
@@ -32,22 +51,49 @@ class GitHubAPI:
     def _get(self, endpoint: str) -> dict | list | None:
         self.ultimo_status_http = None
         self.ultimo_scopes = None
+        sessao = config_github()
+        token = sessao.token
         try:
             req = urllib.request.Request(
-                f"{_BASE}{endpoint}", headers=self._headers()
+                f"{_BASE}{endpoint}",
+                headers={
+                    **self._headers(),
+                    "Authorization": f"token {token}",
+                },
             )
             with urllib.request.urlopen(req, timeout=15) as resp:
                 self.ultimo_status_http = resp.status
                 cabecalhos = getattr(resp, "headers", {})
-                scopes = cabecalhos.get("X-OAuth-Scopes", "")
-                if scopes:
+                scopes = cabecalhos.get("X-OAuth-Scopes")
+                if scopes is not None:
                     self.ultimo_scopes = {
                         parte.strip() for parte in str(scopes).split(",") if parte.strip()
                     }
-                return json.loads(resp.read())
+                dados = json.loads(resp.read())
+                if endpoint == "/user":
+                    sessao.registrar_validacao_token(
+                        resp.status == 200,
+                        self.ultimo_scopes,
+                        escopos_informados=self.ultimo_scopes is not None,
+                        fine_grained=token.startswith("github_pat_"),
+                        status_http=resp.status,
+                        login=sessao.login,
+                        token=token,
+                    )
+                return dados
 
         except urllib.error.HTTPError as e:
             self.ultimo_status_http = e.code
+            if endpoint == "/user":
+                sessao.registrar_validacao_token(
+                    False,
+                    None,
+                    escopos_informados=False,
+                    fine_grained=token.startswith("github_pat_"),
+                    status_http=e.code,
+                    login=sessao.login,
+                    token=token,
+                )
             log.erro(_ARQ, "_get", f"GET {endpoint} → {e.code}")
 
             return None
@@ -138,6 +184,10 @@ class GitHubAPI:
                 f"(HTTP {self.ultimo_status_http or 'sem resposta'})."
             )
         if self.ultimo_scopes is None:
+            if config_github().acessos_token().get("valido") is True:
+                # Fine-grained tokens and some GitHub credential types do not
+                # expose OAuth scopes; the requested action remains authoritative.
+                return []
             return sorted(exigidos)
         return sorted(exigidos - self.ultimo_scopes)
 
@@ -145,11 +195,11 @@ class GitHubAPI:
         """Confere escopos OAuth informados pelo GitHub sem revelar o token."""
         ausentes = self.escopos_ausentes(necessarios)
         if self.ultimo_scopes is None:
+            if config_github().acessos_token().get("valido") is True:
+                return True
             raise RuntimeError(
-                "O GitHub não informou os escopos desta sessão OAuth. "
-                "Permissões ausentes: "
-                f"{', '.join(ausentes)}. "
-                "Gere e conecte um token pessoal pela aba Git → Conta."
+                "O GitHub não informou os escopos e a sessão não está validada. "
+                "Conecte novamente uma conta GitHub pela aba Git → Conta."
             )
         if ausentes:
             nomes = ", ".join(ausentes)
@@ -247,6 +297,11 @@ class GitHubAPI:
         if not dono or not repositorio:
             raise ValueError("O repositório privado de código é inválido.")
 
+        try:
+            from nacl.public import PublicKey, SealedBox
+        except ImportError as exc:
+            raise _erro_importacao_pynacl(exc) from exc
+
         chave = self._get(
             f"/repos/{urllib.parse.quote(dono, safe='')}/"
             f"{urllib.parse.quote(repositorio, safe='')}/actions/secrets/public-key"
@@ -257,17 +312,11 @@ class GitHubAPI:
                 f"(HTTP {self.ultimo_status_http or 'sem resposta'})."
             )
         try:
-            from nacl.public import PublicKey, SealedBox
-
             chave_bytes = base64.b64decode(chave["key"], validate=True)
             cifrado = SealedBox(PublicKey(chave_bytes)).encrypt(token.encode("utf-8"))
             valor_cifrado = base64.b64encode(cifrado).decode("ascii")
         except (KeyError, ValueError, TypeError) as exc:
             raise RuntimeError("A chave pública do GitHub é inválida.") from exc
-        except ImportError as exc:
-            raise RuntimeError(
-                "PyNaCl não está instalado; não é possível cifrar o secret do Actions."
-            ) from exc
 
         endpoint = (
             f"/repos/{urllib.parse.quote(dono, safe='')}/"

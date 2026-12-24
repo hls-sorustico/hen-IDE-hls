@@ -1,0 +1,48 @@
+# Painel Dist — documentação
+
+## Objetivo
+
+Dist é a aba de distribuição no painel inferior esquerdo. Sua função é reunir
+as opções de distribuição do projeto em um único lugar:
+
+- Executável — build local para desktop.
+- Release — publicação do executável pelo GitHub Actions.
+- APK — painel inicial para uma futura geração Android.
+
+Dist é um contêiner de interface, não um quarto tipo de build e não substitui o
+motor `_MOTORES_/DISTRIBUIR`.
+
+## Organização da interface
+
+O painel inferior esquerdo possui as abas Git, Dist, IATree e SAC, conforme os
+motores ativos. Ao abrir Dist, `PainelDist` apresenta as três opções acima em
+um `QTabWidget`.
+
+O contêiner e os painéis visuais ficam em `_MOTORES_/TERMINAIS/`:
+
+- `painel_dist.py`: cria e organiza as subtabs e encaminha os sinais de
+  configuração.
+- `painel_executavel.py`: interface de configuração do build local.
+- `painel_release.py`: interface de configuração do Release.
+- `painel_apk.py`: placeholder Android; ainda não gera APK.
+- `painel_config_base.py`: base visual compartilhada pelos painéis Executável
+  e Release.
+
+## Responsabilidades e limites
+
+- `PainelAbasInferiores` mantém a aba externa Dist e a carrega sob demanda.
+- `PainelDist` apenas agrupa os widgets e seleciona a subaba pedida.
+- Os painéis individuais cuidam da interface de cada fluxo.
+- O motor DISTRIBUIR mantém a lógica de build local e Release.
+- A futura lógica de APK deve ser adicionada separadamente; não inserir o
+  toolchain Android no contêiner visual.
+- Executável e Release conservam suas próprias configurações e operações.
+
+## Compatibilidade e testes
+
+Chamadas legadas que abrem Executável ou Release devem selecionar a subaba
+correspondente dentro de Dist, sem criar abas externas duplicadas.
+
+Cobrir a composição e seleção das subtabs em `tests/test_lazy_lower_panels.py`.
+Testes visuais que dependam de PySide6 podem ser ignorados quando a dependência
+não estiver instalada, mas devem rodar no ambiente de desenvolvimento da IDE.

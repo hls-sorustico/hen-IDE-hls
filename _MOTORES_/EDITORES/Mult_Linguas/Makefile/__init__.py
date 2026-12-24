@@ -1,4 +1,4 @@
-# _MOTORES_.EDITORES/Mult_Linguas/Makefile/__init__.py
+# 📁 _MOTORES_/EDITORES/Mult_Linguas/Makefile/__init__.py
 """
 MakefileProvider — suporte para Makefile.
 

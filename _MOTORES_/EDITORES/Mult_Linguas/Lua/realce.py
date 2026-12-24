@@ -1,4 +1,4 @@
-# _MOTORES_.EDITORES/Mult_Linguas/Lua/realce.py
+# 📁 _MOTORES_/EDITORES/Mult_Linguas/Lua/realce.py
 """
 Realce de sintaxe Lua — usa as chaves do tema hen.
 Suporta: palavras-chave, strings simples/duplas/[[...]], comentários -- e --[[...]],

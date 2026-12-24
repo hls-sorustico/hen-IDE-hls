@@ -1,4 +1,4 @@
-# 📁 _EDITOR_/Editor_Hen/_realce_Hen.py
+# 📁 _MOTORES_/EDITORES/Editor_hen/_realce_hen.py
 """
 HighlighterHen — realçador do Editor Caderno (.Hen).
 
@@ -70,6 +70,7 @@ class HighlighterHen(QSyntaxHighlighter):
         self._re_tag_fundo  = QRegularExpression(rf"#({_alt}):")
         self._re_tag_fonte  = QRegularExpression(rf"#({_alt});")
         self._re_tag_atalho = QRegularExpression(r"#:")
+        self._re_tag_fim = QRegularExpression(r"^\s*#fim:")
 
         self._fmts_tag_fundo = {}
         self._fmts_tag_fonte = {}
@@ -154,8 +155,14 @@ class HighlighterHen(QSyntaxHighlighter):
         )
         marcador_span = None
 
-        m_fundo = self._re_tag_fundo.match(text)
-        if m_fundo.hasMatch():
+        m_fim = self._re_tag_fim.match(text)
+        if m_fim.hasMatch():
+            # #fim: encerra a cadeia para os #: seguintes (ex.: cabeçalho)
+            tag_ativa = 0
+            marcador_span = (m_fim.capturedStart(), m_fim.capturedLength())
+
+        m_fundo = None if m_fim.hasMatch() else self._re_tag_fundo.match(text)
+        if m_fundo is not None and m_fundo.hasMatch():
             codigo = m_fundo.captured(1)
             inicio = m_fundo.capturedStart()
             fmt = self._fmts_tag_fundo.get(codigo)
@@ -164,7 +171,7 @@ class HighlighterHen(QSyntaxHighlighter):
             if codigo in _INDICE:
                 tag_ativa = _INDICE[codigo]           # modo FUNDO
             marcador_span = (inicio, m_fundo.capturedLength())
-        else:
+        elif m_fundo is not None:
             m_fonte = self._re_tag_fonte.match(text)
             if m_fonte.hasMatch():
                 codigo = m_fonte.captured(1)

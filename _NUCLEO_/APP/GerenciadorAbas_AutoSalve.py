@@ -1,4 +1,4 @@
-# GerenciadorAbas_AutoSalve.py
+# 📁 _NUCLEO_/APP/GerenciadorAbas_AutoSalve.py
 """
 GerenciadorAbas_AutoSalve.py — Centro de controle das abas do editor.
 

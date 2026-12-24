@@ -1,20 +1,20 @@
-# 📁 LOG_/_DOCLOG_.txt
+# 📁 LOG_/_DOC_LOG_.txt
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
   LOG_ — DOCUMENTAÇÃO DO SISTEMA DE LOGS
   Última atualização: 2026-08-10
-  Revisão: FileHandler síncrono + diagnóstico estruturado de workers
+  Revisão: FileHandler síncrono + diagnósticos estruturados
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 
 OBJETIVO
 ────────
-O sistema de logs da hen IDE possui duas camadas complementares:
+O sistema de logs da hen IDE possui três camadas complementares:
 
 1. LOG OPERACIONAL
    Mensagens legíveis da aplicação: INFO, DEBUG, OK, AVISO, ERRO e EXCEC.
    É produzido por `LOG_/log.py` e enviado ao arquivo de sessão em
-   `PASTA_APPDATA/hen.log`.
+   `PASTA_LOGS/hen.log`.
 
 2. DIAGNÓSTICO ESTRUTURADO DE WORKERS
    Eventos técnicos do ciclo de vida de QThread, QRunnable, QObject-worker,
@@ -22,17 +22,23 @@ O sistema de logs da hen IDE possui duas camadas complementares:
    e cada linha usa o prefixo `[WORKER_DIAG]`.
    É produzido por `COMPARTILHADO_.THREAD/diagnostico_workers.py`.
 
- As duas camadas podem aparecer na mesma investigação, mas possuem arquivos
- separados no mesmo diretório AppData. O nome diferente evita confundir o
- diagnóstico com o log operacional.
+3. RASTRO ANSI DO POWERSHELL
+   Registra controles CR/LF, Backspace/DEL e sequências CSI em hexadecimal,
+   sem texto digitado, comandos ou saída. Fica desativado por padrão e só é
+   criado quando `HEN_TERMINAL_ANSI_TRACE` ou `HEN_TERMINAL_DIAGNOSTICS` ativa
+   explicitamente a coleta.
+   É produzido por `COMPARTILHADO_.terminal_diagnostics`.
+
+ As três camadas podem aparecer na mesma investigação, mas possuem arquivos
+ separados no diretório `PASTA_LOGS`; o rastro ANSI só existe quando ativado.
 
 
 DESTINOS ATUAIS
 ───────────────
 LOG OPERACIONAL:
-  caminho definido por `CONFIGURA_.PASTA_APPDATA`:
+  caminho definido por `CONFIGURA_.PASTA_LOGS`:
 
-    PASTA_APPDATA/hen.log
+    PASTA_LOGS/hen.log
 
   O caminho absoluto pode ser obtido por:
 
@@ -41,7 +47,7 @@ LOG OPERACIONAL:
 DIAGNÓSTICO DE WORKERS:
   caminho calculado por `COMPARTILHADO_.THREAD/diagnostico_workers.py`:
 
-    PASTA_APPDATA/hen_workers.log
+    PASTA_LOGS/hen_workers.log
 
   O diagnóstico remove o conteúdo da sessão anterior e abre um handle
   compartilhado durante a importação do módulo. Ele escreve diretamente no
@@ -53,15 +59,31 @@ DIAGNÓSTICO DE WORKERS:
   eventos mesmo quando o logger principal não está disponível, está encerrando
   ou quando uma falha de thread impede o fluxo normal da aplicação.
 
+RASTRO ANSI DO POWERSHELL:
+  caminho definido por `CONFIGURA_.PASTA_LOGS`:
+
+    PASTA_LOGS/hen_terminal_ansi.jsonl
+
+  O rastro fica desativado por padrão. `HEN_TERMINAL_ANSI_TRACE=1` o habilita
+  em `PASTA_LOGS`; a variável também aceita um caminho específico. Ao ativar,
+  o arquivo é reiniciado uma vez por processo, ao abrir a primeira sessão
+  PowerShell. Cada linha contém apenas `session_id` e controles ANSI em
+  hexadecimal. `HEN_TERMINAL_DIAGNOSTICS=1` habilita esse rastro junto com os
+  eventos `TERMINAL_TRACE` e o JSONL detalhado da investigação. Desativar a
+  coleta não apaga arquivos de uma investigação anterior; esses arquivos podem
+  ser removidos manualmente quando não forem mais necessários.
+
 IMPORTANTE:
-  Os dois arquivos ficam no mesmo diretório AppData, mas têm nomes distintos:
+  Quando habilitados, os arquivos ficam no diretório `PASTA_LOGS` (subpasta
+  `logs` de `PASTA_APPDATA`) e têm nomes distintos:
 
     hen.log          — log operacional
     hen_workers.log  — diagnóstico estruturado
+    hen_terminal_ansi.jsonl — controles de saída do PowerShell
 
   Para investigar workers, procurar explicitamente por:
 
-    PASTA_APPDATA/hen_workers.log
+    PASTA_LOGS/hen_workers.log
 
 
 ARQUITETURA DO LOG OPERACIONAL

@@ -1,3 +1,4 @@
+# 📁 CONFIGURA_/recursos_editor.py
 """Constantes permanentes dos recursos e otimizações do editor.
 
 Os recursos ficam ligados no uso normal. Para desativar um deles

@@ -1,3 +1,4 @@
+# 📁 _NUCLEO_/APP/Boas_Vindas/template_pyside6.py
 """Geração do modelo PySide6 completo para projetos novos."""
 from __future__ import annotations
 

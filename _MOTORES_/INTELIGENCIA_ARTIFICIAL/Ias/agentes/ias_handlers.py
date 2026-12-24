@@ -15,16 +15,19 @@ Métodos expostos:
   _processar_hen_git        → HEn-GIT
   _processar_hen_exec       → HEn-EXEC — edição em lote com sandbox Python (duas camadas)
   _instalar_pacote_pip       → botão pip rápido
-  _processar_hen_pip        → HEn-PIP via terminal PowerShell + registra em hen_packages.json
+  _processar_hen_pip        → HEN-PIP na .venv do projeto e registro em .hen/pacots_instal.json
   _resolver_ver              → substitui [VER: arquivo] no texto da mensagem
   _resolver_ver_resposta     → injeta conteúdo de [VER:] no histórico e re-chama IA
 """
+import html
 import os
 import pathlib
 import subprocess
 import ast
 import re
 from typing import TYPE_CHECKING
+
+from PySide6.QtCore import QObject, QThread, Qt, Slot
 
 from LOG_.log import log
 from COMPARTILHADO_.THREAD.diagnostico_workers import diagnostico_workers
@@ -33,6 +36,7 @@ from .._regexes import (
     _RE_VER,
     _RE_CIRURGICO,
     _RE_HEN_PIP,
+    _RE_HEN_PACOTES,
     _RE_HEN_RUN,
     _RE_HEN_PWSH,
     _RE_HEN_DEL,
@@ -41,11 +45,54 @@ from .._regexes import (
     _RE_FERR_DELETAR,
     _RE_FERR_LER,
     _RE_FERR_LISTAR,
+    _RE_FERR_BUSCAR,
     _RE_FERR_EDITAR,
     _RE_HEN_EXEC,
+    _tarefa_tem_placeholder,
     _RE_PIP_MENTION,
+    _RE_ARQUIVO_GERADO,
+    _SHELLS_IA,
+    filtrar_tarefas_repetidas,
 )
+from ..atividade_texto import contar_linhas_diff as _contar_linhas_diff
 from ..ferramentas.ias_leitor import conteudo_arquivo
+
+
+class _FerramentasUiRelay(QObject):
+    """Entrega eventos do worker por slots Qt pertencentes à thread da UI."""
+
+    def __init__(self, painel):
+        super().__init__(painel)
+        self._painel = painel
+
+    @Slot(str, str, str)
+    def pill_iniciada(self, tipo: str, caminho: str, token: str) -> None:
+        self._painel._on_ferramenta_pill_iniciada(tipo, caminho, token)
+
+    @Slot(str, str, bool, str, str)
+    def pill_concluida(
+        self,
+        tipo: str,
+        caminho: str,
+        ok: bool,
+        detalhe: str,
+        token: str,
+    ) -> None:
+        self._painel._on_ferramenta_pill_concluida(
+            tipo, caminho, ok, detalhe, token
+        )
+
+    @Slot(str)
+    def log_ferramenta(self, mensagem: str) -> None:
+        self._painel._on_ferramenta_log(mensagem)
+
+    @Slot(object)
+    def ferramentas_finalizadas(self, resultados: list) -> None:
+        self._painel._on_ferramentas_finalizadas(resultados)
+
+    @Slot(str)
+    def erro_ferramenta(self, mensagem: str) -> None:
+        self._painel._on_ferramenta_erro(mensagem)
 
 
 class _HandlersMixin:
@@ -139,24 +186,14 @@ class _HandlersMixin:
         return chamadas
 
     def _processar_chamadas_legadas(self, resposta: str) -> bool:
-        """Executa chamadas textuais de leitura/listagem e injeta seus resultados.
-
-        Alguns provedores devolvem o protocolo ``read_file(path=...)`` como
-        texto em vez de usar HEN-LER. Sem esta ponte, a IA afirma que chamou
-        uma ferramenta, mas a IDE apenas exibe a chamada.
-        """
+        """Converte chamadas legadas em tarefas para o worker dedicado."""
         raiz = getattr(self, "_raiz", None)
         if raiz is None:
             return False
-
         chamadas = self._extrair_chamadas_legadas(resposta)
         if not chamadas:
             return False
-
-        from ..ferramentas import ias_ferramentas as _ft
-
-        resultados: list[str] = []
-        executou = False
+        tarefas = []
         for nome_raw, argumentos_raw in chamadas:
             nome = nome_raw.lower()
             try:
@@ -195,13 +232,9 @@ class _HandlersMixin:
                         raise ValueError("caminho fora da raiz do projeto")
 
                 if nome in self._FERRAMENTAS_LEGADAS_LISTAR:
-                    pill = self._chat.iniciar_ferramenta("LISTAR", caminho)
-                    resultado = _ft.listar_diretorio(raiz, caminho)
-                    texto = resultado.get("listagem", resultado.get("erro", ""))
+                    tarefa = {"tipo": "LEGACY_LISTAR", "caminho": caminho}
                 elif nome in self._FERRAMENTAS_LEGADAS_LER:
-                    pill = self._chat.iniciar_ferramenta("LER", caminho)
-                    resultado = _ft.ler_arquivo(raiz, caminho)
-                    texto = resultado.get("conteudo", resultado.get("erro", ""))
+                    tarefa = {"tipo": "LEGACY_LER", "caminho": caminho}
                 elif nome in self._FERRAMENTAS_LEGADAS_ESCREVER:
                     conteudo = next(
                         (
@@ -217,13 +250,11 @@ class _HandlersMixin:
                         raise ValueError(
                             "argumento content/text ausente ou inválido"
                         )
-                    pill = self._chat.iniciar_ferramenta("CRIAR", caminho)
-                    resultado = _ft.criar_arquivo(raiz, caminho, conteudo)
-                    texto = (
-                        f"arquivo escrito: {caminho}"
-                        if resultado.get("ok")
-                        else resultado.get("erro", "")
-                    )
+                    tarefa = {
+                        "tipo": "LEGACY_CRIAR",
+                        "caminho": caminho,
+                        "conteudo": conteudo,
+                    }
                 else:
                     antes = next(
                         (
@@ -249,198 +280,580 @@ class _HandlersMixin:
                         raise ValueError(
                             "argumentos old/new (ou before/after) ausentes ou inválidos"
                         )
-                    pill = self._chat.iniciar_ferramenta("EDITAR", caminho)
-                    resultado = _ft.editar_arquivo(raiz, caminho, antes, depois)
-                    texto = (
-                        f"arquivo editado: {caminho}"
-                        if resultado.get("ok")
-                        else resultado.get("erro", "")
-                    )
-
-                ok = bool(resultado.get("ok"))
-                pill.concluir(ok, caminho)
-                if ok and nome in (
-                    self._FERRAMENTAS_LEGADAS_ESCREVER
-                    | self._FERRAMENTAS_LEGADAS_EDITAR
-                ):
-                    self._atualizar_arvore_host(raiz)
-                resultados.append(
-                    f"[RESULTADO FERRAMENTA {nome}: {caminho}]\n{texto}"
-                )
-                executou = True
+                    tarefa = {
+                        "tipo": "LEGACY_EDITAR",
+                        "caminho": caminho,
+                        "de": antes,
+                        "para": depois,
+                    }
+                tarefas.append(tarefa)
             except Exception as exc:
-                resultados.append(f"[ERRO FERRAMENTA {nome}]\n{exc}")
-
-        if not executou:
+                log.erro(
+                    "ias_handlers.py",
+                    "_processar_chamadas_legadas",
+                    str(exc),
+                )
+        if not tarefas:
             return False
-
-        self.historico_chat.append({
-            "role": "assistant",
-            "content": "\n\n".join(resultados),
-        })
+        self._agendar_ferramentas(tarefas)
         return True
 
     # ── Ferramentas autônomas: HEN-CRIAR / HEN-DELETAR / HEN-LER / HEN-LISTAR / HEN-EDITAR ──
 
-    def _executar_ferramentas(self, texto: str) -> None:
-        """
-        Detecta e executa blocos HEN-CRIAR, HEN-DELETAR, HEN-LER e HEN-RUN
-        na resposta completa da IA. Chamado em _on_fim() após _aplicar_edicao_cirurgica().
-        """
-        from ..ferramentas import ias_ferramentas as _ft
-
-        raiz = getattr(self, "_raiz", None)
-        if raiz is None:
-            log.erro("ias_handlers.py", "_executar_ferramentas",
-                     "self._raiz é None — operações de ferramenta ignoradas")
-            return
-
-        # ── HEN-CRIAR ──────────────────────────────────────────────────────
-        for caminho_raw, conteudo in _RE_FERR_CRIAR.findall(texto):
-            caminho = caminho_raw.strip()
-            self._set_status("mdi.head-cog", "Executando...", "E")
-            pill = self._chat.iniciar_ferramenta("CRIAR", caminho)
-            res = _ft.criar_arquivo(raiz, caminho, conteudo)
-            self._registrar_resultado_ferramenta(res)
-            if res["ok"]:
-                pill.concluir(True, res['caminho'])
-                self._atualizar_arvore_host(raiz)
-                # ── Checa imports do arquivo criado ──────────────────────────
-                if caminho.endswith(".py"):
-                    for _pkg in _ft.checar_imports_faltando(conteudo, raiz):
-                        self._chat.add_pip_btn(_pkg)
-            else:
-                pill.concluir(False, res['erro'])
-                self.historico_chat.append({
-                    "role": "assistant",
-                    "content": f"[ERRO HEN-CRIAR: {caminho}] {res['erro']} — revise o caminho ou conteúdo e tente novamente.",
-                })
-                self._iniciar_ia()
-
-        # ── HEN-DELETAR ─────────────────────────────────────────────────────
-        for caminho_raw in _RE_FERR_DELETAR.findall(texto):
-            caminho = caminho_raw.strip()
-            self._set_status("mdi.head-cog", "Executando...", "E")
-            from COMPARTILHADO_.UTILITARIOS.hen_pou_pap import HenPopup
-            if not HenPopup.confirmar(
-                "Confirmar exclusão",
-                f"A IA quer excluir o arquivo:<br><br><code>{caminho}</code>",
-                informativo="Um backup será criado antes da exclusão.",
-                parent=self,
-            ):
+    def _executar_ferramentas(self, texto: str | list[dict]) -> bool:
+        """Agenda tarefas extraídas e bloqueia placeholders só no código afetado."""
+        tarefas = (
+            [dict(tarefa) for tarefa in texto]
+            if isinstance(texto, list)
+            else self._tarefas_da_resposta(texto)
+        )
+        havia_tarefas = bool(tarefas)
+        tarefas_seguras = []
+        tarefas, repetidas = filtrar_tarefas_repetidas(
+            tarefas,
+            getattr(self, "_agente_acoes", []),
+        )
+        for tarefa in repetidas:
+            alvo = (
+                tarefa.get("caminho")
+                or tarefa.get("comando")
+                or tarefa.get("consulta")
+                or tarefa.get("pacote")
+                or tarefa["tipo"]
+            )
+            mensagem = (
+                f"Repetição ignorada: {tarefa['tipo']} em '{alvo}' "
+                "já foi executada com sucesso nesta tarefa."
+            )
+            self._chat.append_mensagem("sistema", mensagem)
+            log.aviso("ias_handlers.py", "_executar_ferramentas", mensagem)
+        for tarefa in tarefas:
+            if _tarefa_tem_placeholder(tarefa):
+                caminho = (
+                    tarefa.get("caminho")
+                    or tarefa.get("comando")
+                    or tarefa["tipo"]
+                )
                 self._chat.append_mensagem(
-                    "sistema", f"Exclusão de '{caminho}' cancelada."
+                    "sistema",
+                    f"Operação {tarefa['tipo']} bloqueada em '{caminho}': "
+                    "o código contém um placeholder. As outras tarefas "
+                    "continuam pelo fluxo normal.",
+                )
+                log.aviso(
+                    "ias_handlers.py",
+                    "_executar_ferramentas",
+                    f"{tarefa['tipo']} bloqueada por placeholder em {caminho}",
                 )
                 continue
-            pill = self._chat.iniciar_ferramenta("DELETAR", caminho)
-            res = _ft.deletar_arquivo(raiz, caminho)
-            self._registrar_resultado_ferramenta(res)
-            if res["ok"]:
-                pill.concluir(True, caminho)
-                self._atualizar_arvore_host(raiz)
-            else:
-                pill.concluir(False, res['erro'])
-                self.historico_chat.append({
-                    "role": "assistant",
-                    "content": f"[ERRO HEN-DELETAR: {caminho}] {res['erro']} — verifique se o arquivo existe e tente novamente.",
-                })
-                self._iniciar_ia()
+            if tarefa["tipo"] == "PIP" and not self._validar_instalacao_pacote(tarefa):
+                continue
+            tarefas_seguras.append(tarefa)
+        self._agendar_ferramentas(tarefas_seguras)
+        return havia_tarefas
 
-        # ── HEN-LER ─────────────────────────────────────────────────────────
-        for caminho_raw in _RE_FERR_LER.findall(texto):
-            caminho = caminho_raw.strip()
-            pill = self._chat.iniciar_ferramenta("LER", caminho)
-            res = _ft.ler_arquivo(raiz, caminho)
-            self._registrar_resultado_ferramenta(res)
-            if res["ok"]:
-                conteudo_lido = res["conteudo"]
-                pill.concluir(True, caminho)
-                self.historico_chat.append({
-                    "role": "assistant",
-                    "content": f"[CONTEÚDO: {caminho}]\n{conteudo_lido}",
-                })
-                log.info("ias_handlers.py", "_executar_ferramentas",
-                         f"HEN-LER: {caminho} injetado no histórico")
-                self._ler_consecutivo += 1
-                if self._ler_consecutivo > 5:
-                    self._ler_consecutivo = 0
-                    self._chat.append_mensagem(
-                        "sistema",
-                        "⚠ Limite de leituras consecutivas (5) atingido. Reformule a pergunta.",
-                    )
-                    return
-                # A barreira encerra o despacho e relança a IA com este conteúdo.
-            else:
-                pill.concluir(False, res['erro'])
+    def _validar_instalacao_pacote(self, tarefa: dict) -> bool:
+        validar_instalacao = getattr(
+            self._host, "validate_project_package_install", None
+        )
+        resultado_validacao = (
+            validar_instalacao(tarefa["pacote"])
+            if callable(validar_instalacao)
+            else CapabilityUnavailable(
+                "install_project_package",
+                "O host não disponibiliza validação de instalação.",
+            )
+        )
+        if isinstance(resultado_validacao, CapabilityUnavailable):
+            self._chat.append_mensagem("sistema", resultado_validacao.message)
+            return False
+        return True
 
-        # ── HEN-LISTAR ───────────────────────────────────────────────────────
-        for pasta_raw in _RE_FERR_LISTAR.findall(texto):
-            pasta = pasta_raw.strip()
-            pill = self._chat.iniciar_ferramenta("LISTAR", pasta)
-            res = _ft.listar_diretorio(raiz, pasta)
-            self._registrar_resultado_ferramenta(res)
-            if res["ok"]:
-                pill.concluir(True, pasta)
-                self.historico_chat.append({
-                    "role": "assistant",
-                    "content": f"[LISTAGEM: {pasta}]\n{res['listagem']}",
-                })
-                log.info("ias_handlers.py", "_executar_ferramentas",
-                         f"HEN-LISTAR: {pasta} injetado no histórico")
-                self._ler_consecutivo += 1
-                if self._ler_consecutivo > 5:
-                    self._ler_consecutivo = 0
-                    self._chat.append_mensagem(
-                        "sistema",
-                        "⚠ Limite de leituras consecutivas (5) atingido. Reformule a pergunta.",
-                    )
-                    return
-                # A barreira encerra o despacho e relança a IA com esta listagem.
-            else:
-                pill.concluir(False, res['erro'])
+    def _tarefas_da_resposta(self, texto: str) -> list[dict]:
+        """Extrai protocolos reais e preserva a ordem textual."""
+        tarefas: list[tuple[int, dict]] = []
 
-        # ── HEN-EDITAR ──────────────────────────────────────────────────────
-        for caminho_raw, de, para in _RE_FERR_EDITAR.findall(texto):
-            caminho = caminho_raw.strip()
-            self._set_status("mdi.head-cog", "Executando...", "E")
-            pill = self._chat.iniciar_ferramenta("EDITAR", caminho)
-            res = _ft.editar_arquivo(raiz, caminho, de, para)
-            self._registrar_resultado_ferramenta(res)
-            if res["ok"]:
-                pill.concluir(True, caminho)
-                self._atualizar_arvore_host(raiz)
-                # ── Checa imports do arquivo editado ─────────────────────────
-                if caminho.endswith(".py"):
-                    _lido = _ft.ler_arquivo(raiz, caminho)
-                    if _lido["ok"]:
-                        for _pkg in _ft.checar_imports_faltando(_lido["conteudo"], raiz):
-                            self._chat.add_pip_btn(_pkg)
-            else:
-                self._editar_consecutivo += 1
-                pill.concluir(False, res['erro'])
-                if self._editar_consecutivo >= 3:
-                    self._editar_consecutivo = 0
-                    self._chat.append_mensagem(
-                        "sistema",
-                        "⚠ Limite de edições consecutivas (3) atingido. "
-                        "A IA entrou em loop tentando editar o mesmo arquivo. "
-                        "Reformule o pedido ou abra o arquivo no editor."
+        def adicionar(regex, tipo, campos):
+            for match in regex.finditer(texto):
+                valores = match.groups()
+                tarefa = {"tipo": tipo}
+                for indice, chave in enumerate(campos):
+                    tarefa[chave] = valores[indice]
+                tarefas.append((match.start(), tarefa))
+
+        adicionar(_RE_FERR_CRIAR, "CRIAR", ("caminho", "conteudo"))
+        adicionar(_RE_FERR_EDITAR, "EDITAR", ("caminho", "de", "para"))
+        adicionar(_RE_FERR_DELETAR, "DELETAR", ("caminho",))
+        adicionar(_RE_FERR_LER, "LER", ("caminho",))
+        adicionar(_RE_FERR_LISTAR, "LISTAR", ("caminho",))
+        adicionar(_RE_FERR_BUSCAR, "BUSCAR", ("consulta",))
+        adicionar(_RE_CIRURGICO, "PATCH", ("caminho", "de", "para"))
+        adicionar(_RE_HEN_EXEC, "EXEC", ("script",))
+        adicionar(_RE_HEN_RUN, "RUN", ("comando",))
+        adicionar(_RE_HEN_PWSH, "PWSH", ("comando",))
+        adicionar(_RE_HEN_DEL, "DEL", ("caminho",))
+        adicionar(_RE_HEN_GIT, "GIT", ("comando",))
+        adicionar(_RE_HEN_PACOTES, "PACOTES", ("pacote",))
+        adicionar(_RE_HEN_PIP, "PIP", ("pacote",))
+
+        # Compatibilidade: blocos ```arquivo.py``` também são gravados pelo
+        # worker, nunca pela MainThread.
+        if not _RE_FERR_CRIAR.search(texto):
+            tarefas_codigo = []
+            for match in _RE_ARQUIVO_GERADO.finditer(texto):
+                if match.group(1).lower() in _SHELLS_IA:
+                    continue
+                caminho = re.sub(
+                    r"^#\s*📁?\s*", "", match.group(2).strip()
+                ).strip()
+                if (
+                    not re.search(r"\.\w{1,6}$", caminho)
+                    or " " in caminho
+                    or any(c in caminho for c in ":*?<>|")
+                ):
+                    continue
+                tarefas_codigo.append((
+                    match.start(),
+                    {
+                        "tipo": "CRIAR",
+                        "caminho": caminho.lstrip("/\\"),
+                        "conteudo": match.group(3),
+                    },
+                ))
+            tarefas.extend(tarefas_codigo)
+
+        tarefas.sort(key=lambda item: item[0])
+        saida = []
+        for _, tarefa in tarefas:
+            tarefa["caminho"] = str(tarefa.get("caminho", "")).strip()
+            tarefa["comando"] = str(tarefa.get("comando", "")).strip()
+            tarefa["pacote"] = str(tarefa.get("pacote", "")).strip()
+            tarefa["script"] = str(tarefa.get("script", "")).strip()
+            if tarefa["tipo"] == "PIP" and not self._validar_instalacao_pacote(tarefa):
+                continue
+            saida.append(tarefa)
+
+        return saida
+
+    def _aprovar_tarefas_ferramenta(self, tarefas: list[dict]) -> list[dict]:
+        """Pede aprovação antes de qualquer ferramenta com efeitos colaterais."""
+        if getattr(self, "_popup_confirmacao_ativa", False):
+            log.aviso(
+                "ias_handlers.py",
+                "_aprovar_tarefas_ferramenta",
+                "Popup já ativo; tarefas protegidas aguardam o diálogo atual.",
+            )
+            return [
+                tarefa for tarefa in tarefas
+                if tarefa["tipo"] not in {
+                    "CRIAR", "EDITAR", "PATCH", "DELETAR", "DEL",
+                    "EXEC", "RUN", "PWSH", "GIT", "PIP",
+                    "LEGACY_CRIAR", "LEGACY_EDITAR",
+                }
+            ]
+        tipos_com_aprovacao = {
+            "CRIAR", "EDITAR", "PATCH", "DELETAR", "DEL",
+            "EXEC", "RUN", "PWSH", "GIT", "PIP",
+            "LEGACY_CRIAR", "LEGACY_EDITAR",
+        }
+        protegidas = [
+            tarefa for tarefa in tarefas
+            if tarefa["tipo"] in tipos_com_aprovacao
+        ]
+        if protegidas:
+            descricao_tipo = {
+                "CRIAR": "Criar/sobrescrever arquivo",
+                "EDITAR": "Editar arquivo",
+                "PATCH": "Aplicar patch",
+                "DELETAR": "Excluir arquivo (com backup)",
+                "DEL": "Excluir arquivo (com backup)",
+                "EXEC": "Executar script na sandbox",
+                "RUN": "Executar comando",
+                "PWSH": "Executar comando PowerShell",
+                "GIT": "Executar comando Git",
+                "PIP": "Instalar pacote na .venv do projeto",
+                "LEGACY_CRIAR": "Criar/sobrescrever arquivo",
+                "LEGACY_EDITAR": "Editar arquivo",
+            }
+            linhas = []
+            for tarefa in protegidas:
+                partes = []
+                if tarefa.get("caminho"):
+                    partes.append(str(tarefa["caminho"]))
+                for campo in (
+                    "pacote", "comando", "script", "conteudo", "de", "para"
+                ):
+                    valor = str(tarefa.get(campo, "")).strip()
+                    if valor:
+                        partes.append(valor.replace("\n", " ")[:200])
+                detalhe = " — ".join(partes)
+                if detalhe:
+                    detalhe = html.escape(detalhe[:500])
+                    linhas.append(
+                        f"&nbsp;&nbsp;• {descricao_tipo[tarefa['tipo']]}: "
+                        f"<code>{detalhe}</code>"
                     )
                 else:
-                    self.historico_chat.append({
-                        "role": "assistant",
-                        "content": (
-                            f"[ERRO HEN-EDITAR: {caminho}] {res['erro']} — "
-                            "o trecho <<<DE>>> precisa ser copiado EXATAMENTE como está no arquivo "
-                            "(espaços, tabs, quebras de linha incluídos). "
-                            f"Use HEN-LER: {caminho} para reler o arquivo antes de tentar de novo. "
-                            f"Tentativa {self._editar_consecutivo}/3."
-                        ),
-                    })
-                    self._iniciar_ia()
+                    linhas.append(
+                        f"&nbsp;&nbsp;• {descricao_tipo[tarefa['tipo']]}"
+                    )
+            from COMPARTILHADO_.UTILITARIOS.hen_pou_pap import HenPopup
+            self._popup_confirmacao_ativa = True
+            try:
+                aprovado = HenPopup.confirmar(
+                    "Confirmar ações da IA",
+                    f"A IA solicitou <b>{len(protegidas)}</b> operação(ões):"
+                    f"<br><br>{'<br>'.join(linhas)}",
+                    informativo=(
+                        "A leitura/listagem não exige confirmação. Escritas, "
+                        "instalações, exclusões e comandos só serão executados "
+                        "após sua aprovação."
+                    ),
+                    parent=self,
+                )
+            finally:
+                self._popup_confirmacao_ativa = False
+            if not aprovado:
+                self._chat.append_mensagem(
+                    "sistema",
+                    "As operações que exigem aprovação foram canceladas. "
+                    "Ações somente de leitura ainda poderão ser executadas.",
+                )
+                tarefas = [
+                    tarefa for tarefa in tarefas
+                    if tarefa["tipo"] not in tipos_com_aprovacao
+                ]
+        return tarefas
 
-        # ── HEn-EXEC ────────────────────────────────────────────────────────
-        self._processar_hen_exec(texto)
+    def _garantir_worker_ferramentas(self):
+        if getattr(self, "_ferramentas_worker", None) is not None:
+            return
+        from ..ferramentas.ias_ferramentas_worker import FerramentasWorker
+
+        thread = QThread()
+        worker = FerramentasWorker()
+        worker.moveToThread(thread)
+        ui = self._ferramentas_ui_relay
+        worker.pill_iniciada.connect(
+            ui.pill_iniciada,
+            Qt.ConnectionType.QueuedConnection,
+        )
+        worker.pill_concluida.connect(
+            ui.pill_concluida,
+            Qt.ConnectionType.QueuedConnection,
+        )
+        worker.log_ferramenta.connect(
+            ui.log_ferramenta,
+            Qt.ConnectionType.QueuedConnection,
+        )
+        worker.ferramentas_finalizadas.connect(
+            ui.ferramentas_finalizadas,
+            Qt.ConnectionType.QueuedConnection,
+        )
+        worker.erro_ferramenta.connect(
+            ui.erro_ferramenta,
+            Qt.ConnectionType.QueuedConnection,
+        )
+        thread.finished.connect(worker.deleteLater)
+        self._ferramentas_thread = thread
+        self._ferramentas_worker = worker
+        thread.start()
+
+    def _agendar_ferramentas(self, tarefas: list[dict]) -> None:
+        if not tarefas:
+            return
+        if getattr(self, "_raiz", None) is None:
+            log.erro(
+                "ias_handlers.py",
+                "_agendar_ferramentas",
+                "Nenhum projeto ativo",
+            )
+            return
+        tarefas, repetidas = filtrar_tarefas_repetidas(
+            tarefas,
+            getattr(self, "_agente_acoes", []),
+        )
+        for tarefa in repetidas:
+            alvo = (
+                tarefa.get("caminho")
+                or tarefa.get("comando")
+                or tarefa.get("consulta")
+                or tarefa.get("pacote")
+                or tarefa["tipo"]
+            )
+            mensagem = (
+                f"Repetição ignorada: {tarefa['tipo']} em '{alvo}' "
+                "já foi executada com sucesso nesta tarefa."
+            )
+            self._chat.append_mensagem("sistema", mensagem)
+            log.aviso("ias_handlers.py", "_agendar_ferramentas", mensagem)
+        if not tarefas:
+            return
+        tarefas = self._aprovar_tarefas_ferramenta(tarefas)
+        if not tarefas:
+            return
+        self._garantir_worker_ferramentas()
+        try:
+            self._ferramentas_worker.reiniciar_cancelamento()
+        except Exception as exc:
+            log.erro(
+                "ias_handlers.py",
+                "_agendar_ferramentas",
+                str(exc),
+            )
+        limite = 8
+        turno = getattr(self, "_ferramentas_turno", 0)
+        if turno + len(tarefas) > limite:
+            self._chat.append_mensagem(
+                "sistema",
+                f"Limite de segurança atingido ({limite} ferramentas neste turno).",
+            )
+            return
+        self._ferramentas_turno = turno + len(tarefas)
+        self._barreira_ferramentas_ativa = True
+        self._ferramentas_pendentes = 1
+        self._chat.set_digitando(True)
+        contextos = getattr(self, "_ferramentas_atividade_contextos", None)
+        if not isinstance(contextos, dict):
+            contextos = {}
+            self._ferramentas_atividade_contextos = contextos
+        for indice, tarefa in enumerate(tarefas):
+            tarefa["token"] = f"{id(self)}:{turno}:{indice}"
+            contextos[tarefa["token"]] = tarefa
+        self._ferramentas_worker.executar_tarefas.emit({
+            "tarefas": tarefas,
+            "raiz": str(self._raiz),
+            "timeout": float(
+                self.config.get(
+                    "timeout_ferramentas",
+                    self.config.get("timeout", 120.0),
+                )
+            ),
+        })
+
+    def _cancelar_ferramentas(self) -> None:
+        worker = getattr(self, "_ferramentas_worker", None)
+        if worker is not None:
+            try:
+                worker.cancelar()
+            except Exception as exc:
+                log.erro("ias_handlers.py", "_cancelar_ferramentas", str(exc))
+
+    @Slot(str, str, str)
+    def _on_ferramenta_pill_iniciada(
+        self, tipo: str, caminho: str, token: str
+    ) -> None:
+        try:
+            pill = self._chat.iniciar_ferramenta(tipo, caminho)
+            self._ferramentas_pills[token] = pill
+            tarefa = getattr(
+                self, "_ferramentas_atividade_contextos", {}
+            ).get(token, {})
+            if tipo in {"EDITAR", "PATCH"} and hasattr(
+                pill, "definir_diferenca"
+            ):
+                adicionadas, removidas = _contar_linhas_diff(
+                    tarefa.get("de", ""),
+                    tarefa.get("para", ""),
+                )
+                pill.definir_diferenca(adicionadas, removidas)
+                if hasattr(pill, "definir_diff"):
+                    pill.definir_diff(
+                        tarefa.get("de", ""),
+                        tarefa.get("para", ""),
+                    )
+            status = {
+                "CRIAR": f"Criando `{caminho}`...",
+                "EDITAR": f"Editando `{caminho}`...",
+                "PATCH": f"Aplicando patch em `{caminho}`...",
+                "DELETAR": f"Apagando `{caminho}`...",
+                "DEL": f"Apagando `{caminho}`...",
+                "LER": f"Lendo `{caminho}`...",
+                "LISTAR": f"Listando `{caminho}`...",
+                "BUSCAR": f"Buscando `{caminho}`...",
+                "EXEC": "Executando script Python...",
+                "RUN": f"Executando `{caminho}`...",
+                "PWSH": f"Executando PowerShell `{caminho}`...",
+                "GIT": f"Executando Git `{caminho}`...",
+                "PACOTES": f"Consultando pacotes `{caminho}`...",
+                "PIP": f"Instalando `{caminho}`...",
+            }.get(tipo, f"Executando {tipo.lower()}...")
+            self._set_status("mdi.cog-outline", status, "E")
+            self._chat.set_status_agente(status)
+        except Exception as exc:
+            log.erro("ias_handlers.py", "_on_ferramenta_pill_iniciada", str(exc))
+
+    @Slot(str, str, bool, str, str)
+    def _on_ferramenta_pill_concluida(
+        self,
+        _tipo: str,
+        _caminho: str,
+        ok: bool,
+        detalhe: str,
+        token: str,
+    ) -> None:
+        try:
+            pill = self._ferramentas_pills.pop(token, None)
+            getattr(
+                self, "_ferramentas_atividade_contextos", {}
+            ).pop(token, None)
+            if pill is not None:
+                pill.concluir(ok, detalhe)
+        except Exception as exc:
+            log.erro("ias_handlers.py", "_on_ferramenta_pill_concluida", str(exc))
+
+    @Slot(str)
+    def _on_ferramenta_log(self, mensagem: str) -> None:
+        log.info("ias_handlers.py", "_on_ferramenta_log", mensagem)
+
+    @Slot(object)
+    def _on_ferramentas_finalizadas(self, resultados: list) -> None:
+        try:
+            if getattr(self, "_run_cancelado", False):
+                getattr(
+                    self, "_ferramentas_atividade_contextos", {}
+                ).clear()
+                self._chat.finalizar_atividades()
+                self._ferramentas_pendentes = 0
+                self._barreira_ferramentas_ativa = False
+                self._resposta_pendente_ferramentas = None
+                self._finalizar_loop_agente(
+                    "Execução cancelada pelo usuário."
+                )
+                return
+            for resultado in resultados:
+                if resultado.get("tool") == "PIP" and resultado.get("ok"):
+                    pacotes = resultado.get("packages")
+
+                    spec = str(resultado.get("package_spec") or "")
+                    if spec:
+                        spec_registro = spec
+                        try:
+                            from _MOTORES_.AMBIENTE_python.hen_pacotes_util import (
+                                normalizar_spec_pacote,
+                            )
+
+                            nome, versao = normalizar_spec_pacote(spec)
+                            if not versao:
+                                normalizado = re.sub(
+                                    r"[-_.]+", "-", nome
+                                ).casefold()
+                                instalado = next(
+                                    (
+                                        pacote for pacote in (pacotes or [])
+                                        if re.sub(
+                                            r"[-_.]+",
+                                            "-",
+                                            str(pacote.get("nome", "")),
+                                        ).casefold() == normalizado
+                                    ),
+                                    None,
+                                )
+                                if instalado:
+                                    spec_registro = (
+                                        f"{nome}=={instalado['versao']}"
+                                    )
+                        except (ImportError, ValueError, TypeError) as exc:
+                            log.erro(
+                                "ias_handlers.py",
+                                "_on_ferramentas_finalizadas",
+                                f"não foi possível normalizar pacote {spec!r}: {exc}",
+                            )
+
+                        registrar = getattr(
+                            self._host, "register_installed_packages", None
+                        )
+                        falha_registro = (
+                            registrar([spec_registro])
+                            if callable(registrar)
+                            else CapabilityUnavailable(
+                                "register_installed_packages",
+                                "O host não disponibiliza o registro de pacotes.",
+                            )
+                        )
+                        if isinstance(falha_registro, CapabilityUnavailable):
+                            aviso = (
+                                "Pacote instalado, mas não registrado no projeto: "
+                                + falha_registro.message
+                            )
+                            resultado["detail"] = (
+                                f"{resultado.get('detail') or ''}\n{aviso}"
+                            ).strip()
+                            log.erro(
+                                "ias_handlers.py",
+                                "_on_ferramentas_finalizadas",
+                                aviso,
+                            )
+                self._registrar_resultado_ferramenta(resultado)
+                self._agente_acoes.append({
+                    "ok": bool(resultado.get("ok")),
+                    "identidade": tuple(
+                        resultado.get("_task_identity") or ()
+                    ),
+                    "tool": str(resultado.get("tool") or "FERRAMENTA"),
+                    "path": str(
+                        resultado.get("path")
+                        or resultado.get("caminho")
+                        or resultado.get("comando")
+                        or resultado.get("alvo")
+                        or ""
+                    ),
+                    "summary": str(
+                        resultado.get("summary")
+                        or resultado.get("error")
+                        or resultado.get("erro")
+                        or ""
+                    ),
+                })
+                if (
+                    resultado.get("ok")
+                    and resultado.get("tool") in {
+                        "CRIAR", "EDITAR", "PATCH", "DEL", "EXEC"
+                    }
+                ):
+                    self._atualizar_arvore_host(self._raiz)
+                if (
+                    resultado.get("ok")
+                    and resultado.get("tool") in {"CRIAR", "EDITAR", "PATCH"}
+                ):
+                    self._reparo_terminal_pendente = False
+            resumo = ", ".join(
+                f"{resultado.get('tool', 'FERRAMENTA')}:"
+                f"{'ok' if resultado.get('ok') else 'falha'}"
+                for resultado in resultados
+            )
+            log.info(
+                "ias_handlers.py",
+                "_on_ferramentas_finalizadas",
+                f"{len(resultados)} resultado(s) recebido(s): {resumo or 'nenhum'}",
+            )
+            getattr(
+                self, "_ferramentas_atividade_contextos", {}
+            ).clear()
+            self._chat.finalizar_atividades()
+            self._ferramentas_pendentes = 0
+            self._chat.set_status_agente("Processando resultado da ferramenta...")
+            self._finalizar_barreira_ferramentas()
+        except Exception as exc:
+            log.erro("ias_handlers.py", "_on_ferramentas_finalizadas", str(exc))
+            getattr(
+                self, "_ferramentas_atividade_contextos", {}
+            ).clear()
+            self._chat.finalizar_atividades()
+            self._chat.append_mensagem(
+                "sistema", f"Falha ao concluir ferramentas: {exc}"
+            )
+            self._ferramentas_pendentes = 0
+            self._finalizar_barreira_ferramentas()
+
+    @Slot(str)
+    def _on_ferramenta_erro(self, mensagem: str) -> None:
+        try:
+            self._chat.append_mensagem(
+                "sistema", f"Falha na execução da IA: {mensagem}"
+            )
+        except Exception as exc:
+            log.erro("ias_handlers.py", "_on_ferramenta_erro", str(exc))
 
     # ── Edição cirúrgica no editor aberto (HEn-PATCH) ───────────────────────
 
@@ -528,6 +941,12 @@ class _HandlersMixin:
                     pill.concluir(
                         True, f"'{arquivo_alvo}' atualizado no editor; Ctrl+Z desfaz."
                     )
+                    self._registrar_resultado_ferramenta({
+                        "ok": True,
+                        "tool": "PATCH",
+                        "path": arquivo_alvo,
+                        "summary": "Arquivo atualizado via HEN-PATCH",
+                    })
                     continue
 
             # Se o arquivo não está aberto, ou o editor não está ativo no
@@ -544,6 +963,12 @@ class _HandlersMixin:
                 pill.concluir(
                     True, f"'{arquivo_alvo}' atualizado em disco."
                 )
+                self._registrar_resultado_ferramenta({
+                    "ok": True,
+                    "tool": "PATCH",
+                    "path": arquivo_alvo,
+                    "summary": "Arquivo atualizado via HEN-PATCH",
+                })
             else:
                 detalhe = (
                     resultado_editor.message
@@ -617,7 +1042,7 @@ class _HandlersMixin:
                     pipeline_stage="RUN",
                     return_code=code,
                 )
-                _pill.concluir(code == 0, f"código {code}")
+                _pill.concluir(code == 0, f"código {code}", str(saida or ""))
                 if getattr(self, "_run_cancelado", False):
                     self._resultado_ferramenta_async(
                         f"[RESULTADO HEN-RUN: {_cmd}]\n"
@@ -698,7 +1123,7 @@ class _HandlersMixin:
                     pipeline_stage="PWSH",
                     return_code=code,
                 )
-                _pill.concluir(code == 0, f"código {code}")
+                _pill.concluir(code == 0, f"código {code}", str(saida or ""))
                 if getattr(self, "_run_cancelado", False):
                     self._resultado_ferramenta_async(
                         f"[RESULTADO HEN-PWSH: {_cmd}]\n"
@@ -788,6 +1213,12 @@ class _HandlersMixin:
 
                 stdout = res.get("stdout", "").strip()
                 pill.concluir(True, detalhe, stdout[:500] if stdout else "")
+                self._registrar_resultado_ferramenta({
+                    "ok": True,
+                    "tool": "EXEC",
+                    "path": "",
+                    "summary": detalhe,
+                })
                 diagnostico_workers.event(
                     "RESULT_EMITTED",
                     task=task,
@@ -805,6 +1236,13 @@ class _HandlersMixin:
             else:
                 erro = res.get("erro", "erro desconhecido")
                 pill.concluir(False, erro)
+                self._registrar_resultado_ferramenta({
+                    "ok": False,
+                    "tool": "EXEC",
+                    "path": "",
+                    "summary": "Falha no HEN-EXEC",
+                    "error": erro,
+                })
                 diagnostico_workers.event(
                     "ERROR",
                     task=task,
@@ -821,6 +1259,7 @@ class _HandlersMixin:
                         "imports permitidos e sintaxe Python. Tente novamente."
                     ),
                 })
+                self._salvar_historico_disco()
                 self._iniciar_ia()
             diagnostico_workers.event(
                 "RUN_EXIT",
@@ -882,6 +1321,12 @@ class _HandlersMixin:
             )
             if res.get("ok"):
                 self._atualizar_arvore_host(self._raiz)
+                self._registrar_resultado_ferramenta({
+                    "ok": True,
+                    "tool": "DEL",
+                    "path": rel,
+                    "summary": "Arquivo deletado com sucesso",
+                })
             else:
                 self._resultado_ferramenta_async(
                     f"[RESULTADO HEN-DEL: {rel}]\nFalha: {res.get('error', '')}"
@@ -912,7 +1357,7 @@ class _HandlersMixin:
                 return
 
             def _ao_terminar(code, saida, _cmd=comando, _pill=pill):
-                _pill.concluir(code == 0, f"código {code}")
+                _pill.concluir(code == 0, f"código {code}", str(saida or ""))
                 if code == 0 and self._raiz:
                     partes = _cmd.split()
                     try:
@@ -965,80 +1410,8 @@ class _HandlersMixin:
         self._processar_hen_pip(resposta_fake)
 
     def _processar_hen_pip(self, resposta: str) -> None:
-        """Instala pacotes na venv do projeto por meio do contrato do núcleo."""
-        matches = _RE_HEN_PIP.findall(resposta)
-        if not matches:
-            return
-
-        import html
-
-        host = getattr(self, "_host", None)
-        for pacote_raw in matches:
-            pacote = pacote_raw.strip()
-            if not pacote:
-                continue
-            if host is None:
-                resultado = CapabilityUnavailable(
-                    "install_project_package",
-                    "O host do núcleo não foi conectado ao motor de IA.",
-                )
-                self._chat.append_mensagem("sistema", resultado.message)
-                self._resultado_ferramenta_async(
-                    f"[RESULTADO HEN-PIP: {pacote}]\n{resultado.message}"
-                )
-                continue
-
-            instalado = host.package_installed(pacote)
-            if isinstance(instalado, CapabilityUnavailable):
-                self._chat.append_mensagem(
-                    "sistema", html.escape(instalado.message)
-                )
-                self._resultado_ferramenta_async(
-                    f"[RESULTADO HEN-PIP: {pacote}]\n{instalado.message}"
-                )
-                continue
-
-            if instalado:
-                self._chat.append_mensagem(
-                    "sistema",
-                    f"ℹ️ O pacote <code>{html.escape(pacote)}</code> já está "
-                    "na venv do projeto.",
-                )
-                self._resultado_ferramenta_async(
-                    f"[RESULTADO HEN-PIP: {pacote}]\n"
-                    "Pacote já instalado; nenhuma ação foi executada."
-                )
-                continue
-
-            pill = self._chat.iniciar_ferramenta("PIP", pacote)
-            if not self._ferramenta_async_iniciada():
-                return
-
-            def _ao_terminar_pip(
-                codigo: int,
-                saida: str,
-                _pacote=pacote,
-                _pill=pill,
-            ):
-                sucesso = codigo == 0
-                resumo = saida.strip() or f"código de saída {codigo}"
-                _pill.concluir(sucesso, resumo[-1000:])
-                self._resultado_ferramenta_async(
-                    f"[RESULTADO HEN-PIP: {_pacote}]\n"
-                    f"Código de saída: {codigo}\n{saida}"
-                )
-
-            resultado = host.install_project_package(
-                pacote, on_finished=_ao_terminar_pip
-            )
-            if isinstance(resultado, CapabilityUnavailable):
-                pill.concluir(False, resultado.message)
-                self._chat.append_mensagem(
-                    "sistema", html.escape(resultado.message)
-                )
-                self._resultado_ferramenta_async(
-                    f"[RESULTADO HEN-PIP: {pacote}]\n{resultado.message}"
-                )
+        """Delegação compatível: HEN-PIP usa o worker dedicado."""
+        self._executar_ferramentas(resposta)
 
     # ── Resolução de [VER: arquivo] ───────────────────────────────────────────
 
@@ -1089,6 +1462,7 @@ class _HandlersMixin:
                 "content": "Arquivos pedidos:\n\n" + "\n\n".join(partes)
                            + "\n\nAgora responda à pergunta original."
             })
+            self._salvar_historico_disco()
             self._chat.append_mensagem("sistema", f"📂 {', '.join(nomes)}")
             return True
 

@@ -1,4 +1,4 @@
-# 📁 _EDITOR_/Editor_Hen/Core/popup_base.py
+# 📁 _MOTORES_/EDITORES/Editor_hen/Core/popup_base.py
 # -*- coding: utf-8 -*-
 """
 PopupBase — base unificada para todos os popups flutuantes da hen IDE.

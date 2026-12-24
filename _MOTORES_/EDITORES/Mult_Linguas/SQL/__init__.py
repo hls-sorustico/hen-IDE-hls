@@ -1,4 +1,4 @@
-# _MOTORES_.EDITORES/Mult_Linguas/SQL/__init__.py
+# 📁 _MOTORES_/EDITORES/Mult_Linguas/SQL/__init__.py
 """
 SQLProvider — suporte inicial para SQL.
 

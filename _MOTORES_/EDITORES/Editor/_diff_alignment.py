@@ -1,3 +1,4 @@
+# 📁 _MOTORES_/EDITORES/Editor/_diff_alignment.py
 """Prepara linhas para as visualizações de diff do editor."""
 
 from difflib import SequenceMatcher

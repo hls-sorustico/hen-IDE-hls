@@ -1,3 +1,4 @@
+# 📁 COMPARTILHADO_/UTILITARIOS/tema_widgets.py
 """Aplicação de paleta CONFIGURA_ em widgets com estilos locais."""
 from __future__ import annotations
 

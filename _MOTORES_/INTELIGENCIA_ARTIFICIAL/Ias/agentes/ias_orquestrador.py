@@ -21,25 +21,83 @@ Controle:
   encerrar_threads  → bloqueia brevemente para fechar tudo ao fechar a IDE
 """
 import pathlib
+import re
+from functools import wraps
 
 from PySide6.QtCore import Qt, QThread, QObject, Signal, Slot, QSize
 from LOG_.log import log
 from COMPARTILHADO_.THREAD.diagnostico_workers import diagnostico_workers
 from COMPARTILHADO_.UTILITARIOS.icones import icone_tema
 from .ias_works import IAWorker
+from ..cadeia_provedores import erro_modelo_invalido
 from .._regexes import (
     _eh_pergunta_simples,
     _RE_FERR_LER,
     _RE_FERR_LISTAR,
-    _RE_PLACEHOLDER,
+    _RE_FERR_BUSCAR,
+    _RE_FERR_CRIAR,
+    _RE_FERR_DELETAR,
+    _RE_FERR_EDITAR,
+    _RE_ARQUIVO_GERADO,
+    _RE_CIRURGICO,
+    _RE_HEN_RUN,
+    _RE_HEN_PWSH,
+    _RE_HEN_DEL,
+    _RE_HEN_GIT,
+    _RE_HEN_MARCADOR,
+    _RE_HEN_PACOTES,
     _RE_HEN_PIP,
+    _RE_HEN_EXEC,
+    _RE_VER,
     _RE_PIP_MENTION,
+    operacao_solicitada_concluida,
+    pedido_acao_sem_ferramenta,
+    pedido_requer_edicao,
+    resultado_operacional_claro,
 )
+from ..ferramentas.ias_tool_calling import tarefas_de_chamadas
+
+_RE_GIT_MUTAVEL = re.compile(
+    r"\b(?:git\s+)?(?:add|commit|push|pull|restore|reset|clean|checkout|"
+    r"switch|merge|rebase|cherry-pick|stash|tag)\b",
+    re.IGNORECASE,
+)
+
+
+def _slot_seguro(nome: str, *, grafo: bool = False):
+    """Impede que exceções de callbacks Qt vazem para sys.excepthook."""
+    def decorador(func):
+        @wraps(func)
+        def protegido(self, *args, **kwargs):
+            try:
+                return func(self, *args, **kwargs)
+            except Exception as exc:
+                log.erro("ias_orquestrador.py", nome, str(exc))
+                try:
+                    self._chat.append_mensagem(
+                        "sistema",
+                        f"Falha isolada na execução da IA: {exc}",
+                    )
+                except Exception:
+                    pass
+                try:
+                    if grafo:
+                        self._finalizar_resposta_grafo()
+                    else:
+                        self._finalizar_ia()
+                except Exception as final_exc:
+                    log.erro(
+                        "ias_orquestrador.py",
+                        f"{nome}.finalizar",
+                        str(final_exc),
+                    )
+        return protegido
+    return decorador
 
 
 # ── IMP-06: worker de indexação FAISS ────────────────────────────────────────
 class _FaissIndexWorker(QObject):
-    """Indexa arquivos .py do projeto no FAISS em background (IMP-06).
+    """Indexa arquivos de texto do projeto no FAISS em background (IMP-06).
     Falha silenciosa se faiss-cpu ou sentence-transformers não instalados."""
 
     finalizado = Signal()
@@ -53,15 +111,18 @@ class _FaissIndexWorker(QObject):
     def rodar(self):
         diagnostico_workers.run_enter(self)
         try:
-            from ..memoria.vetores.indice import IndiceVetorial
+            from ..memoria.vetores.indice import (
+                EXTENSOES_INDEXAVEIS,
+                IndiceVetorial,
+            )
             indice = IndiceVetorial(self._raiz)
             if not indice.carregar_ou_criar():
                 return  # faiss ou sentence-transformers ausente
 
-            # ── Incremental: skip se nenhum .py mudou desde a última indexação ──
+            # ── Incremental: skip se nenhum arquivo indexável mudou ──
             if indice.esta_atualizado(self._caminhos):
                 log.ok("ias_orquestrador.py", "_FaissIndexWorker.rodar",
-                       "Índice FAISS já atualizado — nenhum arquivo .py modificado")
+                       "Índice FAISS já atualizado — nenhum arquivo indexável modificado")
                 return
 
             # Algum arquivo mudou → reconstrução completa do zero
@@ -72,7 +133,7 @@ class _FaissIndexWorker(QObject):
             textos: list = []
             fontes:  list = []
             for caminho in self._caminhos:
-                if not str(caminho).endswith(".py"):
+                if pathlib.Path(caminho).suffix.lower() not in EXTENSOES_INDEXAVEIS:
                     continue
                 try:
                     conteudo = pathlib.Path(caminho).read_text(
@@ -158,6 +219,62 @@ class _HenUiRelay(QObject):
         self._painel._on_hen_erro(texto)
 
 
+class _PlannerUiRelay(QObject):
+    """Entrega o resultado do planejador exclusivamente na thread da interface."""
+
+    def __init__(self, painel):
+        super().__init__(painel)
+        self._painel = painel
+
+    @Slot(str)
+    def plano(self, texto: str) -> None:
+        self._painel._on_planer_pronto(texto)
+
+    @Slot(str)
+    def erro(self, texto: str) -> None:
+        self._painel._on_planer_erro(texto)
+
+
+class _CriticoUiRelay(QObject):
+    """Entrega o resultado do crítico exclusivamente na thread da interface."""
+
+    def __init__(self, painel):
+        super().__init__(painel)
+        self._painel = painel
+
+    @Slot(str)
+    def pronto(self, texto: str) -> None:
+        self._painel._on_critica_pronta_wrapper(texto)
+
+    @Slot(str)
+    def erro(self, texto: str) -> None:
+        self._painel._on_critico_erro(texto)
+
+
+class _IAUiRelay(QObject):
+    """Entrega eventos da IA principal à interface na thread do painel."""
+
+    def __init__(self, painel):
+        super().__init__(painel)
+        self._painel = painel
+
+    @Slot(str)
+    def chunk(self, delta: str) -> None:
+        self._painel._chat.append_chunk(delta)
+
+    @Slot(object)
+    def chamadas_ferramentas(self, chamadas) -> None:
+        self._painel._on_chamadas_ferramentas(chamadas)
+
+    @Slot(str)
+    def resposta(self, texto: str) -> None:
+        self._painel._on_fim(texto)
+
+    @Slot(str)
+    def erro(self, texto: str) -> None:
+        self._painel._on_erro(texto)
+
+
 class _GrafoThreadFinishedRelay(QObject):
     """Converte QThread.finished em uma chamada de finalização na GUI."""
 
@@ -234,10 +351,10 @@ class _OrquestradorMixin:
 
     def _iniciar_planer(self):
         """Dispara PlanejadorWorker antes da IA principal responder."""
-        from ..ias_Config import provedor_para_papel as _ppp
+        from ..ias_Config import provedores_priorizados_com_fallback
         from .ias_planejador import PlanejadorWorker
-        lista_pl = _ppp("planejador") or _ppp("principal")
-        cfg_pl   = lista_pl[0] if lista_pl else self.config
+        candidatos = provedores_priorizados_com_fallback("planejador")
+        cfg_pl = candidatos or self.config
         self._set_status("mdi.head-cog", "Planejando...", "P")
         self.ia_respondendo = True
         self._chat.set_digitando(True)
@@ -252,9 +369,10 @@ class _OrquestradorMixin:
         self._planer_worker = _w
         _w.moveToThread(_t)
         self._diagnosticar_par("PLANNER", _t, _w, "PLANNER")
+        _ui = self._planner_ui_relay
         _t.started.connect(_w.rodar)
-        _w.plano_pronto.connect(self._on_planer_pronto, Qt.ConnectionType.QueuedConnection)
-        _w.erro.connect(self._on_planer_erro, Qt.ConnectionType.QueuedConnection)
+        _w.plano_pronto.connect(_ui.plano, Qt.ConnectionType.QueuedConnection)
+        _w.erro.connect(_ui.erro, Qt.ConnectionType.QueuedConnection)
         _t.finished.connect(lambda t=_t, w=_w: self._liberar_thread(t, w))
         _t.start()
 
@@ -262,6 +380,11 @@ class _OrquestradorMixin:
     def _on_planer_erro(self, e: str):
         """Slot seguro — roda no GUI thread via QueuedConnection."""
         log.info("ias_orquestrador.py", "_on_planer_erro", f"Planer falhou: {e}")
+        self._chat.append_mensagem(
+            "erro",
+            "O planejador não conseguiu responder após tentar os provedores "
+            f"configurados. Vou continuar sem plano.\n{str(e)[:1800]}",
+        )
         self._encerrar_par(self._planer_thread, self._planer_worker)
         self._planer_thread = None
         self._planer_worker = None
@@ -288,29 +411,221 @@ class _OrquestradorMixin:
         """Ponto de entrada principal — usa GrafoWorker se disponível (IMP-05)."""
         if getattr(self, "_barreira_ferramentas_ativa", False):
             return
+        retomada_pos_ferramenta = bool(
+            getattr(self, "_retomada_pos_ferramenta", False)
+        )
+        self._retomada_pos_ferramenta = False
         from ..ias_Config import provedor_para_papel as _ppp
         self._em_revisao = False
         self._pergunta_eh_simples = _eh_pergunta_simples(self._ultima_msg_usuario)
+        if getattr(self, "_agente_loop_ativo", False):
+            if (
+                not retomada_pos_ferramenta
+                and bool(_ppp("planejador"))
+                and self._ultima_msg_usuario
+                and not self._pergunta_eh_simples
+            ):
+                self._iniciar_planer()
+            else:
+                self._iniciar_ia_direto()
+            return
         # IMP-05: GrafoWorker tem prioridade; planejador/crítico internos ao grafo
         if self._grafo is not None or getattr(self, "_grafo_lazy", False):
-            self._iniciar_grafo()
-        elif bool(_ppp("planejador")) and self._ultima_msg_usuario and not self._pergunta_eh_simples:
+            self._iniciar_grafo(
+                pular_planejador=retomada_pos_ferramenta
+            )
+        elif (
+            not retomada_pos_ferramenta
+            and bool(_ppp("planejador"))
+            and self._ultima_msg_usuario
+            and not self._pergunta_eh_simples
+        ):
             self._iniciar_planer()
         else:
             self._iniciar_ia_direto()
 
+    def _iniciar_loop_agente(self) -> None:
+        """Inicia o loop Agir → Ferramenta → Resultado para uma tarefa."""
+        self._agente_loop_ativo = True
+        self._agente_passos = 0
+        self._agente_hen_invalidos = 0
+        self._agente_leitura_intermediaria = False
+        self._agente_acoes = []
+        self._ferramentas_turno = 0
+        self._janela_mensagens_ia = 24
+        self._limite_contexto_reducoes = 0
+        self._tentativa_resposta_vazia = 0
+        self._retomada_pos_ferramenta = False
+        self._set_status("mdi.robot-outline", "Analisando projeto...", "R")
+        self._chat.set_status_agente("Analisando projeto...")
+
+    def _finalizar_loop_agente(self, motivo: str = "") -> None:
+        """Mostra um resumo final visível e encerra o loop autônomo."""
+        if not getattr(self, "_agente_loop_ativo", False):
+            return
+        self._agente_loop_ativo = False
+        self._reparo_terminal_pendente = False
+        self._barreira_ferramentas_ativa = False
+        self._ferramentas_pendentes = 0
+        self._resultados_ferramentas = []
+        if not getattr(self, "_agente_acoes", []) and not motivo:
+            self._set_status(None, "")
+            pedido = str(getattr(self, "_ultima_msg_usuario", "") or "")
+            conclusao = resultado_operacional_claro(pedido, [])
+            self._chat.set_status_agente(conclusao)
+            self._chat.append_mensagem("sistema", conclusao)
+            self._chat.set_digitando(False)
+            self.ia_respondendo = False
+            return
+        linhas = ["Resumo da execução da IA:"]
+        for acao in getattr(self, "_agente_acoes", []):
+            ok = bool(acao.get("ok"))
+            ferramenta = str(acao.get("tool") or "FERRAMENTA")
+            alvo = str(
+                acao.get("path")
+                or acao.get("comando")
+                or acao.get("alvo")
+                or "concluído"
+            )
+            detalhe = str(
+                acao.get("summary")
+                or acao.get("error")
+                or acao.get("erro")
+                or "Concluído"
+            )
+            linhas.append(
+                f"{'✅' if ok else '❌'} {ferramenta}: {alvo} — {detalhe}"
+            )
+        if len(linhas) == 1:
+            linhas.append("Nenhuma ferramenta foi necessária.")
+        if motivo:
+            linhas.append(f"Motivo: {motivo}")
+        self._chat.append_mensagem("assistant", "\n".join(linhas), "IA")
+        conclusao = resultado_operacional_claro(
+            str(getattr(self, "_ultima_msg_usuario", "") or ""),
+            getattr(self, "_agente_acoes", []),
+        )
+        if not motivo:
+            self._chat.append_mensagem("sistema", conclusao)
+        self._set_status(None, "")
+        self._chat.set_status_agente(conclusao)
+        self._chat.set_digitando(False)
+        self.ia_respondendo = False
+
+    def _solicitar_continuacao_agente(
+        self,
+        motivo: str,
+        *,
+        grafo: bool,
+    ) -> None:
+        """Reenvia feedback real ao agente sem encerrar a tarefa."""
+        if not getattr(self, "_agente_loop_ativo", False):
+            return
+        if getattr(self, "_agente_passos", 0) >= 8:
+            if grafo:
+                self._finalizar_resposta_grafo()
+            else:
+                self._finalizar_ia()
+            self._finalizar_loop_agente(
+                "Limite de 8 passos autônomos atingido."
+            )
+            return
+        self._barreira_ferramentas_ativa = False
+        self._ferramentas_pendentes = 0
+        self._resposta_pendente_ferramentas = None
+        self.historico_chat.append({
+            "role": "user",
+            "content": (
+                "[CONTINUAÇÃO AUTOMÁTICA]\n"
+                f"{motivo}\n"
+                "Execute a próxima ação necessária agora. Use uma chamada "
+                "estruturada quando ela for realmente aceita; se nenhuma chamada "
+                "estruturada puder ser emitida, use o protocolo HEN-* "
+                "correspondente. Não responda apenas com texto. Continue até "
+                "concluir o pedido."
+            ),
+        })
+        self._salvar_historico_disco()
+        self._set_status(
+            "mdi.robot-outline",
+            "Continuando tarefa...",
+            "R",
+        )
+        self._chat.set_status_agente("Continuando tarefa...")
+        if grafo:
+            self._grafo_reinicio_pendente = True
+            self._finalizar_resposta_grafo()
+        else:
+            self._finalizar_ia()
+            self._iniciar_ia()
+
+    def _recuperar_hen_invalido(self, motivo: str, *, grafo: bool) -> bool:
+        """Tenta corrigir um HEN malformado uma vez e evita ciclos repetidos."""
+        if not getattr(self, "_agente_loop_ativo", False):
+            return False
+        tentativas = getattr(self, "_agente_hen_invalidos", 0) + 1
+        self._agente_hen_invalidos = tentativas
+        if tentativas == 1:
+            self._solicitar_continuacao_agente(motivo, grafo=grafo)
+            return True
+
+        encerramento = (
+            "Formato HEN inválido novamente. Encerrei a continuação automática "
+            "para evitar um ciclo; nenhuma ferramenta foi executada. "
+            "Emita o bloco HEN fora de um bloco de código externo."
+        )
+        self._chat.append_mensagem("sistema", encerramento)
+        if grafo:
+            self._finalizar_resposta_grafo()
+        else:
+            self._finalizar_ia()
+        self._finalizar_loop_agente(encerramento)
+        return True
+
     def _resposta_tem_ferramenta(self, resposta: str) -> bool:
         """Detecta protocolos que exigem conclusão antes da resposta final."""
-        import re
-        return bool(
-            re.search(
-                r"\bHEN-(?:RUN|PWSH|GIT|PIP|EXEC|CRIAR|EDITAR|PATCH|"
-                r"DELETAR|DEL|LER|LISTAR):?",
-                resposta,
-                re.IGNORECASE,
-            )
-            or "[VER:" in resposta
+        regexes = (
+            _RE_FERR_CRIAR,
+            _RE_FERR_DELETAR,
+            _RE_FERR_LER,
+            _RE_FERR_LISTAR,
+            _RE_FERR_BUSCAR,
+            _RE_FERR_EDITAR,
+            _RE_CIRURGICO,
+            _RE_HEN_RUN,
+            _RE_HEN_PWSH,
+            _RE_HEN_DEL,
+            _RE_HEN_GIT,
+            _RE_HEN_PACOTES,
+            _RE_HEN_PIP,
+            _RE_HEN_EXEC,
+            _RE_HEN_MARCADOR,
+            _RE_VER,
         )
+        return any(regex.search(resposta) for regex in regexes)
+
+    def _pedido_acao_sem_ferramenta(self, resposta: str) -> bool:
+        """Detecta pedido operacional sem bloco real de ferramenta."""
+        pedido = getattr(self, "_ultima_msg_usuario", "") or ""
+        acoes = getattr(self, "_agente_acoes", [])
+        acao_concluida = bool(
+            getattr(self, "_agente_loop_ativo", False)
+            and operacao_solicitada_concluida(pedido, acoes)
+        )
+        return pedido_acao_sem_ferramenta(
+            pedido,
+            resposta_tem_ferramenta=self._resposta_tem_ferramenta(resposta),
+            acao_concluida=acao_concluida,
+            reparo_terminal_pendente=bool(
+                getattr(self, "_reparo_terminal_pendente", False)
+            ),
+        )
+
+    # A permissão para executar ferramentas NÃO é decidida por lista de
+    # palavras. Quem decide é o popup de confirmação em ias_handlers.py
+    # (_aprovar_tarefas_ferramenta), que cobre escrita, edição, patch,
+    # exclusão, execução, PowerShell, Git e pip. Leitura e listagem seguem
+    # sem confirmação. Assim o usuário não precisa acertar palavras-chave.
 
     def _iniciar_barreira_ferramentas(self, resposta: str) -> None:
         self._barreira_ferramentas_ativa = self._resposta_tem_ferramenta(resposta)
@@ -350,7 +665,12 @@ class _OrquestradorMixin:
         """Registra uma ferramenta síncrona sem liberar a barreira cedo."""
         tool = resultado.get("tool", "FERRAMENTA")
         path = resultado.get("path", "")
-        body = resultado.get("conteudo") or resultado.get("listagem") or ""
+        body = (
+            resultado.get("conteudo")
+            or resultado.get("listagem")
+            or resultado.get("detail")
+            or ""
+        )
         if resultado.get("ok"):
             texto = resultado.get("summary", "Operação concluída")
             if body:
@@ -366,11 +686,25 @@ class _OrquestradorMixin:
             return
         if self._ferramentas_pendentes:
             return
+        self._chat.finalizar_atividades()
         if not self._resultados_ferramentas:
-            self._resultados_ferramentas.append(
-                "[RESULTADO DE FERRAMENTAS]\n"
-                "As ferramentas solicitadas neste turno foram concluídas."
+            log.aviso(
+                "ias_orquestrador.py",
+                "_finalizar_barreira_ferramentas",
+                "Barreira encerrada sem resultado real de ferramenta.",
             )
+            self._chat.append_mensagem(
+                "sistema",
+                "⚠️ Nenhuma ferramenta real foi extraída e executada neste turno. "
+                "Nenhum arquivo foi gravado.",
+            )
+            self._barreira_ferramentas_ativa = False
+            self._resposta_pendente_ferramentas = None
+            self._resultados_ferramentas = []
+            self._finalizar_loop_agente(
+                "Nenhuma ferramenta real foi extraída e executada."
+            )
+            return
         self.historico_chat.append({
             # Resultado de ferramenta não é uma nova intenção do usuário.
             # Mantemos um papel não-usuário para impedir reinterpretação do
@@ -378,76 +712,139 @@ class _OrquestradorMixin:
             "role": "assistant",
             "content": "\n\n".join(self._resultados_ferramentas),
         })
-        falha_run = any(
-            "RESULTADO HEN-RUN:" in r
-            and "Código de saída: 0" not in r
-            for r in self._resultados_ferramentas
+        self._salvar_historico_disco()
+        resposta_pendente = str(
+            getattr(self, "_resposta_pendente_ferramentas", "") or ""
         )
+        pedido = str(getattr(self, "_ultima_msg_usuario", "") or "")
+        exige_edicao = pedido_requer_edicao(pedido)
+        leu_arquivo = bool(
+            _RE_FERR_LER.search(resposta_pendente)
+            or _RE_FERR_LISTAR.search(resposta_pendente)
+            or any(
+                acao.get("ok")
+                and acao.get("tool") in {"LER", "LISTAR", "BUSCAR"}
+                for acao in getattr(self, "_agente_acoes", [])
+            )
+        )
+        houve_escrita = any(
+            acao.get("tool") in {
+                "CRIAR", "EDITAR", "PATCH", "DELETAR", "DEL",
+                "LEGACY_CRIAR", "LEGACY_EDITAR",
+            }
+            for acao in getattr(self, "_agente_acoes", [])
+        )
+        if (
+            exige_edicao
+            and leu_arquivo
+            and not houve_escrita
+            and getattr(self, "_agente_loop_ativo", False)
+        ):
+            self._barreira_ferramentas_ativa = False
+            self._resposta_pendente_ferramentas = None
+            self._resultados_ferramentas = []
+            self._agente_leitura_intermediaria = True
+            self._solicitar_continuacao_agente(
+                "A leitura terminou, mas o pedido ainda não foi aplicado. "
+                "Agora aplique a alteração com edit_file, apply_patch ou "
+                "write_file, conforme apropriado, usando o conteúdo que acabou "
+                "de ler. Se chamadas estruturadas não estiverem disponíveis, "
+                "use HEN-PATCH ou HEN-EDITAR. Não repita a leitura nem responda "
+                "apenas com texto.",
+                grafo=bool(
+                    getattr(self, "_grafo_worker", None) is not None
+                    and getattr(self, "_thread", None) is not None
+                ),
+            )
+            return
         self._barreira_ferramentas_ativa = False
         self._resposta_pendente_ferramentas = None
         self._resultados_ferramentas = []
-        if falha_run:
-            self._grafo_reinicio_pendente = False
-            self._set_status(None, "")
-            self.ia_respondendo = False
-            self._chat.set_digitando(False)
-            if getattr(self, "_grafo_worker", None) is not None:
-                self._finalizar_resposta_grafo()
-            else:
-                self._finalizar_ia()
-            self._set_status(
-                "mdi-alert-circle-outline",
-                "Execução interrompida após falha. Corrija o comando ou envie uma nova mensagem.",
-                "E",
+        if (
+            getattr(self, "_agente_loop_ativo", False)
+            and getattr(self, "_agente_passos", 0) >= 8
+        ):
+            self._finalizar_loop_agente(
+                "Limite de 8 passos autônomos atingido."
             )
             return
+        self._retomada_pos_ferramenta = True
         if (
             getattr(self, "_grafo_worker", None) is not None
             and getattr(self, "_thread", None) is not None
         ):
+            log.info(
+                "ias_orquestrador.py",
+                "_finalizar_barreira_ferramentas",
+                "resultado persistido; aguardando término do grafo para continuar",
+            )
             self._grafo_reinicio_pendente = True
             self._finalizar_resposta_grafo()
             return
+        log.info(
+            "ias_orquestrador.py",
+            "_finalizar_barreira_ferramentas",
+            "resultado persistido; retomando IA principal sem novo planejamento",
+        )
         self._finalizar_ia()
         self._iniciar_ia()
 
     def _iniciar_ia_direto(self):
         """Chama a IA principal diretamente (sem Planer)."""
+        from .._chunks import montar_mensagens_requisicao
         self._run_cancelado = False   # reset do flag de stop antes de cada geração nova
         self._raiz_no_inicio_ia = self._raiz   # IMP-17: fotografia da raiz ativa
         self._set_status("mdi.robot", "Respondendo...", "R")
-        from ..ias_Config import provedor_para_papel as _ppp
-        lista = _ppp("principal")
-        self._fallback_ia: list = list(lista[1:]) if lista else []
-        cfg_ia = lista[0] if lista else self.config
+        from ..ias_Config import provedores_com_prioridade
+        candidatos = provedores_com_prioridade("principal")
+        self._fallback_ia: list = list(candidatos[1:]) if candidatos else []
+        self._falhas_provedores_ia: list[tuple[str, str]] = []
+        self._provedor_ia_atual = candidatos[0] if candidatos else None
+        cfg_ia = candidatos[0][1] if candidatos else self.config
         nome_ia = cfg_ia.get("nome", "IA")  # nome do provedor para exibir no cabeçalho
         self._lbl_provedor.setText(nome_ia)  # atualiza label no topo do painel
         self.ia_respondendo = True
         self._chat.set_digitando(True)
         self._chat.append_mensagem("assistant", "", nome_ia)
-        # Janela deslizante: system prompt + últimas 40 msgs — evita estourar context window
-        _sys  = [m for m in self.historico_chat if m["role"] == "system"]
-        _msgs = [m for m in self.historico_chat if m["role"] != "system"]
+        janela = getattr(self, "_janela_mensagens_ia", 24)
         _extra_sys = []
         if getattr(self, "_plano_pendente", None):
             _extra_sys = [{"role": "system", "content": self._plano_pendente}]
             self._plano_pendente = None
+        todas = list(self.historico_chat) + _extra_sys
+        self._mensagens_ia_requisicao = montar_mensagens_requisicao(
+            todas,
+            limite_mensagens=janela,
+        )
+        self._chamadas_ferramentas_pendentes = []
         _t = QThread()
-        _w = IAWorker(_sys + _extra_sys + _msgs[-40:], cfg_ia)
+        _w = IAWorker(self._mensagens_ia_requisicao, cfg_ia)
         self._thread = _t
         self._worker = _w
         _w.moveToThread(_t)
         self._diagnosticar_par("IA_MAIN", _t, _w, "IA_MAIN")
         _t.started.connect(_w.rodar)
-        _w.resposta_chunk.connect(self._chat.append_chunk, Qt.ConnectionType.QueuedConnection)
-        _w.resposta_fim.connect(self._on_fim, Qt.ConnectionType.QueuedConnection)
-        _w.erro.connect(self._on_erro, Qt.ConnectionType.QueuedConnection)
+        _ui = self._ia_ui_relay
+        _w.resposta_chunk.connect(
+            _ui.chunk, Qt.ConnectionType.QueuedConnection
+        )
+        _w.chamadas_ferramentas.connect(
+            _ui.chamadas_ferramentas,
+            Qt.ConnectionType.QueuedConnection,
+        )
+        _w.resposta_fim.connect(
+            _ui.resposta, Qt.ConnectionType.QueuedConnection
+        )
+        _w.erro.connect(_ui.erro, Qt.ConnectionType.QueuedConnection)
         # Garante limpeza mesmo se _finalizar_ia não for chamado
         _t.finished.connect(lambda t=_t, w=_w: self._liberar_thread(t, w))
         _t.start()
 
     # ⚠️  função grande (64 linhas)
+    @Slot(str)
+    @_slot_seguro("_on_fim")
     def _on_fim(self, resposta: str):
+        self._garantir_resposta_visivel(resposta)
         # IMP-17: descarta resposta se o projeto foi trocado durante a geração
         _raiz_req = getattr(self, "_raiz_no_inicio_ia", None)
         if _raiz_req is not None and _raiz_req != self._raiz:
@@ -459,17 +856,66 @@ class _OrquestradorMixin:
             )
             self._finalizar_ia()
             return
+        self._falhas_provedores_ia = []
+        if getattr(self, "_agente_loop_ativo", False):
+            self._agente_passos += 1
+            if self._agente_passos > 8:
+                self._finalizar_loop_agente(
+                    "Limite de 8 passos autônomos atingido."
+                )
+                return
+        chamadas = getattr(self, "_chamadas_ferramentas_pendentes", [])
+        self._chamadas_ferramentas_pendentes = []
+        if chamadas:
+            if resposta.strip():
+                self.historico_chat.append(
+                    {"role": "assistant", "content": resposta}
+                )
+            try:
+                tarefas = tarefas_de_chamadas(
+                    chamadas,
+                    getattr(self, "_raiz", None),
+                )
+            except ValueError as exc:
+                mensagem = f"Chamada de ferramenta inválida; nada foi executado: {exc}"
+                self._chat.append_mensagem("sistema", mensagem)
+                log.aviso("ias_orquestrador.py", "_on_fim", mensagem)
+                self._finalizar_ia()
+                if getattr(self, "_agente_loop_ativo", False):
+                    self._finalizar_loop_agente(mensagem)
+                return
+            self._resposta_pendente_ferramentas = resposta
+            self._executar_ferramentas(tarefas)
+            if getattr(self, "_barreira_ferramentas_ativa", False):
+                self._finalizar_ia()
+                return
+            mensagem = (
+                "A chamada da ferramenta não foi agendada; nenhuma ação "
+                "adicional foi executada."
+            )
+            self._chat.append_mensagem("sistema", mensagem)
+            self._finalizar_ia()
+            if getattr(self, "_agente_loop_ativo", False):
+                self._finalizar_loop_agente(mensagem)
+            return
         # Compatibilidade com chamadas textuais legadas (read_file/list_files).
         # Elas precisam ser executadas antes de salvar a resposta do modelo,
         # para que a chamada crua não fique no histórico como se fosse resposta.
         if self._processar_chamadas_legadas(resposta):
             self._finalizar_ia()
-            self._iniciar_ia()
             return
 
         self._iniciar_barreira_ferramentas(resposta)
         if not self._barreira_ferramentas_ativa:
             self.historico_chat.append({"role": "assistant", "content": resposta})
+            self._salvar_historico_disco()
+            if self._pedido_acao_sem_ferramenta(resposta):
+                self._solicitar_continuacao_agente(
+                    "A resposta anterior não continha um bloco válido de "
+                    "HEN-* para a ação solicitada. Nenhuma ferramenta foi executada.",
+                    grafo=False,
+                )
+                return
         if not _RE_FERR_LER.search(resposta) and not _RE_FERR_LISTAR.search(resposta):
             self._ler_consecutivo = 0
 
@@ -494,45 +940,26 @@ class _OrquestradorMixin:
                 self._iniciar_ia()
             return
 
-        # 2. Detecta placeholders — bloqueia salvamento
-        ph = _RE_PLACEHOLDER.search(resposta)
-        if ph:
-            self._chat.append_mensagem(
-                "sistema",
-                f"⚠️ Código incompleto detectado: \"{ph.group(0).strip()[:60]}\"\n"
-                "Nenhum arquivo salvo. Peça para a IA completar."
-            )
-            self._salvar_historico_disco()
-            self._finalizar_ia()
-            return
-
-        # 2.5. Edição cirúrgica no editor aberto (HEN-PATCH)
-        _editado = self._aplicar_edicao_cirurgica(resposta)
-
-        # 2.5b. Ferramentas autônomas: HEN-CRIAR / HEN-DELETAR / HEN-LER / HEN-RUN
-        self._executar_ferramentas(resposta)
-
-        # 2.6. Instalação de pacote via IA (HEn-PIP) — protocolo explícito
-        self._processar_hen_pip(resposta)
-
-        # 2.6b. N-05: execução autônoma (HEn-RUN) — só se autonomia ativada
-        self._processar_hen_run(resposta)
-
-        # 2.6b2. Execução via PowerShell (HEn-PWSH)
-        self._processar_hen_pwsh(resposta)
-
-        # 2.6c. Deleção de arquivo (HEn-DEL)
-        self._processar_hen_del(resposta)
-
-        # 2.6d. Operações git (HEn-GIT)
-        self._processar_hen_git(resposta)
+        # 2.5. Ferramentas: fila dedicada fora da MainThread.
+        tarefas_extraidas = self._executar_ferramentas(resposta)
+        if tarefas_extraidas:
+            self._agente_hen_invalidos = 0
 
         if self._barreira_ferramentas_ativa:
             if self._ferramentas_pendentes:
                 self._finalizar_ia()
                 return
-            self._finalizar_barreira_ferramentas()
-            return
+            if _RE_HEN_MARCADOR.search(resposta) and not tarefas_extraidas:
+                motivo = (
+                    "A resposta indicou uma ferramenta HEN, mas o bloco não "
+                    "pôde ser interpretado. Nenhuma ferramenta foi executada."
+                )
+                self._chat.append_mensagem("sistema", motivo)
+                log.aviso("ias_orquestrador.py", "_on_fim", motivo)
+                if self._recuperar_hen_invalido(motivo, grafo=False):
+                    return
+            self._barreira_ferramentas_ativa = False
+            self._resposta_pendente_ferramentas = None
 
         # 2.7. Botão pip rápido para menções em texto livre (sem HEn-PIP)
         _hen_pip_pkgs = {p.strip().lower() for p in _RE_HEN_PIP.findall(resposta)}
@@ -540,20 +967,11 @@ class _OrquestradorMixin:
             if _pkg.strip().lower() not in _hen_pip_pkgs:
                 self._chat.add_pip_btn(_pkg.strip())
 
-        # 3. Salva arquivos gerados com # 📁
-        # (só se não houve HEN-PATCH — evita dessincronização editor/disco)
-        salvos = [] if _editado else self._salvar_arquivos_da_resposta(resposta)
-        if salvos:
-            for rel in salvos:
-                self._chat.arquivo_salvo_no_disco(rel)
-            self._atualizar_arvore_host(str(self._raiz))
-
         # 4. Atualiza memória hen
         self._hen.processar_resposta(resposta)
         n_mem = self._hen.n_entradas_memoria()
         self._lbl_mem.setText(f"  {n_mem}")
 
-        self._salvar_historico_disco()
         self._ultima_resposta_ia = resposta
         # A resposta principal ainda pode passar por Crítico/hen?. Mantém
         # o turno ocupado até esses agentes auxiliares terminarem.
@@ -571,16 +989,195 @@ class _OrquestradorMixin:
         self._finalizar_hen_pendente(resposta)
 
     def _on_erro(self, msg: str):
-        if getattr(self, "_fallback_ia", []):
-            cfg = self._fallback_ia.pop(0)
-            nome = cfg.get("nome", "IA alternativa")
-            self._chat.append_mensagem("sistema", f"⚠ Falha — tentando {nome}...")
+        from .._chunks import (
+            erro_limite_prompt,
+            erro_orcamento_simultaneo,
+            resposta_vazia,
+            timeout_provedor,
+            erro_dependencia_local,
+        )
+        atual = getattr(self, "_provedor_ia_atual", None)
+        nome_atual = (
+            atual[1].get("nome", "IA")
+            if atual
+            else "Provedor configurado"
+        )
+        falhas = getattr(self, "_falhas_provedores_ia", None)
+        if falhas is None:
+            falhas = []
+            self._falhas_provedores_ia = falhas
+        falhas.append((str(nome_atual), str(msg)))
+        tipo_falha = (
+            "modelo inválido"
+            if erro_modelo_invalido(msg)
+            else "falha"
+        )
+        descricao_falha = (
+            "rejeitou o ID do modelo como inválido"
+            if erro_modelo_invalido(msg)
+            else "falhou"
+        )
+        proximo = (
+            self._fallback_ia[0]
+            if getattr(self, "_fallback_ia", [])
+            else None
+        )
+        if atual:
+            prioridade_atual, config_atual = atual
+            nome_atual = config_atual.get("nome", "IA")
+            if proximo:
+                prioridade_proxima, config_proxima = proximo
+                log.aviso(
+                    "ias_orquestrador.py",
+                    "_on_erro",
+                    f"Principal: '{nome_atual}' ({prioridade_atual}°) "
+                    f"{tipo_falha}: "
+                    f"{msg}; fallback para "
+                    f"'{config_proxima.get('nome', 'IA alternativa')}' "
+                    f"({prioridade_proxima}°).",
+                )
+            else:
+                log.erro(
+                    "ias_orquestrador.py",
+                    "_on_erro",
+                    f"Principal: '{nome_atual}' ({prioridade_atual}°) "
+                    f"{tipo_falha}; "
+                    f"cadeia esgotada: {msg}",
+                )
+        if erro_orcamento_simultaneo(msg):
+            self._chat.append_mensagem(
+                "erro",
+                "O limite de requisições simultâneas do OpenRouter foi atingido. "
+                "Não vou repetir automaticamente em vários provedores: aguarde "
+                "o tempo indicado pelo Retry-After e envie a mensagem novamente.",
+            )
+            self._fallback_ia = []
             self._finalizar_ia()
-            self._iniciar_ia_com_fallback(cfg)
+            return
+        if erro_dependencia_local(msg):
+            self._chat.append_mensagem(
+                "erro",
+                "Falha na instalação local do cliente HTTP/OpenAI. "
+                "Nenhuma chave ou crédito precisa ser usada enquanto "
+                "o ambiente não for corrigido.",
+            )
+            self._fallback_ia = []
+            self._finalizar_ia()
+            return
+        if timeout_provedor(msg):
+            self._chat.append_mensagem(
+                "erro",
+                "O provedor excedeu o tempo de resposta. "
+                "Não vou trocar automaticamente para outros provedores neste turno.",
+            )
+            self._fallback_ia = []
+            self._finalizar_ia()
+            return
+        if resposta_vazia(msg):
+            tentativas = getattr(self, "_tentativa_resposta_vazia", 0)
+            if tentativas < 1 and atual:
+                self._tentativa_resposta_vazia = tentativas + 1
+                log.aviso(
+                    "ias_orquestrador.py",
+                    "_on_erro",
+                    f"Resposta vazia de '{nome_atual}'; repetindo uma vez "
+                    "no mesmo provedor.",
+                )
+                self._chat.append_mensagem(
+                    "sistema",
+                    "A resposta veio vazia; vou tentar este provedor uma vez novamente.",
+                )
+                self._finalizar_ia()
+                self._iniciar_ia_com_fallback(atual)
+                return
+            log.aviso(
+                "ias_orquestrador.py",
+                "_on_erro",
+                f"Resposta vazia persistente de '{nome_atual}'; encerrando o turno.",
+            )
+            self._chat.append_mensagem(
+                "erro",
+                f"O provedor '{nome_atual}' continuou sem produzir conteúdo "
+                "após uma nova tentativa. Nenhuma ferramenta foi executada.",
+            )
+            self._fallback_ia = []
+            self._finalizar_ia()
+            return
+        if erro_limite_prompt(msg):
+            reducoes = getattr(self, "_limite_contexto_reducoes", 0) + 1
+            self._limite_contexto_reducoes = reducoes
+            self._janela_mensagens_ia = max(4, 24 // (2 ** reducoes))
+            mensagens_atuais = getattr(self, "_mensagens_ia_requisicao", [])
+            sistema = []
+            nao_sistema = []
+            limite_sistema = max(3000, 6000 // reducoes)
+            for mensagem in mensagens_atuais:
+                copia = dict(mensagem)
+                if copia.get("role") == "system":
+                    conteudo = str(copia.get("content") or "")
+                    if len(conteudo) > limite_sistema:
+                        copia["content"] = (
+                            conteudo[:limite_sistema]
+                            + "\n\n[CONTEXTO SISTEMA REDUZIDO PARA CABER NA JANELA]"
+                        )
+                    sistema.append(copia)
+                else:
+                    nao_sistema.append(copia)
+            self._mensagens_ia_requisicao = (
+                sistema
+                + nao_sistema[-self._janela_mensagens_ia:]
+            )
+            log.aviso(
+                "ias_orquestrador.py",
+                "_on_erro",
+                f"prompt excedeu contexto; janela reduzida para "
+                f"{self._janela_mensagens_ia} mensagens",
+            )
+            if reducoes <= 2 and atual:
+                self._chat.append_mensagem(
+                    "sistema",
+                    "O contexto excedeu o limite. Vou repetir com menos histórico.",
+                )
+                self._finalizar_ia()
+                self._iniciar_ia_com_fallback(atual)
+                return
+        if getattr(self, "_fallback_ia", []):
+            proximo = self._fallback_ia.pop(0)
+            prioridade, cfg = proximo
+            nome_proximo = cfg.get("nome", "IA alternativa")
+            detalhe = " ".join(str(msg).split())[:350]
+            total = len(falhas) + len(self._fallback_ia) + 1
+            self._chat.append_mensagem(
+                "erro",
+                f"O provedor '{nome_atual}' {descricao_falha}: {detalhe}\n"
+                f"Tentando o próximo provedor: '{nome_proximo}' "
+                f"({len(falhas) + 1}/{total}).",
+            )
+            self._finalizar_ia()
+            self._iniciar_ia_com_fallback(proximo)
             return
 
         # BUG-ERR-01: detecta erros de dependência faltando e mostra instrução clara
-        _msg_final = msg
+        if (
+            not atual
+            and str(msg).startswith("Nenhum dos ")
+            and "provedores configurados" in str(msg)
+        ):
+            _msg_final = str(msg)[:6000]
+        elif falhas:
+            _msg_final = (
+                "Nenhum provedor configurado conseguiu responder.\n"
+                + "\n".join(
+                    f"- {nome}: "
+                    f"{'[modelo inválido] ' if erro_modelo_invalido(erro) else ''}"
+                    f"{' '.join(erro.split())[:350]}"
+                    for nome, erro in falhas
+                )
+            )
+        else:
+            _msg_final = (
+                "Nenhum provedor está configurado para responder a esta solicitação."
+            )
         _deps_faltando = {
             "pydantic_core": (
                 "pydantic-core openai"
@@ -593,18 +1190,19 @@ class _OrquestradorMixin:
             ),
         }
         for _mod, _pkg in _deps_faltando.items():
-            if _mod in msg:
+            if _mod in _msg_final:
                 _msg_final = (
-                    f"❌ Dependência faltando: <code>{_mod}</code> não encontrado.<br>"
-                    f"Execute no terminal do hen IDE (não o terminal do projeto):<br>"
-                    f"<code>pip install --upgrade {_pkg}</code><br>"
-                    f"Detalhe técnico: {msg}"
+                    f"{_msg_final}\n\nDependência ausente: {_mod}. "
+                    f"Instale no ambiente da IDE com: pip install --upgrade {_pkg}"
                 )
                 break
-        else:
-            _msg_final = f"❌ {msg}"
-        self._chat.append_mensagem("sistema", _msg_final)
+        self._chat.append_mensagem("erro", _msg_final)
         self._finalizar_ia()
+
+    @Slot(object)
+    def _on_chamadas_ferramentas(self, chamadas: list[dict]) -> None:
+        """Guarda chamadas estruturadas emitidas pelo provedor principal."""
+        self._chamadas_ferramentas_pendentes = chamadas
 
     # ── IMP-05: GrafoWorker (LangGraph) ──────────────────────────────────────
 
@@ -632,7 +1230,7 @@ class _OrquestradorMixin:
             log.info("ias_orquestrador.py", "_tentar_compilar_grafo", f"Grafo falhou: {exc}")
             self._grafo = None
 
-    def _iniciar_grafo(self):
+    def _iniciar_grafo(self, *, pular_planejador: bool = False):
         """Usa GrafoWorker quando langgraph está disponível (IMP-05)."""
         if self.ia_respondendo and (
             self._thread is not None or self._grafo_worker is not None
@@ -678,6 +1276,7 @@ class _OrquestradorMixin:
         # ── fim guard R6-01 ───────────────────────────────────────────────────
 
         from ..memoria.grafo import GrafoWorker
+        from ..janela_contexto import limitar_historico
         from ..ias_Config import provedor_para_papel as _ppp
         try:
             from langchain_core.messages import HumanMessage, AIMessage
@@ -693,8 +1292,20 @@ class _OrquestradorMixin:
         self._usando_grafo = True
         self._set_status("mdi.robot", "Respondendo...", "R")
 
+        historico_modelo, mensagens_omitidas, caracteres_contexto = (
+            limitar_historico(self.historico_chat)
+        )
+        if mensagens_omitidas:
+            log.aviso(
+                "ias_orquestrador.py",
+                "_iniciar_grafo",
+                f"Histórico limitado para o modelo: "
+                f"{mensagens_omitidas} mensagem(ns) antiga(s) omitida(s); "
+                f"{caracteres_contexto} caracteres mantidos.",
+            )
+
         msgs_lc = []
-        for m in self.historico_chat:
+        for m in historico_modelo:
             role = m.get("role", "")
             cont = m.get("content", "")
             if role == "system":
@@ -714,10 +1325,14 @@ class _OrquestradorMixin:
             "resumo":             "",
             "contexto_projeto":   "",
             "contexto_semantico": "",
-            "tokens_estimados":   0,
+            "tokens_estimados":   (caracteres_contexto + 5_000) // 3,
             "topico_atual":       "",
             "fase":               "respondendo",
-            "usar_planejador":    bool(_ppp("planejador")) and not self._pergunta_eh_simples,
+            "usar_planejador": (
+                bool(_ppp("planejador"))
+                and not self._pergunta_eh_simples
+                and not pular_planejador
+            ),
             "usar_critico":       bool(_ppp("critico")) and not self._pergunta_eh_simples,
             "raiz_projeto":       str(self._raiz) if self._raiz else "",
         }
@@ -844,6 +1459,7 @@ class _OrquestradorMixin:
         self._chat.adicionar_hen(analise)
 
     @Slot(str)
+    @_slot_seguro("_on_fim_grafo", grafo=True)
     def _on_fim_grafo(self, resposta: str):
         """Handler para resposta_completa do GrafoWorker.
         O crítico pode ser executado internamente pelo grafo, mas hen? é manual.
@@ -851,12 +1467,21 @@ class _OrquestradorMixin:
         após emitir resposta_completa. Zeramos em _on_grafo_thread_finished."""
         self._usando_grafo = False
         self._ultima_resposta_ia = resposta
+        self._garantir_resposta_visivel(resposta)
         _raiz_req = getattr(self, "_raiz_no_inicio_ia", None)
         if _raiz_req is not None and _raiz_req != self._raiz:
             log.info("ias_orquestrador.py", "_on_fim_grafo",
                      "Resposta descartada — projeto trocado durante geração")
             self._finalizar_resposta_grafo()
             return
+        if getattr(self, "_agente_loop_ativo", False):
+            self._agente_passos += 1
+            if self._agente_passos > 8:
+                self._finalizar_loop_agente(
+                    "Limite de 8 passos autônomos atingido."
+                )
+                self._finalizar_resposta_grafo()
+                return
         if self._processar_chamadas_legadas(resposta):
             # O GrafoWorker ainda pode estar finalizando nós internos. O
             # reinício será agendado por _on_grafo_thread_finished, depois que
@@ -868,43 +1493,43 @@ class _OrquestradorMixin:
         self._iniciar_barreira_ferramentas(resposta)
         if not self._barreira_ferramentas_ativa:
             self.historico_chat.append({"role": "assistant", "content": resposta})
+            self._salvar_historico_disco()
+            if self._pedido_acao_sem_ferramenta(resposta):
+                self._solicitar_continuacao_agente(
+                    "A resposta anterior não continha um bloco válido de "
+                    "HEN-* para a ação solicitada. Nenhuma ferramenta foi executada.",
+                    grafo=True,
+                )
+                return
         if not _RE_FERR_LER.search(resposta) and not _RE_FERR_LISTAR.search(resposta):
             self._ler_consecutivo = 0
-        ph = _RE_PLACEHOLDER.search(resposta)
-        if ph:
-            self._chat.append_mensagem(
-                "sistema",
-                f"\u26a0\ufe0f Código incompleto: \"{ph.group(0).strip()[:60]}\"\nNenhum arquivo salvo."
-            )
-            self._salvar_historico_disco()
-            self._finalizar_resposta_grafo()
-            return
-        _editado = self._aplicar_edicao_cirurgica(resposta)
-        self._executar_ferramentas(resposta)
-        self._processar_hen_pip(resposta)
-        self._processar_hen_run(resposta)
-        self._processar_hen_pwsh(resposta)
-        self._processar_hen_del(resposta)
-        self._processar_hen_git(resposta)
+        tarefas_extraidas = self._executar_ferramentas(resposta)
+        if tarefas_extraidas:
+            self._agente_hen_invalidos = 0
         if self._barreira_ferramentas_ativa:
             if self._ferramentas_pendentes:
                 self._finalizar_resposta_grafo()
                 return
-            self._finalizar_barreira_ferramentas()
-            return
+            if _RE_HEN_MARCADOR.search(resposta) and not tarefas_extraidas:
+                motivo = (
+                    "A resposta indicou uma ferramenta HEN, mas o bloco não "
+                    "pôde ser interpretado. Nenhuma ferramenta foi executada."
+                )
+                self._chat.append_mensagem("sistema", motivo)
+                log.aviso("ias_orquestrador.py", "_on_fim_grafo", motivo)
+                if self._recuperar_hen_invalido(motivo, grafo=True):
+                    return
+            # Protocolo citado no texto, mas sem tarefa real extraída.
+            self._barreira_ferramentas_ativa = False
+            self._resposta_pendente_ferramentas = None
         _hen_pip_pkgs = {pkg.strip().lower() for pkg in _RE_HEN_PIP.findall(resposta)}
         for _pkg in _RE_PIP_MENTION.findall(resposta):
             if _pkg.strip().lower() not in _hen_pip_pkgs:
                 self._chat.add_pip_btn(_pkg.strip())
-        salvos = [] if _editado else self._salvar_arquivos_da_resposta(resposta)
-        if salvos:
-            for rel in salvos:
-                self._chat.arquivo_salvo_no_disco(rel)
-            self._atualizar_arvore_host(str(self._raiz))
         self._hen.processar_resposta(resposta)
         self._lbl_mem.setText(f"  {self._hen.n_entradas_memoria()}")
-        self._salvar_historico_disco()
         self._finalizar_resposta_grafo()
+        self._finalizar_loop_agente()
         self._atualizar_tokens()
 
     @Slot(str, str)
@@ -987,26 +1612,43 @@ class _OrquestradorMixin:
             f"fronteira 03 — depois de thread.start; isRunning={_t.isRunning()}",
         )
 
-    def _iniciar_ia_com_fallback(self, cfg_ia: dict):
+    def _iniciar_ia_com_fallback(self, candidato: tuple[int, dict]):
         """Reinicia a IA com um provedor de fallback sem re-enviar a mensagem."""
+        _, cfg_ia = candidato
+        self._provedor_ia_atual = candidato
         nome_ia = cfg_ia.get("nome", "IA")  # nome do provedor fallback para o cabeçalho
         self._lbl_provedor.setText(nome_ia)  # atualiza label no topo do painel
         self.ia_respondendo = True
         self._chat.set_digitando(True)
         self._chat.append_mensagem("assistant", "", nome_ia)
-        # Janela deslizante — mesmo critério do _iniciar_ia()
-        _sys  = [m for m in self.historico_chat if m["role"] == "system"]
-        _msgs = [m for m in self.historico_chat if m["role"] != "system"]
+        mensagens = getattr(self, "_mensagens_ia_requisicao", None)
+        if mensagens is None:
+            from .._chunks import montar_mensagens_requisicao
+            janela = getattr(self, "_janela_mensagens_ia", 24)
+            mensagens = montar_mensagens_requisicao(
+                self.historico_chat,
+                limite_mensagens=janela,
+            )
         _t = QThread()
-        _w = IAWorker(_sys + _msgs[-40:], cfg_ia)
+        _w = IAWorker(mensagens, cfg_ia)
+        self._chamadas_ferramentas_pendentes = []
         self._thread = _t
         self._worker = _w
         _w.moveToThread(_t)
         self._diagnosticar_par("IA_MAIN", _t, _w, "IA_MAIN", source="fallback")
         _t.started.connect(_w.rodar)
-        _w.resposta_chunk.connect(self._chat.append_chunk, Qt.ConnectionType.QueuedConnection)
-        _w.resposta_fim.connect(self._on_fim, Qt.ConnectionType.QueuedConnection)
-        _w.erro.connect(self._on_erro, Qt.ConnectionType.QueuedConnection)
+        _ui = self._ia_ui_relay
+        _w.resposta_chunk.connect(
+            _ui.chunk, Qt.ConnectionType.QueuedConnection
+        )
+        _w.chamadas_ferramentas.connect(
+            _ui.chamadas_ferramentas,
+            Qt.ConnectionType.QueuedConnection,
+        )
+        _w.resposta_fim.connect(
+            _ui.resposta, Qt.ConnectionType.QueuedConnection
+        )
+        _w.erro.connect(_ui.erro, Qt.ConnectionType.QueuedConnection)
         _t.finished.connect(lambda t=_t, w=_w: self._liberar_thread(t, w))
         _t.start()
 
@@ -1054,6 +1696,24 @@ class _OrquestradorMixin:
             QTimer.singleShot(100, lambda: self.injetar_contexto_terminal(conteudo, origem, arq, cod))
         if not manter_pipeline:
             self._drenar_mensagens_pendentes()
+
+    def _garantir_resposta_visivel(self, resposta: str) -> None:
+        """Mostra a resposta final quando nenhum token chegou por streaming.
+
+        O provedor pode cair para a chamada síncrona. Nesse caso a bolha de
+        streaming fica vazia e o texto nunca era exibido.
+        """
+        concluir = getattr(self._chat, "concluir_stream", None)
+        if not callable(concluir):
+            return
+        try:
+            concluir(resposta)
+        except Exception as exc:
+            log.aviso(
+                "ias_orquestrador.py",
+                "_garantir_resposta_visivel",
+                f"não foi possível exibir a resposta: {exc}",
+            )
 
     def _finalizar_resposta_grafo(self):
         """Chamado quando o nó respondedor termina no GrafoWorker.
@@ -1104,6 +1764,11 @@ class _OrquestradorMixin:
         if getattr(self, "_grafo_reinicio_pendente", False):
             self._grafo_reinicio_pendente = False
             from PySide6.QtCore import QTimer
+            log.info(
+                "ias_orquestrador.py",
+                "_on_grafo_thread_finished",
+                "retomando IA após conclusão da ferramenta",
+            )
             QTimer.singleShot(0, self._iniciar_ia)
         else:
             self._drenar_mensagens_pendentes()
@@ -1160,11 +1825,15 @@ class _OrquestradorMixin:
              getattr(self, "_projeto_leitor_worker", None)),
             (getattr(self, "_preparacao_thread", None),
              getattr(self, "_preparacao_worker", None)),
+            (getattr(self, "_ferramentas_thread", None),
+             getattr(self, "_ferramentas_worker", None)),
         )
         for thread, worker in pares:
             if thread is None:
                 continue
             try:
+                if worker is not None and hasattr(worker, "cancelar"):
+                    worker.cancelar()
                 if thread.isRunning():
                     self._evento_ciclo_thread(
                         "QUIT_REQUESTED", thread, worker
@@ -1217,6 +1886,8 @@ class _OrquestradorMixin:
         self._projeto_leitor_worker = None
         self._preparacao_thread = None
         self._preparacao_worker = None
+        self._ferramentas_thread = None
+        self._ferramentas_worker = None
 
         # Leitores antigos podem continuar drenando um os.walk() depois de
         # uma troca rápida de projeto; não deixe o conjunto global perder
@@ -1295,9 +1966,9 @@ class _OrquestradorMixin:
             self._iniciar_hen_apos_critico(pergunta, resposta_ia)
             return
 
-        from ..ias_Config import provedor_para_papel as _ppp
-        lista_cr = _ppp("critico") or _ppp("principal")
-        cfg_cr   = lista_cr[0] if lista_cr else self.config
+        from ..ias_Config import provedores_priorizados_com_fallback
+        candidatos = provedores_priorizados_com_fallback("critico")
+        cfg_cr = candidatos or self.config
 
         log.info("ias_orquestrador.py", "_iniciar_critico", "Crítico iniciando revisão")
         self.ia_respondendo = True
@@ -1318,9 +1989,10 @@ class _OrquestradorMixin:
         self._critico_resposta = resposta_ia
         _w.moveToThread(_t)
         self._diagnosticar_par("CRITIC", _t, _w, "CRITIC")
+        _ui = self._critico_ui_relay
         _t.started.connect(_w.rodar)
-        _w.critica_pronta.connect(self._on_critica_pronta_wrapper, Qt.ConnectionType.QueuedConnection)
-        _w.erro.connect(self._on_critico_erro, Qt.ConnectionType.QueuedConnection)
+        _w.critica_pronta.connect(_ui.pronto, Qt.ConnectionType.QueuedConnection)
+        _w.erro.connect(_ui.erro, Qt.ConnectionType.QueuedConnection)
         _t.finished.connect(lambda t=_t, w=_w: self._liberar_thread(t, w))
         _t.start()
 
@@ -1332,7 +2004,7 @@ class _OrquestradorMixin:
     @Slot(str)
     def _on_critico_erro(self, e: str):
         """Slot seguro — roda no GUI thread via QueuedConnection."""
-        self._chat.append_mensagem("sistema", f"⚠ Crítico falhou: {e}")
+        self._chat.append_mensagem("erro", f"Crítico falhou: {e}")
         self._encerrar_par(self._critico_thread, self._critico_worker)
         self._critico_thread = None
         self._critico_worker = None
@@ -1341,7 +2013,10 @@ class _OrquestradorMixin:
     def _on_critico_pronto(self, critica: str, pergunta: str, resposta_ia: str):
         """Processa a crítica — APROVADO segue para hen?, REVISAR faz a IA rever."""
         log.ok("ias_orquestrador.py", "_on_critico_pronto", f"Crítica: {critica[:60]}")
-        if "REVISAR" in critica.upper():
+        if (
+            "REVISAR" in critica.upper()
+            and not self._resposta_tem_ferramenta(resposta_ia)
+        ):
             # Extrai o feedback da crítica
             linhas = [l.strip() for l in critica.splitlines() if l.strip()]
             feedback_linhas = []
@@ -1362,6 +2037,7 @@ class _OrquestradorMixin:
                     "Por favor, corrija e responda novamente de forma completa."
                 )
             })
+            self._salvar_historico_disco()
             self._em_revisao = True
             self._encerrar_par(self._critico_thread, self._critico_worker)
             self._critico_thread = None
@@ -1386,6 +2062,7 @@ class _OrquestradorMixin:
         self.ia_respondendo = False
         self._chat.set_digitando(False)
         self.hen_disponivel.emit(bool(resposta_ia.strip()))
+        self._finalizar_loop_agente()
         self._drenar_mensagens_pendentes()
 
     def iniciar_hen_manual(self) -> None:
@@ -1452,12 +2129,9 @@ class _OrquestradorMixin:
         if hasattr(self, "_hen_worker") and self._hen_worker is not None:
             self._hen_worker = None
         self._hen_thread = QThread()
-        from ..ias_Config import provedor_para_papel as _ppp
-        lista_hen = _ppp("hen")
-        if not lista_hen:
-            # Sem provedor hen? configurado — herda o principal
-            lista_hen = _ppp("principal")
-        cfg_hen = lista_hen[0] if lista_hen else self.config
+        from ..ias_Config import provedores_priorizados_com_fallback
+        candidatos = provedores_priorizados_com_fallback("hen")
+        cfg_hen = candidatos or self.config
         self._hen_worker = HenWorker(
             pergunta, resposta_ia, cfg_hen, contexto
         )
@@ -1500,6 +2174,10 @@ class _OrquestradorMixin:
     def _on_hen_erro(self, e: str):
         """Slot seguro — roda no GUI thread via QueuedConnection."""
         log.info("ias_orquestrador.py", "_on_hen_erro", f"hen? falhou: {e}")
+        self._chat.append_mensagem(
+            "erro",
+            f"A análise adicional falhou após tentar os provedores configurados.\n{e}",
+        )
         self._set_status(None, "")
         self._encerrar_par(self._hen_thread, self._hen_worker)
         self._hen_thread = None
@@ -1512,6 +2190,11 @@ class _OrquestradorMixin:
 
     def _parar_ia(self):
         """Para o IAWorker ativo imediatamente e libera o input."""
+        self._run_cancelado = True
+        try:
+            self._cancelar_ferramentas()
+        except Exception as exc:
+            log.erro("ias_orquestrador.py", "_parar_ia", str(exc))
         _estava_preparando = bool(getattr(self, "_ia_preparando", False))
         if _estava_preparando:
             # A preparação lazy também é uma operação cancelável. Invalida
@@ -1546,7 +2229,6 @@ class _OrquestradorMixin:
                     pass
         # Mata todos os QProcess de HEN-RUN/HEN-GIT ativos — impede _ao_terminar
         # de relançar a IA depois que o processo termina naturalmente.
-        self._run_cancelado = True
         for _lista in ("_procs_run", "_procs_git"):
             for _p in getattr(self, _lista, []):
                 try:
@@ -1612,4 +2294,5 @@ class _OrquestradorMixin:
             "⛔ Preparação da IA interrompida."
             if _estava_preparando else "⛔ Geração interrompida.",
         )
+        self._finalizar_loop_agente("Execução cancelada pelo usuário.")
         self.ia_respondendo = False

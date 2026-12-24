@@ -1,4 +1,4 @@
-# 📁 _MOTORES_.EDITORES/Core/gerenciador_arquivo.py
+# 📁 _MOTORES_/EDITORES/Core/gerenciador_arquivo.py
 from PySide6.QtWidgets import QMessageBox, QFileDialog
 
 class GerenciadorArquivo:

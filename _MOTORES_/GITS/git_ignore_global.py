@@ -1,5 +1,7 @@
+# 📁 _MOTORES_/GITS/git_ignore_global.py
 """Persistência das regras Ignore Global da hen IDE."""
 import os
+import stat
 import subprocess
 import tempfile
 import threading
@@ -112,113 +114,48 @@ class IgnoreGlobalGit:
         passa então a apontar para o arquivo combinado.
         """
         with self._lock:
-            existente = self._config_excludes_existente(git_cmd)
-            caminho_appdata = self.arquivo.resolve()
-            caminho_combinado = self.arquivo_combinado.resolve()
+            try:
+                existente = self._config_excludes_existente(git_cmd)
+                caminho_appdata = self.arquivo.resolve()
+                caminho_combinado = self.arquivo_combinado.resolve()
 
-            def _mesmo_caminho(valor, esperado):
-                try:
-                    return Path(valor).expanduser().resolve() == esperado
-                except OSError:
-                    return os.path.normcase(str(Path(valor).expanduser())) == (
-                        os.path.normcase(str(esperado))
-                    )
+                if existente is None:
+                    destino = caminho_appdata
+                    self._validar_arquivo(destino, gravavel=True)
+                else:
+                    caminho_existente = Path(existente).expanduser()
+                    caminho_normalizado = caminho_existente.resolve()
 
-            existente_e_appdata = bool(
-                existente and _mesmo_caminho(existente, caminho_appdata)
-            )
-            existente_e_combinado = bool(
-                existente and _mesmo_caminho(existente, caminho_combinado)
-            )
+                    if caminho_normalizado == caminho_appdata:
+                        destino = caminho_appdata
+                        self._validar_arquivo(destino, gravavel=True)
+                    elif caminho_normalizado == caminho_combinado:
+                        try:
+                            origem_salva = self.arquivo_origem.read_text(
+                                encoding="utf-8"
+                            ).strip()
+                        except FileNotFoundError:
+                            origem_salva = ""
+                        if origem_salva:
+                            origem = Path(origem_salva).expanduser()
+                            regras_existentes = self._ler_arquivo_regular(origem)
+                            self._gravar_combinado(regras_existentes)
+                        self._validar_arquivo(caminho_combinado, gravavel=True)
+                        destino = caminho_combinado
+                    else:
+                        regras_existentes = self._ler_arquivo_regular(
+                            caminho_existente
+                        )
+                        self._gravar_combinado(regras_existentes)
+                        self._escrever_atomico(
+                            self.arquivo_origem,
+                            str(caminho_existente) + "\n",
+                        )
+                        destino = caminho_combinado
+            except (OSError, RuntimeError, ValueError) as exc:
+                return "", f"Não consegui preparar core.excludesFile: {exc}"
 
-            if existente and not (
-                existente_e_appdata or existente_e_combinado
-            ):
-                try:
-                    self._escrever_atomico(
-                        self.arquivo_origem,
-                        str(Path(existente).expanduser()) + "\n",
-                    )
-                except OSError as exc:
-                    return "", f"Não consegui registrar o excludesFile anterior: {exc}"
-
-            if existente_e_appdata:
-                destino = caminho_appdata
-            elif existente_e_combinado:
-                try:
-                    origem_salva = self.arquivo_origem.read_text(
-                        encoding="utf-8", errors="replace"
-                    ).strip()
-                except OSError:
-                    origem_salva = ""
-
-                # Sem origem registrada, não reinterpreta o combinado como fonte:
-                # isso evita duplicar as mesmas regras em cada salvamento.
-                if not origem_salva:
-                    return str(caminho_combinado), ""
-                caminho_origem = Path(origem_salva).expanduser()
-                try:
-                    regras_existentes = caminho_origem.read_text(
-                        encoding="utf-8", errors="replace"
-                    )
-                except FileNotFoundError:
-                    regras_existentes = ""
-                except OSError as exc:
-                    return "", (
-                        "O excludesFile global anterior não pôde ser lido; "
-                        f"mantive a configuração sem alterá-la. Detalhe: {exc}"
-                    )
-                regras_ide = self.arquivo.read_text(
-                    encoding="utf-8", errors="replace"
-                )
-                partes = [
-                    parte.rstrip("\n")
-                    for parte in (regras_ide, regras_existentes)
-                    if parte.strip()
-                ]
-                combinado = "\n".join(partes)
-                try:
-                    self._escrever_atomico(
-                        self.arquivo_combinado,
-                        f"{combinado}\n" if combinado else "",
-                    )
-                except OSError as exc:
-                    return "", f"Não consegui combinar as regras globais: {exc}"
-                destino = caminho_combinado
-            elif existente is None:
-                destino = caminho_appdata
-            else:
-                caminho_existente = Path(existente).expanduser()
-                try:
-                    regras_existentes = caminho_existente.read_text(
-                        encoding="utf-8", errors="replace"
-                    )
-                except FileNotFoundError:
-                    regras_existentes = ""
-                except OSError as exc:
-                    return "", (
-                        "O excludesFile global existente não pôde ser lido; "
-                        f"mantive a configuração sem alterá-la. Detalhe: {exc}"
-                    )
-                regras_ide = self.arquivo.read_text(
-                    encoding="utf-8", errors="replace"
-                )
-                partes = [
-                    parte.rstrip("\n")
-                    for parte in (regras_ide, regras_existentes)
-                    if parte.strip()
-                ]
-                combinado = "\n".join(partes)
-                try:
-                    self._escrever_atomico(
-                        self.arquivo_combinado,
-                        f"{combinado}\n" if combinado else "",
-                    )
-                except OSError as exc:
-                    return "", f"Não consegui combinar as regras globais: {exc}"
-                destino = caminho_combinado
-
-            if existente and _mesmo_caminho(existente, destino):
+            if existente and Path(existente).expanduser().resolve() == destino:
                 return str(destino), ""
 
             try:
@@ -238,15 +175,76 @@ class IgnoreGlobalGit:
                     **opcoes_processo_sem_console(capturar_saida=True),
                 )
             except Exception as exc:
-                return str(destino), f"Não consegui configurar core.excludesFile: {exc}"
+                return "", f"Não consegui configurar core.excludesFile: {exc}"
             if resultado.returncode != 0:
                 detalhe = resultado.stderr.strip() or (
                     "o Git recusou a configuração global"
                 )
-                return str(destino), (
+                return "", (
                     f"Não consegui configurar core.excludesFile: {detalhe}"
                 )
             return str(destino), ""
+
+    def _gravar_combinado(self, regras_existentes: str) -> None:
+        regras_ide = self._ler_arquivo_regular(self.arquivo)
+        partes = [
+            parte.rstrip("\n")
+            for parte in (regras_ide, regras_existentes)
+            if parte.strip()
+        ]
+        combinado = "\n".join(partes)
+        self._validar_arquivo(self.arquivo_combinado, gravavel=True, criar=True)
+        self._escrever_atomico(
+            self.arquivo_combinado,
+            f"{combinado}\n" if combinado else "",
+        )
+        self._validar_arquivo(self.arquivo_combinado, gravavel=True)
+
+    @staticmethod
+    def _validar_arquivo(
+        caminho: Path,
+        *,
+        gravavel: bool,
+        criar: bool = False,
+    ) -> None:
+        caminho = Path(caminho)
+        try:
+            modo = caminho.lstat().st_mode
+        except FileNotFoundError:
+            modo = None
+        if modo is None:
+            if not criar:
+                raise FileNotFoundError(f"o arquivo não existe: {caminho}")
+        else:
+            if not stat.S_ISREG(modo):
+                raise OSError(f"não é um arquivo regular: {caminho}")
+            if gravavel and (
+                not modo & (stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH)
+                or not os.access(caminho, os.W_OK)
+            ):
+                raise PermissionError(f"o arquivo não é gravável: {caminho}")
+            return
+
+        pai = caminho.parent
+        pai.mkdir(parents=True, exist_ok=True)
+        modo_pai = pai.stat().st_mode
+        if gravavel and (
+            not modo_pai & (stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH)
+            or not modo_pai & (stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+            or not os.access(pai, os.W_OK | os.X_OK)
+        ):
+            raise PermissionError(f"a pasta não permite gravar o arquivo: {pai}")
+
+    @classmethod
+    def _ler_arquivo_regular(cls, caminho: Path) -> str:
+        cls._validar_arquivo(caminho, gravavel=False)
+        modo = Path(caminho).lstat().st_mode
+        if (
+            not modo & (stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH)
+            or not os.access(caminho, os.R_OK)
+        ):
+            raise PermissionError(f"o arquivo não pode ser lido: {caminho}")
+        return Path(caminho).read_text(encoding="utf-8", errors="replace")
 
     @staticmethod
     def _config_excludes_existente(git_cmd: str) -> str | None:
@@ -266,10 +264,13 @@ class IgnoreGlobalGit:
                 timeout=5,
                 **opcoes_processo_sem_console(capturar_saida=True),
             )
-        except Exception:
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise RuntimeError(f"não consegui consultar o Git global: {exc}") from exc
+        if resultado.returncode == 1:
             return None
         if resultado.returncode != 0:
-            return None
+            detalhe = resultado.stderr.strip() or "o Git recusou a consulta"
+            raise RuntimeError(detalhe)
         valores = [
             linha.strip()
             for linha in resultado.stdout.splitlines()

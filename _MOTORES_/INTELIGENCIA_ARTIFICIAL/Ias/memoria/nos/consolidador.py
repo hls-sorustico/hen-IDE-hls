@@ -13,8 +13,12 @@ Usa papel "principal" — consolidação não exige um papel dedicado.
 
 from __future__ import annotations
 from typing import TYPE_CHECKING
-from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_core.messages import HumanMessage, RemoveMessage, SystemMessage
+from langgraph.graph.message import REMOVE_ALL_MESSAGES
 from LOG_.log import log
+from ...cadeia_provedores import executar_cadeia
+from ...ias_Config import provedores_priorizados_com_fallback
+from ..provedor import ProvedorHen
 if TYPE_CHECKING:
     from ..estado import EstadoHen
 # Percentual do limite de tokens que dispara a consolidação.
@@ -84,12 +88,16 @@ def consolidador(state: "EstadoHen") -> dict:
              f"Comprimindo {len(a_comprimir)} mensagens via IA...")
 
     try:
-        provedor = _pegar_provedor("principal")
         msgs_ia = [
             SystemMessage(content="Você é um compressor de contexto técnico conciso."),
             HumanMessage(content=PROMPT_CONSOLIDACAO.format(mensagens=texto)),
         ]
-        resultado = provedor.invoke(msgs_ia)
+        resultado = executar_cadeia(
+            "principal",
+            provedores_priorizados_com_fallback("principal"),
+            msgs_ia,
+            lambda cfg, mensagens: ProvedorHen.de_provedor_hen(cfg).invoke(mensagens),
+        )
         novo_resumo = resultado.content.strip()
     except Exception as exc:
         log.erro("memoria/nos/consolidador.py", "consolidador",
@@ -110,20 +118,10 @@ def consolidador(state: "EstadoHen") -> dict:
 
     return {
 
-        "messages": system_msgs + a_manter,
+        "messages": [
+            RemoveMessage(id=REMOVE_ALL_MESSAGES),
+            *system_msgs,
+            *a_manter,
+        ],
         "resumo": resumo_final,
     }
-
-def _pegar_provedor(papel: str):
-    from ...ias_Config import provedor_para_papel
-    from ..provedor import ProvedorHen
-    cfgs = provedor_para_papel(papel)
-    if not cfgs:
-
-        raise RuntimeError(
-
-            "Nenhum provedor configurado para consolidação. "
-            "Configure um provedor em Configurações → Provedores."
-        )
-
-    return ProvedorHen.de_provedor_hen(cfgs[0])

@@ -1,4 +1,4 @@
-# _MOTORES_.EDITORES/Mult_Linguas/Shell/outline.py
+# 📁 _MOTORES_/EDITORES/Mult_Linguas/Shell/outline.py
 """
 Outline para Shell (Bash/Zsh/PowerShell/Batch) — regex-based.
 Detecta: definições de função  nome() { ... }  e  function nome { ... }

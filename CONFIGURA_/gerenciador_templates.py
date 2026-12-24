@@ -27,7 +27,6 @@ _PADRAO = [
         "nome": "main",
         "ext": ".py",
         "conteudo": (
-            "# 📁 main.py\n\n\n"
             "def main():\n"
             '    print("Olá, mundo!")\n\n\n'
             'if __name__ == "__main__":\n'

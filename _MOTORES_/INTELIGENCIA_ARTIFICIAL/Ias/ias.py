@@ -1,6 +1,7 @@
 # 📁 _PAINEL_DIREITO_/Ias/ias.py
 from datetime import datetime
 import faulthandler
+from html import escape as _html_escape
 import io
 import json
 from pathlib import Path
@@ -9,11 +10,22 @@ import threading
 import time
 import wave
 from PySide6.QtCore import Qt, Signal, Slot, QThread, QObject, QTimer, QSize, QEvent
-from PySide6.QtGui import QDragEnterEvent, QTextCursor
+from PySide6.QtGui import QBrush, QColor, QDragEnterEvent, QLinearGradient, QPainter, QTextCursor
 from PySide6.QtWidgets import QFrame, QVBoxLayout, QHBoxLayout, QLabel, QScrollArea, QWidget, QTextEdit, QPushButton, QToolButton, QFileDialog,             QApplication, QSizePolicy, QLineEdit, QMenu
 from PySide6.QtCore import QPoint
 from LOG_.log import log
 from COMPARTILHADO_.UTILITARIOS.icones import icone_tema
+from COMPARTILHADO_.UTILITARIOS.arvore_visual import (
+    NoArvore, SetaArvore,
+)
+from .atividade_texto import (
+    categoria_atividade as _categoria_atividade,
+    diff_texto as _diff_texto,
+    nome_atividade as _nome_atividade,
+    resumo_grupo as _resumo_grupo,
+    rotulo_operacao as _rotulo_operacao,
+    texto_detalhe as _texto_detalhe,
+)
 
 
 def _diag(metodo: str, mensagem: str) -> None:
@@ -79,7 +91,7 @@ _RE_CODE = re.compile(r"```(\w*)\n?(.*?)```", re.DOTALL)
 #      opcionalmente seguidos de um bloco <<<TAG>>>…<<<FIM>>>
 #   2. HEN-EXEC — sem argumento na linha, bloco <<<SCRIPT>>>…<<<FIM>>> obrigatório
 _RE_HEN_BLOCO = re.compile(
-    r"(HEN-(?:CRIAR|EDITAR|PATCH|DELETAR|LER|LISTAR|RUN|GIT|PIP|DEL):[^\n]+"
+    r"(HEN-(?:CRIAR|EDITAR|PATCH|DELETAR|LER|LISTAR|BUSCAR|RUN|GIT|PIP|DEL):[^\n]+"
     r"(?:\n<<<[A-Z]+>>>.*?<<<FIM>>>)?"
     r"|HEN-EXEC[ \t]*\r?\n<<<SCRIPT>>>.*?<<<FIM>>>)",
     re.DOTALL,
@@ -172,21 +184,27 @@ def _ia_cor(chave: str, fallback: str) -> str:
     return _tema_global().dados().get("painel_ia", {}).get(chave, fallback)
 
 def _cores():
-    ia = _tema_global().dados().get("painel_ia", {})
-    i  = _tema_global().dados().get("interface", {})
+    dados = _tema_global().dados()
+    ia = dados.get("painel_ia", {})
+    i  = dados.get("interface", {})
+    pa = dados.get("painel_arquivos", {})
 
     return {
-
-        "BG":    ia.get("fundo",               "#000000"),
-        "BG2":   ia.get("fundo_cabecalho",      "#0d0d0d"),
-        "SURF0": ia.get("fundo_mensagem_usuario","#1a1a2e"),
-        "SURF1": ia.get("borda",                "#1a1a1a"),
-        "OVER0": ia.get("texto_fraco",          "#888888"),
-        "TEXT":  ia.get("texto",                "#e0e0e0"),
-        "BLUE":  ia.get("texto_destaque",       "#4a90d9"),
-        "GREEN": i.get("texto_destaque",        "#4ec994"),
-        "RED":   i.get("borda_foco",            "#e74c3c"),
-        "GOLD":  ia.get("texto_destaque",       "#4a90d9"),
+        # Mesma paleta da Árvore de Arquivos (painel_arquivos) para o chat,
+        # com fallback para as chaves antigas de painel_ia.
+        "BG":    pa.get("fundo",               ia.get("fundo",               "#000000")),
+        "BG2":   pa.get("cabecalho_fundo",     ia.get("fundo_cabecalho",     "#0d0d0d")),
+        "SURF0": pa.get("cabecalho_fundo",     ia.get("fundo_mensagem_usuario", "#1a1a2e")),
+        "SURF1": pa.get("item_selecionado",    ia.get("borda",               "#1a1a1a")),
+        "OVER0": pa.get("texto_fraco",         ia.get("texto_fraco",         "#888888")),
+        "TEXT":  pa.get("texto",               ia.get("texto",               "#e0e0e0")),
+        "BLUE":  pa.get("texto_destaque",      ia.get("texto_destaque",      "#4a90d9")),
+        "GREEN": i.get("texto_destaque",       "#4ec994"),
+        "RED":   i.get("borda_foco",           "#e74c3c"),
+        "GOLD":  pa.get("texto_destaque",      ia.get("texto_destaque",      "#4a90d9")),
+        "HOVER": pa.get("item_hover",          i.get("fundo_item_hover",     "#1a1a2e")),
+        "SEL":   pa.get("item_selecionado",    i.get("fundo_item_selecionado", "#264f78")),
+        "CALHA": dados.get("editor", {}).get("fundo_calha", "#020202"),
     }
 
 # Leitura inicial — usada em tempo de construção dos widgets
@@ -201,6 +219,9 @@ _BLUE  = _c["BLUE"]
 _GREEN = _c["GREEN"]
 _RED   = _c["RED"]
 _GOLD  = _c["GOLD"]
+_HOVER = _c["HOVER"]
+_SEL   = _c["SEL"]
+_CALHA = _c["CALHA"]
 # ── Markdown simples ──────────────────────────────────────────────────────────
 
 def _md_to_html(texto: str) -> str:
@@ -434,16 +455,9 @@ class _PillProtocolo(QWidget):
         hl.addWidget(lbl_tx, 1)
 
         if eh_ml:
-            self._btn = QPushButton("▸")
-            self._btn.setFixedSize(14, 14)
-            self._btn.setCursor(Qt.PointingHandCursor)
-            self._btn.setStyleSheet(f"""
-                QPushButton {{ background:transparent; color:{_OVER0}33;
-                    border:none; font-size:8px; padding:0; }}
-                QPushButton:hover {{ color:{_OVER0}; }}
-            """)
-            self._btn.clicked.connect(self._toggle)
-            hl.addWidget(self._btn)
+            self._btn = SetaArvore(aberta=False, parent=hdr)
+            self._btn.clicada.connect(self._toggle)
+            hl.insertWidget(0, self._btn)
 
         lay.addWidget(hdr)
 
@@ -454,7 +468,7 @@ class _PillProtocolo(QWidget):
             self._detalhe.setStyleSheet(
                 f"color:{_OVER0}55; font-size:{_f_meta()}px; "
                 f"font-family:monospace; background:transparent; "
-                f"border-left:1px solid {_OVER0}22; padding-left:6px; margin-top:2px;"
+                "padding-left:6px; margin-top:2px;"
             )
             self._detalhe.setTextInteractionFlags(Qt.TextSelectableByMouse)
             self._detalhe.setVisible(False)
@@ -465,543 +479,560 @@ class _PillProtocolo(QWidget):
         if self._detalhe:
             self._detalhe.setVisible(self._expandido)
         if self._btn:
-            self._btn.setText("▾" if self._expandido else "▸")
+            self._btn.set_aberta(self._expandido)
 
 
-# ── Pill de ferramenta HEN-* com ciclo de vida ───────────────────────────────
+# ── Registro de atividades do agente ─────────────────────────────────────────
+
+
+class _LinhaAtividade(QWidget):
+    """Linha visual sem borda para os nós do registro de atividades."""
+
+    abrir_arquivo_solicitado = Signal(str)
+    _SPINNER = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
+
+    def __init__(
+        self,
+        mdi_nome: str,
+        texto: str,
+        *,
+        estado: str = "rodando",
+        caminho: str = "",
+        parent=None,
+    ):
+        super().__init__(parent)
+        self._caminho = caminho
+        self._frame = 0
+        self._build(mdi_nome, texto)
+        self._timer = QTimer(self)
+        self._timer.setInterval(100)
+        self._timer.timeout.connect(self._tick)
+        self._timer.start()
+        self.set_estado(estado)
+
+    def _build(self, mdi_nome: str, texto: str) -> None:
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(5)
+
+        self._icone = QLabel()
+        try:
+            self._icone.setPixmap(icone_tema(mdi_nome).pixmap(14, 14))
+        except Exception:
+            self._icone.setText("·")
+            self._icone.setStyleSheet(
+                f"color:{_OVER0}55; font-size:{_f_meta()}px;"
+            )
+        self._icone.setFixedSize(16, 16)
+        self._icone.setStyleSheet("background:transparent;")
+        lay.addWidget(self._icone)
+
+        self._texto = QLabel()
+        self._texto.setTextFormat(Qt.RichText)
+        self._texto.setWordWrap(True)
+        self._texto.setStyleSheet(
+            f"color:{_OVER0}; font-size:{_f_meta()}px; background:transparent;"
+        )
+        lay.addWidget(self._texto, 1)
+        self.set_texto(texto)
+
+        self._estado = QLabel()
+        self._estado.setFixedWidth(14)
+        self._estado.setStyleSheet(
+            f"color:{_BLUE}; font-size:{_f_meta()}px; background:transparent;"
+        )
+        lay.addWidget(self._estado)
+        if self._caminho:
+            for widget in (self._icone, self._texto, self._estado):
+                widget.setAttribute(
+                    Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
+                )
+
+    def set_texto(self, texto: str, *, rich: bool = False) -> None:
+        self._texto.setText(
+            str(texto) if rich else _html_escape(str(texto))
+        )
+
+    def _tick(self) -> None:
+        self._frame = (self._frame + 1) % len(self._SPINNER)
+        self._estado.setText(self._SPINNER[self._frame])
+
+    def set_estado(self, estado: str) -> None:
+        cores = {
+            "rodando": (_BLUE, self._SPINNER[self._frame]),
+            "ok": (_GREEN, "✓"),
+            "erro": (_RED, "✗"),
+        }
+        cor, texto = cores.get(estado, cores["rodando"])
+        self._estado.setText(texto)
+        self._estado.setStyleSheet(
+            f"color:{cor}; font-size:{_f_meta()}px; background:transparent;"
+        )
+        if estado == "rodando":
+            if not self._timer.isActive():
+                self._timer.start()
+        else:
+            self._timer.stop()
+        if estado == "erro":
+            self._texto.setStyleSheet(
+                f"color:{_RED}; font-size:{_f_meta()}px; background:transparent;"
+            )
+
+    def mousePressEvent(self, event) -> None:
+        if (
+            self._caminho
+            and event.button() == Qt.MouseButton.LeftButton
+        ):
+            self.abrir_arquivo_solicitado.emit(self._caminho)
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
 
 class _PillFerramenta(QWidget):
-    """Pill de ferramenta HEN-* com ciclo: rodando (spinner) → ok (fecha) / erro (fica).
-
-    Uso:
-        pill = chat.iniciar_ferramenta("RUN", "python main.py")
-        # ... executa a operação ...
-        pill.concluir(ok=True, resumo="código 0")          # fecha após 400 ms
-        pill.concluir(ok=False, resumo="erro", detalhe=tb) # fica aberto
-        pill.adicionar_linha(linha)                         # acumula output (GIT)
-    """
+    """Handle visual standalone compatível com a API pública do chat."""
 
     _MDI = {
-        "CRIAR":   "mdi.file-plus-outline",
-        "EDITAR":  "mdi.pencil-outline",
-        "PATCH":   "mdi.content-cut",
+        "CRIAR": "mdi.file-plus-outline",
+        "EDITAR": "mdi.pencil-outline",
+        "PATCH": "mdi.pencil-outline",
         "DELETAR": "mdi.delete-outline",
-        "LER":     "mdi.file-search",
-        "LISTAR":  "mdi.folder-open-outline",
-        "RUN":     "mdi.play-circle-outline",
-        "PWSH":    "mdi.powershell",
-        "GIT":     "mdi.source-branch-plus",
-        "PIP":     "mdi.lightning-bolt",
-        "DEL":     "mdi.delete-forever-outline",
-        "EXEC":    "mdi.code-tags",
+        "DEL": "mdi.delete-outline",
+        "LER": "mdi.file-search",
+        "LISTAR": "mdi.folder-open-outline",
+        "BUSCAR": "mdi.magnify",
+        "RUN": "mdi.console",
+        "PWSH": "mdi.powershell",
+        "GIT": "mdi.source-branch",
+        "EXEC": "mdi.code-tags",
+        "PIP": "mdi.package-down",
+        "PACOTES": "mdi.package-variant",
     }
-    _SPINNER = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
+    abrir_arquivo_solicitado = Signal(str)
 
     def __init__(self, cmd: str, arg: str, parent=None):
         super().__init__(parent)
-        self._cmd      = cmd.upper()
-        self._arg      = arg.strip()
-        self._linhas:  list[str] = []
-        self._aberto   = True
-        self._frame_sp = 0
-        self._timer_sp: QTimer | None = None
-        self._lbl_st:  QLabel | None = None
-        self._lbl_det: QLabel | None = None
-        self._btn_tog: QLabel | None = None
-        self._build()
-        self._iniciar_spinner()
-
-    def _build(self):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(20, 1, 20, 1)
         lay.setSpacing(0)
-
-        row = QFrame()
-        row.setStyleSheet("background:transparent; border:none;")
-        row.setCursor(Qt.PointingHandCursor)
-        row.mousePressEvent = lambda _e: self._toggle()
-        rl = QHBoxLayout(row)
-        rl.setContentsMargins(0, 2, 0, 2)
-        rl.setSpacing(5)
-
-        # Ícone mdi — específico por protocolo
-        mdi_nome = self._MDI.get(self._cmd, "mdi.cog")
-        lbl_ic = QLabel()
-        try:
-            lbl_ic.setPixmap(icone_tema(mdi_nome).pixmap(14, 14))
-            lbl_ic.setFixedSize(16, 16)
-        except Exception:
-            lbl_ic.setText("·")
-            lbl_ic.setFixedSize(12, 16)
-        lbl_ic.setStyleSheet("background:transparent;")
-        rl.addWidget(lbl_ic)
-
-        # "cmd: arg" — arg truncado se longo
-        arg_d = (self._arg[:44] + "…") if len(self._arg) > 44 else self._arg
-        lbl_cmd = QLabel(f"{self._cmd.lower()}: {arg_d}")
-        lbl_cmd.setStyleSheet(
-            f"color:{_OVER0}; font-size:{_f_meta()}px; background:transparent;"
+        self._barra = _BarraStatus("Agente", parent=self, registrar_pensamento=False)
+        self._barra.abrir_arquivo_solicitado.connect(
+            self.abrir_arquivo_solicitado
         )
-        rl.addWidget(lbl_cmd, 1)
+        lay.addWidget(self._barra)
+        self._handle = self._barra.adicionar_ferramenta(cmd, arg)
 
-        # Spinner / ✓ / ✗ — atualizado em concluir()
-        self._lbl_st = QLabel(self._SPINNER[0])
-        self._lbl_st.setFixedWidth(14)
-        self._lbl_st.setStyleSheet(
-            f"color:{_BLUE}; font-size:{_f_meta()}px; background:transparent;"
-        )
-        rl.addWidget(self._lbl_st)
+    def adicionar_linha(self, linha: str) -> None:
+        self._handle.adicionar_linha(linha)
 
-        # Seta expand/colapsar (oculta até ter detalhe)
-        self._btn_tog = QLabel("▾")
-        self._btn_tog.setFixedWidth(10)
-        self._btn_tog.setStyleSheet(
-            f"color:{_OVER0}55; font-size:9px; background:transparent;"
-        )
-        self._btn_tog.setVisible(False)
-        rl.addWidget(self._btn_tog)
+    def definir_diferenca(self, adicionadas: int, removidas: int) -> None:
+        self._handle.definir_diferenca(adicionadas, removidas)
 
-        lay.addWidget(row)
+    def definir_diff(self, antes: str, depois: str) -> None:
+        self._handle.definir_diff(antes, depois)
 
-        # Área de detalhe expansível
-        self._lbl_det = QLabel()
-        self._lbl_det.setTextFormat(Qt.PlainText)
-        self._lbl_det.setWordWrap(True)
-        self._lbl_det.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        self._lbl_det.setStyleSheet(
-            f"color:{_OVER0}77; font-size:{_f_meta()}px; "
-            "font-family:monospace; background:transparent; "
-            f"border-left:1px solid {_OVER0}22; padding-left:8px; margin-top:2px;"
-        )
-        self._lbl_det.setVisible(False)
-        lay.addWidget(self._lbl_det)
+    def concluir(self, ok: bool, resumo: str = "", detalhe: str = "") -> None:
+        self._handle.concluir(ok, resumo, detalhe)
+        self._barra.finalizar()
 
-    def _iniciar_spinner(self):
-        self._timer_sp = QTimer(self)
-        self._timer_sp.setInterval(100)
-        self._timer_sp.timeout.connect(self._tick)
-        self._timer_sp.start()
-
-    def _tick(self):
-        if self._lbl_st:
-            self._frame_sp = (self._frame_sp + 1) % len(self._SPINNER)
-            self._lbl_st.setText(self._SPINNER[self._frame_sp])
-
-    def adicionar_linha(self, linha: str):
-        """Acumula linha de output (ex: saída do git) na área de detalhe."""
-        if not linha.strip():
-            return
-        self._linhas.append(linha.rstrip())
-        if self._lbl_det:
-            self._lbl_det.setText("\n".join(self._linhas[-30:]))
-            self._lbl_det.setVisible(self._aberto)
-        if self._btn_tog:
-            self._btn_tog.setVisible(True)
-
-    def concluir(self, ok: bool, resumo: str = "", detalhe: str = ""):
-        """Finaliza a pill: para o spinner, marca ok/erro e fecha se sucesso."""
-        # Para o spinner
-        if self._timer_sp:
-            try:
-                self._timer_sp.stop()
-            except RuntimeError:
-                pass
-            self._timer_sp = None
-
-        # Ícone de resultado
-        if self._lbl_st:
-            try:
-                if ok:
-                    self._lbl_st.setText("✓")
-                    self._lbl_st.setStyleSheet(
-                        f"color:{_GREEN}; font-size:{_f_meta()}px; background:transparent;"
-                    )
-                else:
-                    self._lbl_st.setText("✗")
-                    self._lbl_st.setStyleSheet(
-                        f"color:{_RED}; font-size:{_f_meta()}px; background:transparent;"
-                    )
-            except RuntimeError:
-                return
-
-        # Acrescenta detalhe se fornecido
-        if detalhe:
-            self._linhas.append(detalhe)
-
-        if self._linhas and self._lbl_det:
-            try:
-                self._lbl_det.setText("\n".join(self._linhas[-30:]))
-                if self._btn_tog:
-                    self._btn_tog.setVisible(True)
-                if not ok:
-                    # Erro → expande para mostrar o problema
-                    self._lbl_det.setVisible(True)
-                    self._aberto = True
-                    if self._btn_tog:
-                        self._btn_tog.setText("▾")
-            except RuntimeError:
-                return
-
-        # ok → fecha após 400 ms; erro → fica aberto
-        if ok:
-            QTimer.singleShot(400, self._fechar)
-
-    def _fechar(self):
-        try:
-            self._aberto = False
-            if self._lbl_det:
-                self._lbl_det.setVisible(False)
-            if self._btn_tog:
-                self._btn_tog.setText("▸")
-        except RuntimeError:
-            pass
-
-    def _toggle(self):
-        if not self._linhas:
-            return
-        self._aberto = not self._aberto
-        try:
-            if self._lbl_det:
-                self._lbl_det.setVisible(self._aberto)
-            if self._btn_tog:
-                self._btn_tog.setVisible(True)
-                self._btn_tog.setText("▾" if self._aberto else "▸")
-        except RuntimeError:
-            pass
-
-
-# ── Handle de ferramenta para _BarraStatus ────────────────────────────────────
 
 class _FerramHandle:
-    """Handle para uma operação (ferramenta HEN-*) gerenciada pela _BarraStatus.
-    Compatível com a API de _PillFerramenta."""
+    """API compatível para uma ação dentro do registro de atividades."""
 
-    def __init__(self, cmd: str, arg: str,
-                 lbl_ic2: "QLabel",
-                 lbl_st:  "QLabel",
-                 det_lay: "QVBoxLayout",
-                 barra:   "_BarraStatus"):
-        self._cmd     = cmd
-        self._arg     = arg
-        self._lbl_ic2 = lbl_ic2   # ícone tiny na linha 2
-        self._lbl_st  = lbl_st    # indicador ○/✓/✗ no painel expandido
-        self._det_lay = det_lay   # sublayout para detalhe textual
-        self._barra   = barra
+    def __init__(
+        self,
+        cmd: str,
+        arg: str,
+        no: NoArvore,
+        linha: _LinhaAtividade,
+        grupo: dict,
+        barra: "_BarraStatus",
+    ):
+        self._cmd = cmd.upper()
+        self._arg = arg
+        self._no = no
+        self._linha = linha
+        self._grupo = grupo
+        self._barra = barra
         self._linhas: list[str] = []
-        self._sp_on   = True
-        self._timer   = QTimer()
-        self._timer.setInterval(400)
-        self._timer.timeout.connect(self._tick)
-        self._timer.start()
+        self._adicionadas = 0
+        self._removidas = 0
+        self._concluido = False
+        self._resumo = ""
+        self._no_detalhe: NoArvore | None = None
+        self._lbl_detalhe: QLabel | None = None
 
-    def _tick(self):
-        self._sp_on = not self._sp_on
-        try:
-            cor = _BLUE if self._sp_on else _SURF1
-            self._lbl_st.setStyleSheet(
-                f"color:{cor}; font-size:{_f_meta()}px; background:transparent;"
-            )
-        except RuntimeError:
-            self._timer.stop()
+    def definir_diferenca(self, adicionadas: int, removidas: int) -> None:
+        self._adicionadas = max(0, int(adicionadas))
+        self._removidas = max(0, int(removidas))
+        self._barra._atualizar_grupo(self._grupo)
 
-    def adicionar_linha(self, linha: str):
+    def definir_diff(self, antes: str, depois: str) -> None:
+        diff = _diff_texto(antes, depois)
+        if diff:
+            self._linhas.append(diff)
+            self._atualizar_detalhe()
+
+    def adicionar_linha(self, linha: str) -> None:
         if linha.strip():
             self._linhas.append(linha.rstrip())
+            self._atualizar_detalhe()
 
-    def concluir(self, ok: bool, resumo: str = "", detalhe: str = ""):
-        try:
-            if self._timer.isActive():
-                self._timer.stop()
-        except RuntimeError:
-            pass
-        cor = _GREEN if ok else _RED
-        try:
-            self._lbl_st.setText("✓" if ok else "✗")
-            self._lbl_st.setStyleSheet(
-                f"color:{cor}; font-size:{_f_meta()}px; background:transparent;"
+    def _atualizar_detalhe(self) -> None:
+        conteudo = _texto_detalhe("\n".join(self._linhas))
+        if not conteudo:
+            return
+        if self._no_detalhe is None:
+            self._no_detalhe = self._barra._novo_filho(self._no)
+            lbl = QLabel()
+            lbl.setTextFormat(Qt.PlainText)
+            lbl.setWordWrap(True)
+            lbl.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            lbl.setStyleSheet(
+                f"color:{_OVER0}88; font-size:{_f_meta()}px;"
+                " font-family:monospace; background:transparent;"
             )
-            self._lbl_ic2.setStyleSheet(
-                f"background:transparent; border-bottom:1px solid {cor}44;"
-            )
-        except RuntimeError:
-            pass
-        linhas = self._linhas[:]
+            self._lbl_detalhe = lbl
+            self._no_detalhe.adicionar_conteudo(lbl)
+        if self._lbl_detalhe is not None:
+            self._lbl_detalhe.setText(conteudo)
+
+    def concluir(self, ok: bool, resumo: str = "", detalhe: str = "") -> None:
+        if self._concluido:
+            return
+        self._concluido = True
+        self._resumo = str(resumo or "").strip()
+        if self._resumo:
+            self._linhas.extend(self._resumo.splitlines())
         if detalhe:
-            linhas.append(detalhe)
-        if linhas:
-            try:
-                txt_lbl = QLabel("\n".join(linhas[-20:]))
-                txt_lbl.setWordWrap(True)
-                txt_lbl.setTextInteractionFlags(Qt.TextSelectableByMouse)
-                txt_lbl.setStyleSheet(
-                    f"color:{_OVER0}55; font-size:{_f_meta()}px;"
-                    " font-family:monospace; background:transparent;"
-                    f" border-left:1px solid {_OVER0}22; padding-left:6px;"
-                )
-                self._det_lay.addWidget(txt_lbl)
-                if not ok:
-                    self._barra._expandir()
-            except RuntimeError:
-                pass
+            self._linhas.extend(str(detalhe).splitlines())
+        self._atualizar_detalhe()
+        self._linha.set_estado("ok" if ok else "erro")
+        self._barra._concluir_atividade(self, ok)
 
+    def arquivos_encontrados(self) -> set[str]:
+        caminhos: set[str] = set()
+        for linha in self._linhas:
+            trecho = linha.split(":", 2)
+            if len(trecho) == 3 and trecho[1].isdigit():
+                caminhos.add(trecho[0])
+        return caminhos
 
-# ── Barra de status consolidada do ciclo de resposta ─────────────────────────
 
 class _BarraStatus(QFrame):
-    """
-    Bloco de status consolidado do ciclo de resposta da IA.
+    """Registro de atividades colapsável integrado às guias da FileTree."""
 
-    Linha 1:  [nome_ia bold]  [acao]  [○ spinner]   →  depois:  [nome_ia bold]  [pill concluido]
-    Linha 2:  [icone ferr1][icone ferr2]  [icone ag1]  [v / ^]
-    Painel:   lista expansivel de operacoes (icone + label + checkmark + detalhe)
-    """
+    abrir_arquivo_solicitado = Signal(str)
     _MDI_AG = {
         "planejador": "mdi.head-cog-outline",
-        "critico":    "mdi.magnify",
-        "hen":       "mdi.comment-question-outline",
+        "critico": "mdi.magnify",
+        "hen": "mdi.comment-question-outline",
     }
 
-    def __init__(self, nome_ia: str, parent=None):
+    def __init__(
+        self,
+        nome_ia: str,
+        parent=None,
+        *,
+        registrar_pensamento: bool = True,
+    ):
         super().__init__(parent)
-        self._nome_ia    = nome_ia
+        self._nome_ia = nome_ia
+        self._registrar_pensamento_habilitado = registrar_pensamento
         self._finalizado = False
-        self._expandido  = False
-        self._sp_on      = True
-        self._handles:   list = []
-        self._ic2_count  = 0
+        self._pensamento_registrado = False
+        self._inicio = time.perf_counter()
+        self._grupos: list[dict] = []
+        self._grupo_atual: dict | None = None
+        self._tem_atividade = False
+        self._erro = False
+        self._timer_colapso = QTimer(self)
+        self._timer_colapso.setSingleShot(True)
+        self._timer_colapso.setInterval(400)
+        self._timer_colapso.timeout.connect(self._colapsar_sucesso)
         self._build()
-        self._timer = QTimer(self)
-        self._timer.setInterval(400)
-        self._timer.timeout.connect(self._tick_spin)
-        self._timer.start()
 
-    def _build(self):
+    def _build(self) -> None:
         self.setStyleSheet("QFrame { background:transparent; border:none; }")
         lay = QVBoxLayout(self)
         lay.setContentsMargins(4, 3, 6, 2)
-        lay.setSpacing(2)
+        lay.setSpacing(0)
 
-        # ── Linha única: [nome · ação ○] [icons agentes/ferramentas] [∨] ─
-        row = QHBoxLayout()
-        row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(5)
-
-        self._lbl_nome = QLabel(self._nome_ia)
-        self._lbl_nome.setStyleSheet(
-            f"color:{_OVER0}; font-size:{_f_texto()}px;"
-            " font-weight:bold; background:transparent;"
+        self._arvore = NoArvore(0, eh_ultimo=True, parent=self)
+        self._linha_raiz = _LinhaAtividade(
+            "mdi.timeline-clock-outline", "Pensando..."
         )
-        row.addWidget(self._lbl_nome)
+        self._arvore.adicionar_conteudo(self._linha_raiz)
+        lay.addWidget(self._arvore)
 
-        self._lbl_acao = QLabel("aguardando")
-        self._lbl_acao.setStyleSheet(
-            f"color:{_OVER0}55; font-size:{_f_meta()}px; background:transparent;"
+    @staticmethod
+    def _duracao(segundos: float) -> str:
+        total = max(1, int(segundos + 0.5))
+        horas, resto = divmod(total, 3600)
+        minutos, segundos = divmod(resto, 60)
+        if horas:
+            return f"{horas}h {minutos}m"
+        if minutos:
+            return f"{minutos}m {segundos}s"
+        return f"{segundos}s"
+
+    def _registrar_pensamento(self) -> None:
+        if (
+            self._pensamento_registrado
+            or not self._registrar_pensamento_habilitado
+        ):
+            return
+        self._pensamento_registrado = True
+        duracao = self._duracao(time.perf_counter() - self._inicio)
+        no = self._novo_filho(self._arvore)
+        no.adicionar_conteudo(
+            _LinhaAtividade("mdi.head-cog-outline", f"Pensou por {duracao}", estado="ok")
         )
-        row.addWidget(self._lbl_acao)
 
-        self._lbl_spin = QLabel("\u25cb")
-        self._lbl_spin.setStyleSheet(
-            f"color:{_BLUE}; font-size:8px; background:transparent;"
+    def set_status(self, texto: str) -> None:
+        if not self._finalizado and not self._tem_atividade:
+            self._linha_raiz.set_texto("Pensando...")
+
+    def adicionar_ferramenta(self, cmd: str, arg: str) -> _FerramHandle:
+        self._timer_colapso.stop()
+        cmd_up = cmd.upper()
+        self._finalizado = False
+        self._registrar_pensamento()
+        self._tem_atividade = True
+        self._linha_raiz.set_texto("Trabalhando...")
+        self._linha_raiz.set_estado("rodando")
+        categoria = _categoria_atividade(cmd_up)
+        if self._grupo_atual is None or self._grupo_atual["categoria"] != categoria:
+            self._fechar_grupo_atual()
+            self._grupo_atual = self._novo_grupo(categoria, cmd_up)
+
+        grupo = self._grupo_atual
+        grupo["finalizado"] = False
+        no = self._novo_filho(grupo["no"])
+        linha = _LinhaAtividade(
+            _PillFerramenta._MDI.get(cmd_up, "mdi.cog-outline"),
+            _rotulo_operacao(
+                cmd_up,
+                arg,
+                len(grupo["operacoes"]) + 1,
+            ),
+            caminho=arg if cmd_up in {
+                "CRIAR", "EDITAR", "PATCH", "DELETAR", "DEL", "LER",
+            } else "",
         )
-        row.addWidget(self._lbl_spin)
-
-        # Pill "concluído" — substitui spinner quando finalizar()
-        self._pill_ok = QLabel("conclu\u00eddo")
-        self._pill_ok.setStyleSheet(
-            f"color:{_OVER0}44; font-size:{_f_meta()}px; background:{_SURF0};"
-            " border-radius:4px; padding:1px 5px;"
+        linha.abrir_arquivo_solicitado.connect(
+            self.abrir_arquivo_solicitado
         )
-        self._pill_ok.setVisible(False)
-        row.addWidget(self._pill_ok)
+        no.adicionar_conteudo(linha)
+        handle = _FerramHandle(cmd_up, arg, no, linha, grupo, self)
+        grupo["handles"].append(handle)
+        grupo["operacoes"].append({
+            "cmd": cmd_up,
+            "arg": arg,
+            "handle": handle,
+        })
+        self._atualizar_grupo(grupo)
+        grupo["linha"].set_estado("rodando")
+        self._arvore.definir_aberto(True)
+        grupo["no"].definir_aberto(True)
+        self._rolar_mais_tarde()
+        return handle
 
-        # Ícones de agentes e ferramentas (acumulam em tempo real)
-        self._ic2_lay = QHBoxLayout()
-        self._ic2_lay.setSpacing(3)
-        self._ic2_lay.setContentsMargins(8, 0, 0, 0)   # recuo visual entre texto e ícones
-        row.addLayout(self._ic2_lay)
-
-        row.addStretch()
-
-        # Seta expandir/colapsar painel de detalhes — sempre à direita
-        self._btn_exp = QPushButton("\u2228")
-        self._btn_exp.setFixedSize(16, 14)
-        self._btn_exp.setFocusPolicy(Qt.NoFocus)
-        self._btn_exp.setCursor(Qt.PointingHandCursor)
-        self._btn_exp.setStyleSheet(f"""
-            QPushButton {{
-                background:transparent; color:{_OVER0}33;
-                border:none; font-size:10px; padding:0;
-            }}
-            QPushButton:hover {{ color:{_OVER0}; }}
-        """)
-        self._btn_exp.clicked.connect(self._toggle_exp)
-        row.addWidget(self._btn_exp)
-
-        lay.addLayout(row)
-
-        # ── Painel de detalhes expansível ─────────────────────────────────
-        self._painel = QFrame()
-        self._painel.setStyleSheet(
-            f"QFrame {{ background:{_SURF0}; border:none; border-radius:4px; margin:1px 0; }}"
+    def adicionar_agente(self, nome: str, verbo: str, texto: str) -> None:
+        self._timer_colapso.stop()
+        self._finalizado = False
+        self._registrar_pensamento()
+        self._tem_atividade = True
+        self._linha_raiz.set_texto("Trabalhando...")
+        self._linha_raiz.set_estado("rodando")
+        categoria = "agentes"
+        if self._grupo_atual is None or self._grupo_atual["categoria"] != categoria:
+            self._fechar_grupo_atual()
+            self._grupo_atual = self._novo_grupo(categoria, "AGENTE")
+        grupo = self._grupo_atual
+        grupo["finalizado"] = False
+        label = f"{verbo.capitalize()} — {nome}"
+        no = self._novo_filho(grupo["no"])
+        linha = _LinhaAtividade(
+            next(
+                (icone for chave, icone in self._MDI_AG.items()
+                 if chave in nome.casefold()),
+                "mdi.robot-outline",
+            ),
+            label,
+            estado="ok",
         )
-        self._painel.setVisible(False)
-        self._det_lay = QVBoxLayout(self._painel)
-        self._det_lay.setContentsMargins(6, 4, 6, 4)
-        self._det_lay.setSpacing(4)
-        lay.addWidget(self._painel)
-
-    # ── API publica ───────────────────────────────────────────────────────
-
-    def set_status(self, texto: str):
-        try:
-            self._lbl_acao.setText(texto)
-        except RuntimeError:
-            pass
-
-    def adicionar_ferramenta(self, cmd: str, arg: str) -> "_FerramHandle":
-        """Adiciona icone na linha2 + linha no painel. Retorna handle compativel com _PillFerramenta."""
-        cmd_up  = cmd.upper()
-        mdi_nome = _PillFerramenta._MDI.get(cmd_up, "mdi.cog")
-        arg_d   = (arg[:50] + "\u2026") if len(arg) > 50 else arg
-        label   = f"{cmd_up.lower()}: {arg_d}"
-        lbl_ic2          = self._novo_ic2(mdi_nome, label)
-        lbl_st, det_lay  = self._nova_linha_painel(mdi_nome, label, finalizado=False)
-        h = _FerramHandle(cmd_up, arg, lbl_ic2, lbl_st, det_lay, self)
-        self._handles.append(h)
-        return h
-
-    def adicionar_agente(self, nome: str, verbo: str, texto: str):
-        """Adiciona icone de agente na linha2 + linha no painel (pre-concluida)."""
-        nome_lc  = nome.lower()
-        mdi_nome = next(
-            (v for k, v in self._MDI_AG.items() if k in nome_lc),
-            "mdi.robot-outline"
-        )
-        label   = f"{nome}: {verbo}"
-        self._novo_ic2(mdi_nome, label)
-        _, det_lay = self._nova_linha_painel(mdi_nome, label, finalizado=True)
+        no.adicionar_conteudo(linha)
+        grupo["operacoes"].append({
+            "cmd": "AGENTE",
+            "arg": label,
+            "handle": None,
+        })
         if texto:
-            try:
-                t_lbl = QLabel(texto[:300])
-                t_lbl.setWordWrap(True)
-                t_lbl.setStyleSheet(
-                    f"color:{_OVER0}44; font-size:{_f_meta()}px; background:transparent;"
-                )
-                det_lay.addWidget(t_lbl)
-            except RuntimeError:
-                pass
+            self._adicionar_detalhe(no, texto)
+        self._atualizar_grupo(grupo)
+        grupo["no"].definir_aberto(True)
+        self._arvore.definir_aberto(True)
 
-    def finalizar(self):
+    def finalizar(self) -> None:
         if self._finalizado:
             return
         self._finalizado = True
-        try:
-            self._timer.stop()
-            self._lbl_spin.setVisible(False)
-            # _lbl_acao permanece visível — ação + pill "concluído" ficam juntos
-            self._pill_ok.setVisible(True)
-        except RuntimeError:
-            pass
+        duracao = self._duracao(time.perf_counter() - self._inicio)
+        if not self._tem_atividade:
+            self._linha_raiz.set_texto(f"Pensou por {duracao}")
+        else:
+            if not self._pensamento_registrado:
+                self._registrar_pensamento()
+            self._linha_raiz.set_texto(f"Trabalhou por {duracao}")
 
-    def _expandir(self):
-        """Expande o painel (chamado em erros de ferramenta)."""
-        if not self._expandido:
-            self._expandido = True
-            try:
-                self._painel.setVisible(self._det_lay.count() > 0)
-                self._btn_exp.setText("\u2227")
-            except RuntimeError:
-                pass
-
-    # ── Internos ──────────────────────────────────────────────────────────
-
-    def _novo_ic2(self, mdi_nome: str, tooltip: str) -> "QLabel":
-        lbl = QLabel()
-        try:
-            lbl.setPixmap(icone_tema(mdi_nome).pixmap(13, 13))
-        except Exception:
-            lbl.setText("\u00b7")
-            lbl.setStyleSheet(f"color:{_OVER0}55; font-size:9px; background:transparent;")
-        lbl.setFixedSize(15, 15)
-        lbl.setStyleSheet("background:transparent;")
-        lbl.setToolTip(tooltip)
-        try:
-            self._ic2_lay.addWidget(lbl)
-            self._ic2_count += 1
-        except RuntimeError:
-            pass
-        return lbl
-
-    def _nova_linha_painel(self, mdi_nome: str, label: str, finalizado: bool
-                           ) -> "tuple[QLabel, QVBoxLayout]":
-        """Cria linha de operacao no painel expandido."""
-        row = QFrame()
-        row.setStyleSheet("QFrame { background:transparent; border:none; }")
-        rl = QVBoxLayout(row)
-        rl.setContentsMargins(0, 1, 0, 1)
-        rl.setSpacing(1)
-
-        top = QHBoxLayout()
-        top.setContentsMargins(0, 0, 0, 0)
-        top.setSpacing(5)
-
-        ic = QLabel()
-        try:
-            ic.setPixmap(icone_tema(mdi_nome).pixmap(13, 13))
-        except Exception:
-            ic.setText("\u00b7")
-            ic.setStyleSheet(f"color:{_OVER0}55; font-size:9px; background:transparent;")
-        ic.setFixedSize(15, 15)
-        ic.setStyleSheet("background:transparent;")
-        top.addWidget(ic)
-
-        lbl_tx = QLabel(label)
-        lbl_tx.setStyleSheet(
-            f"color:{_OVER0}88; font-size:{_f_meta()}px; background:transparent;"
-        )
-        top.addWidget(lbl_tx, 1)
-
-        lbl_st = QLabel("\u2713" if finalizado else "\u25cb")
-        lbl_st.setFixedWidth(14)
-        lbl_st.setStyleSheet(
-            f"color:{(_GREEN if finalizado else _BLUE)};"
-            f" font-size:{_f_meta()}px; background:transparent;"
-        )
-        top.addWidget(lbl_st)
-        rl.addLayout(top)
-
-        det_sub = QVBoxLayout()
-        det_sub.setContentsMargins(20, 0, 0, 0)
-        det_sub.setSpacing(0)
-        rl.addLayout(det_sub)
-
-        try:
-            self._det_lay.addWidget(row)
-        except RuntimeError:
-            pass
-        return lbl_st, det_sub
-
-    def _tick_spin(self):
-        if self._finalizado:
-            self._timer.stop()
-            return
-        self._sp_on = not self._sp_on
-        try:
-            cor = _BLUE if self._sp_on else _SURF1
-            self._lbl_spin.setStyleSheet(
-                f"color:{cor}; font-size:8px; background:transparent;"
+        for grupo in self._grupos:
+            grupo["finalizado"] = all(
+                operacao["handle"] is None
+                or operacao["handle"]._concluido
+                for operacao in grupo["operacoes"]
             )
-        except RuntimeError:
-            self._timer.stop()
+            self._atualizar_grupo(grupo)
+            if grupo["erro"]:
+                grupo["no"].definir_aberto(True)
+            elif grupo["finalizado"]:
+                grupo["no"].definir_aberto(False)
 
-    def _toggle_exp(self):
-        self._expandido = not self._expandido
-        has_content = self._det_lay.count() > 0
+        self._linha_raiz.set_estado("erro" if self._erro else "ok")
+        if self._erro:
+            self._arvore.definir_aberto(True)
+        else:
+            self._timer_colapso.start()
+
+    def _colapsar_sucesso(self) -> None:
         try:
-            self._painel.setVisible(self._expandido and has_content)
-            self._btn_exp.setText("\u2227" if self._expandido else "\u2228")
+            self._arvore.definir_aberto(False)
         except RuntimeError:
             pass
+
+    def _novo_grupo(self, categoria: str, cmd: str) -> dict:
+        no = self._novo_filho(self._arvore)
+        grupo = {
+            "categoria": categoria,
+            "no": no,
+            "linha": _LinhaAtividade(
+                _PillFerramenta._MDI.get(cmd, "mdi.robot-outline"),
+                "Trabalhando...",
+            ),
+            "operacoes": [],
+            "handles": [],
+            "erro": False,
+            "finalizado": False,
+        }
+        no.adicionar_conteudo(grupo["linha"])
+        self._grupos.append(grupo)
+        return grupo
+
+    @staticmethod
+    def _novo_filho(pai: NoArvore) -> NoArvore:
+        return pai.novo_filho(
+            eh_ultimo=True,
+            atualizar_irmaos=True,
+        )
+
+    def _adicionar_detalhe(self, no: NoArvore, texto: str) -> None:
+        conteudo = _texto_detalhe(texto)
+        if not conteudo:
+            return
+        filho = self._novo_filho(no)
+        lbl = QLabel(conteudo)
+        lbl.setTextFormat(Qt.PlainText)
+        lbl.setWordWrap(True)
+        lbl.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        lbl.setStyleSheet(
+            f"color:{_OVER0}88; font-size:{_f_meta()}px;"
+            " font-family:monospace; background:transparent;"
+        )
+        filho.adicionar_conteudo(lbl)
+
+    def _texto_grupo(self, grupo: dict) -> str:
+        operacoes = []
+        for operacao in grupo["operacoes"]:
+            item = {
+                "cmd": operacao["cmd"],
+                "arg": operacao["arg"],
+            }
+            handle = operacao["handle"]
+            if handle is not None:
+                item["arquivos"] = handle.arquivos_encontrados()
+            operacoes.append(item)
+        return _resumo_grupo(
+            grupo["categoria"],
+            operacoes,
+            sum(h._adicionadas for h in grupo["handles"]),
+            sum(h._removidas for h in grupo["handles"]),
+            _GREEN,
+            _RED,
+        )
+
+    def _atualizar_grupo(self, grupo: dict) -> None:
+        quantidade = len(grupo["operacoes"])
+        for operacao in grupo["operacoes"]:
+            handle = operacao["handle"]
+            if handle is not None:
+                handle._linha.set_texto(
+                    _rotulo_operacao(
+                        operacao["cmd"],
+                        operacao["arg"],
+                        quantidade,
+                    )
+                )
+        grupo["linha"].set_texto(
+            self._texto_grupo(grupo), rich=True
+        )
+        if grupo["erro"]:
+            grupo["linha"].set_estado("erro")
+        elif grupo["finalizado"]:
+            grupo["linha"].set_estado("ok")
+
+    def _concluir_atividade(self, handle: _FerramHandle, ok: bool) -> None:
+        if not ok:
+            handle._grupo["erro"] = True
+            self._erro = True
+            if handle._no_detalhe is not None:
+                handle._no_detalhe.definir_aberto(True)
+            handle._no.definir_aberto(True)
+            handle._grupo["no"].definir_aberto(True)
+            self._arvore.definir_aberto(True)
+        if all(
+            operacao["handle"] is None
+            or operacao["handle"]._concluido
+            for operacao in handle._grupo["operacoes"]
+        ):
+            handle._grupo["finalizado"] = True
+        self._atualizar_grupo(handle._grupo)
+        self._rolar_mais_tarde()
+
+    def _fechar_grupo_atual(self) -> None:
+        if self._grupo_atual is None:
+            return
+        grupo = self._grupo_atual
+        grupo["finalizado"] = all(
+            operacao["handle"] is None
+            or operacao["handle"]._concluido
+            for operacao in grupo["operacoes"]
+        )
+        self._atualizar_grupo(grupo)
+        if grupo["erro"]:
+            grupo["no"].definir_aberto(True)
+        elif grupo["finalizado"]:
+            grupo["no"].definir_aberto(False)
+        self._grupo_atual = None
+
+    def _rolar_mais_tarde(self) -> None:
+        parent = self.parent()
+        while parent is not None and not isinstance(parent, _Scroll):
+            parent = parent.parent()
+        if parent is not None:
+            parent._fim()
+
+    def _expandir(self) -> None:
+        self._arvore.definir_aberto(True)
 
 
 class _BlocoCode(QFrame):
@@ -1014,8 +1045,8 @@ class _BlocoCode(QFrame):
     def _build(self, lang):
         self.setStyleSheet(f"""
             QFrame {{
-                background:#11111b; border-radius:5px;
-                border:1px solid {TODAS_BORDAS}; margin:3px 0;
+                background:{_ia_cor('fundo_codigo', _BG)}; border-radius:4px;
+                border:none; margin:3px 0;
             }}
         """)
         lay = QVBoxLayout(self)
@@ -1025,7 +1056,9 @@ class _BlocoCode(QFrame):
         # Header compacto
         hdr = QFrame()
         hdr.setFixedHeight(22)
-        hdr.setStyleSheet(f"background:{_SURF0}; border-radius:5px 5px 0 0; border:1px solid {TODAS_BORDAS};")
+        hdr.setStyleSheet(
+            f"background:{_CALHA}; border-radius:4px 4px 0 0; border:none;"
+        )
         hl = QHBoxLayout(hdr)
         hl.setContentsMargins(8, 0, 6, 0)
         hl.setSpacing(4)
@@ -1036,12 +1069,12 @@ class _BlocoCode(QFrame):
         for cor in [_RED, _GOLD, _GREEN]:
             d = QLabel()
             d.setFixedSize(6, 6)
-            d.setStyleSheet(f"background:{cor}; border-radius:3px; border:1px solid {TODAS_BORDAS};")
+            d.setStyleSheet(f"background:{cor}; border-radius:3px; border:none;")
             dot_row.addWidget(d)
         hl.addLayout(dot_row)
 
         lbl = QLabel(lang or "código")
-        lbl.setStyleSheet(f"color:{_OVER0}; font-size:{_f_meta()}px; background:transparent; border:1px solid {TODAS_BORDAS};")
+        lbl.setStyleSheet(f"color:{_OVER0}; font-size:{_f_meta()}px; background:transparent; border:none;")
         hl.addWidget(lbl)
         hl.addStretch()
 
@@ -1051,7 +1084,7 @@ class _BlocoCode(QFrame):
         self.btn.setStyleSheet(f"""
             QPushButton {{
                 background:transparent; color:{_OVER0};
-                border:1px solid {TODAS_BORDAS}; font-size:{_f_meta()}px; padding:0 4px;
+                border:none; font-size:{_f_meta()}px; padding:0 4px;
             }}
             QPushButton:hover {{ color:{_BLUE}; }}
         """)
@@ -1067,7 +1100,7 @@ class _BlocoCode(QFrame):
         te.setPlainText(self.code)
         te.setStyleSheet(f"""
             QTextEdit {{
-                background:transparent; border:1px solid {TODAS_BORDAS};
+                background:transparent; border:none;
                 color:{_TEXT};
                 font-family:"{IA_FONTE_MONO}","{IA_FONTE_MONO_FALLBACK}",monospace;
                 font-size:{_f_codigo()}px; padding:6px 10px;
@@ -1089,7 +1122,7 @@ class _BlocoCode(QFrame):
         self.btn.setStyleSheet(f"""
             QPushButton {{
                 background:transparent; color:{_GREEN};
-                border:1px solid {TODAS_BORDAS}; font-size:{_f_meta()}px; padding:0 4px;
+                border:none; font-size:{_f_meta()}px; padding:0 4px;
             }}
         """)
         QTimer.singleShot(1800, self._reset_btn)
@@ -1099,7 +1132,7 @@ class _BlocoCode(QFrame):
         self.btn.setStyleSheet(f"""
             QPushButton {{
                 background:transparent; color:{_OVER0};
-                border:1px solid {TODAS_BORDAS}; font-size:{_f_meta()}px; padding:0 4px;
+                border:none; font-size:{_f_meta()}px; padding:0 4px;
             }}
             QPushButton:hover {{ color:{_BLUE}; }}
         """)
@@ -1158,7 +1191,7 @@ class _Bolha(QWidget): # 💡 nome_ia_opc = Literal["IA"] ← defina os valores 
                 texto_show = self.texto
                 cor_txt = _OVER0
             pill.setStyleSheet(
-                f"background:{cor_bg}; border-radius:12px; border:1px solid {TODAS_BORDAS};")
+                f"background:{cor_bg}; border-radius:12px; border:none;")
             pl = QHBoxLayout(pill)
             pl.setContentsMargins(10, 5, 10, 5)
             lbl = QLabel(texto_show)
@@ -1186,9 +1219,8 @@ class _Bolha(QWidget): # 💡 nome_ia_opc = Literal["IA"] ← defina os valores 
     def _user(self, b):
         b.setStyleSheet(f"""
             QFrame {{
-                background:{_SURF0}; border-radius:10px;
-                border-bottom-right-radius:2px;
-                border:1px solid {TODAS_BORDAS};
+                background:{_SURF0}; border-radius:4px;
+                border:none;
             }}
         """)
         lay = QVBoxLayout(b)
@@ -1219,12 +1251,11 @@ class _Bolha(QWidget): # 💡 nome_ia_opc = Literal["IA"] ← defina os valores 
         lay.addLayout(cp_row)
 
     def _ia(self, b):
-        # Ghost style: sem fundo, só acento esquerdo fino (direção A+B)
+        # Sem linha de acento: o abrir/fechar é feito pela seta da FileTree
         b.setStyleSheet(f"""
             QFrame {{
                 background: transparent;
                 border: none;
-                border-left: 1px solid {_BLUE}44;
                 margin: 0px 8px 0px 4px;
             }}
         """)
@@ -1235,7 +1266,9 @@ class _Bolha(QWidget): # 💡 nome_ia_opc = Literal["IA"] ← defina os valores 
         # ── Cabeçalho: título (só visível quando colapsado) + botões ────────
         # Quando aberto: o conteúdo já tem seu próprio heading — título some.
         # Quando fechado: título aparece como resumo do que foi feito.
-        hdr_row = QHBoxLayout()
+        cabecalho = QWidget()
+        cabecalho.setStyleSheet("background:transparent;")
+        hdr_row = QHBoxLayout(cabecalho)
         hdr_row.setContentsMargins(0, 0, 0, 2)
         hdr_row.setSpacing(6)
 
@@ -1253,24 +1286,6 @@ class _Bolha(QWidget): # 💡 nome_ia_opc = Literal["IA"] ← defina os valores 
             hdr_row.addWidget(_lbl_titulo, 1)
         else:
             hdr_row.addStretch(1)
-
-        # Botão minimizar — quase invisível, aparece no hover
-        _minimizado = [False]
-        btn_min = QToolButton()
-        try:
-            btn_min.setIcon(icone_tema("mdi.chevron-up"))
-            btn_min.setIconSize(QSize(11, 11))
-        except Exception:
-            btn_min.setText("▲")
-        btn_min.setFixedSize(18, 14)
-        btn_min.setFocusPolicy(Qt.NoFocus)
-        btn_min.setToolTip("Minimizar resposta")
-        btn_min.setCursor(Qt.PointingHandCursor)
-        btn_min.setStyleSheet(
-            f"QToolButton {{ background:transparent; border:none; color:{_OVER0}22; }}"
-            f"QToolButton:hover {{ color:{_OVER0}; }}"
-        )
-        hdr_row.addWidget(btn_min)
 
         # Botão copiar — quase invisível, aparece no hover
         btn_cp = QToolButton()
@@ -1290,7 +1305,11 @@ class _Bolha(QWidget): # 💡 nome_ia_opc = Literal["IA"] ← defina os valores 
         _texto_copia = self.texto
         btn_cp.clicked.connect(lambda: QApplication.clipboard().setText(_texto_copia))
         hdr_row.addWidget(btn_cp)
-        lay.addLayout(hdr_row)
+
+        arvore_resposta = NoArvore(0, eh_ultimo=True, parent=b)
+        arvore_resposta.guia.setToolTip("Minimizar ou expandir resposta")
+        arvore_resposta.adicionar_conteudo(cabecalho)
+        lay.addWidget(arvore_resposta)
 
         # ── Área de conteúdo (colapsável) ────────────────────────────────────
         _area = QWidget()
@@ -1301,23 +1320,11 @@ class _Bolha(QWidget): # 💡 nome_ia_opc = Literal["IA"] ← defina os valores 
         _area_lay.setContentsMargins(0, 0, 0, 0)
         _area_lay.setSpacing(3)
         self._conteudo(_area_lay, self.texto, is_ia=True)
-        lay.addWidget(_area)
+        corpo_resposta = arvore_resposta.novo_filho(eh_ultimo=True)
+        corpo_resposta.adicionar_conteudo(_area)
+        arvore_resposta.definir_aberto(True, animar=False)
 
-        def _toggle_min():
-            _minimizado[0] = not _minimizado[0]
-            _area.setVisible(not _minimizado[0])
-            try:
-                if _minimizado[0]:
-                    btn_min.setIcon(icone_tema("mdi.chevron-down"))
-                    btn_min.setToolTip("Expandir resposta")
-                else:
-                    btn_min.setIcon(icone_tema("mdi.chevron-up"))
-                    btn_min.setToolTip("Minimizar resposta")
-            except Exception:
-                btn_min.setText("▼" if _minimizado[0] else "▲")
-            # setVisible() sozinho pode deixar o QFrame pai com a altura do
-            # estado recolhido. Reativa toda a cadeia de layouts antes de
-            # devolver o controle ao usuário.
+        def _ajustar_geometria(_aberto: bool):
             _area.updateGeometry()
             lay.invalidate()
             lay.activate()
@@ -1329,7 +1336,12 @@ class _Bolha(QWidget): # 💡 nome_ia_opc = Literal["IA"] ← defina os valores 
                 _parent.updateGeometry()
                 _parent.adjustSize()
 
-        btn_min.clicked.connect(_toggle_min)
+        arvore_resposta.aberto_alterado.connect(_ajustar_geometria)
+        arvore_resposta.aberto_alterado.connect(
+            lambda aberto: arvore_resposta.guia.setToolTip(
+                "Minimizar resposta" if aberto else "Expandir resposta"
+            )
+        )
 
     def _conteudo(self, lay, texto, is_ia=False):
         """Renderiza o texto da resposta.
@@ -1401,9 +1413,10 @@ class _BolhaSistema(QWidget):
                    "hen-editar:", "hen-patch:", "hen-exec", "hen-git:",
                    "hen-pip:", "hen-del:", "hen-deletar:")
 
-    def __init__(self, texto: str, parent=None):
+    def __init__(self, texto: str, parent=None, *, erro: bool = False):
         super().__init__(parent)
         self._texto   = texto
+        self._erro    = erro
         self._aberto  = not self._deve_colapsar(texto)
         self._tem_mais = len(texto.split("\n")) > 1 or len(texto) > 72
         _diag(
@@ -1439,8 +1452,17 @@ class _BolhaSistema(QWidget):
     def _build(self):
         # Linha plana sem card — ponto colorido + texto resumo + seta colapsável
         _diag("_BolhaSistema._build", "fronteira 01 — antes de QVBoxLayout")
+        if self._erro:
+            fundo_erro = QColor(_RED).darker(450).name()
+            self.setStyleSheet(
+                f"background:{fundo_erro}; border:1px solid {_RED}; "
+                "border-radius:6px;"
+            )
         main = QVBoxLayout(self)
-        main.setContentsMargins(20, 1, 20, 1)
+        if self._erro:
+            main.setContentsMargins(10, 6, 10, 6)
+        else:
+            main.setContentsMargins(20, 1, 20, 1)
         main.setSpacing(0)
 
         cor_ac = self._cor_acento()
@@ -1461,18 +1483,19 @@ class _BolhaSistema(QWidget):
 
         resumo = self._texto.split("\n")[0].strip()[:80]
         lbl_hdr = QLabel(resumo)
+        if self._erro:
+            lbl_hdr.setTextFormat(Qt.TextFormat.PlainText)
         lbl_hdr.setStyleSheet(
-            f"color:{_OVER0}; font-size:{_f_meta()}px; background:transparent;"
+            f"color:{'#ffffff' if self._erro else _OVER0}; "
+            f"font-size:{_f_meta()}px; background:transparent;"
         )
         rl.addWidget(lbl_hdr, 1)
         _diag("_BolhaSistema._build", "fronteira 03 — cabeçalho criado")
 
         if self._tem_mais:
-            self._btn_exp = QLabel("▾" if self._aberto else "▸")
-            self._btn_exp.setStyleSheet(
-                f"color:{_OVER0}55; font-size:9px; background:transparent;"
-            )
-            rl.addWidget(self._btn_exp)
+            self._btn_exp = SetaArvore(aberta=self._aberto, parent=row)
+            self._btn_exp.clicada.connect(self._toggle)
+            rl.insertWidget(0, self._btn_exp)
             row.setCursor(Qt.PointingHandCursor)
             row.mousePressEvent = lambda _e: self._toggle()
 
@@ -1482,8 +1505,11 @@ class _BolhaSistema(QWidget):
         if self._tem_mais:
             resto = "\n".join(self._texto.split("\n")[1:]).strip()
             self._corpo = QLabel(resto)
+            if self._erro:
+                self._corpo.setTextFormat(Qt.TextFormat.PlainText)
             self._corpo.setStyleSheet(
-                f"color:{_OVER0}; font-size:{_f_meta()}px; background:transparent;"
+                f"color:{'#f5dada' if self._erro else _OVER0}; "
+                f"font-size:{_f_meta()}px; background:transparent;"
             )
             self._corpo.setWordWrap(True)
             self._corpo.setTextInteractionFlags(Qt.TextSelectableByMouse)
@@ -1498,7 +1524,7 @@ class _BolhaSistema(QWidget):
     def _toggle(self):
         self._aberto = not self._aberto
         self._corpo.setVisible(self._aberto)
-        self._btn_exp.setText("\u25be" if self._aberto else "\u25b8")
+        self._btn_exp.set_aberta(self._aberto)
 
 # ── Streaming ─────────────────────────────────────────────────────────────────
 
@@ -1521,7 +1547,6 @@ class _BolhaStream(QFrame):
             QFrame {{
                 background: transparent;
                 border: none;
-                border-left: 1px solid {_BLUE}44;
                 margin: 0px 8px 0px 4px;
             }}
         """)
@@ -1595,6 +1620,10 @@ class _BolhaAgente(QWidget):
         bl.setContentsMargins(6, 0, 4, 0)
         bl.setSpacing(4)
 
+        self._btn_toggle = SetaArvore(aberta=False, parent=self._barra)
+        self._btn_toggle.clicada.connect(self._toggle)
+        bl.addWidget(self._btn_toggle)
+
         lbl_gem = QLabel("◆")
         lbl_gem.setStyleSheet(
             f"color:{IA_COR_MAUVE}b3; font-size:7px; background:transparent;"
@@ -1621,30 +1650,11 @@ class _BolhaAgente(QWidget):
         bl.addWidget(lbl_verbo)
         bl.addStretch()
 
-        self._btn_toggle = QPushButton("▸")
-        self._btn_toggle.setFixedSize(16, 16)
-        self._btn_toggle.setCursor(Qt.PointingHandCursor)
-        self._btn_toggle.setStyleSheet(f"""
-            QPushButton {{
-                background:transparent; color:{_OVER0}55;
-                border:none; font-size:9px; padding:0;
-            }}
-            QPushButton:hover {{ color:{IA_COR_MAUVE}; }}
-        """)
-        self._btn_toggle.clicked.connect(self._toggle)
-        bl.addWidget(self._btn_toggle)
         lay.addWidget(self._barra)
 
         # ── Accordion (oculto por padrão) ─────────────────────────────────────
         self._painel = QFrame()
-        self._painel.setStyleSheet(f"""
-            QFrame {{
-                background:transparent;
-                border:none;
-                border-left:1px solid {IA_COR_MAUVE}30;
-                padding-left:6px;
-            }}
-        """)
+        self._painel.setStyleSheet("QFrame { background:transparent; border:none; padding-left:4px; }")
         self._painel.setVisible(False)
         pl = QVBoxLayout(self._painel)
         pl.setContentsMargins(6, 4, 0, 4)
@@ -1670,7 +1680,7 @@ class _BolhaAgente(QWidget):
     def _toggle(self):
         self._expandido = not self._expandido
         self._painel.setVisible(self._expandido)
-        self._btn_toggle.setText("▾" if self._expandido else "▸")
+        self._btn_toggle.set_aberta(self._expandido)
 
 # ── Bolha hen? (popup flutuante no canto inferior do chat) ───────────────────
 
@@ -1733,6 +1743,10 @@ class _BolhaHen(QWidget):
         bl.setContentsMargins(0, 0, 0, 0)
         bl.setSpacing(5)
 
+        self._btn_toggle = SetaArvore(aberta=False, parent=self._barra)
+        self._btn_toggle.clicada.connect(self._toggle)
+        bl.addWidget(self._btn_toggle)
+
         lbl_nome = QLabel("hen?")
         lbl_nome.installEventFilter(self)
         lbl_nome.setStyleSheet(
@@ -1756,20 +1770,6 @@ class _BolhaHen(QWidget):
         bl.addWidget(self._lbl_ver)
         bl.addStretch()
 
-        # Seta de expand/colapso
-        self._btn_toggle = QPushButton("▸")
-        self._btn_toggle.setFixedSize(16, 16)
-        self._btn_toggle.setCursor(Qt.PointingHandCursor)
-        self._btn_toggle.setStyleSheet(f"""
-            QPushButton {{
-                background:transparent; color:{_OVER0}55;
-                border:none; font-size:9px; padding:0;
-            }}
-            QPushButton:hover {{ color:{IA_COR_MAUVE}; }}
-        """)
-        self._btn_toggle.clicked.connect(self._toggle)
-        bl.addWidget(self._btn_toggle)
-
         btn_fechar = QPushButton("✕")
         btn_fechar.setCursor(Qt.PointingHandCursor)
         btn_fechar.setFixedSize(14, 14)
@@ -1787,14 +1787,7 @@ class _BolhaHen(QWidget):
 
         # ── Accordion (oculto por padrão) — sem card, acento esquerdo fino ──
         self._painel = QFrame()
-        self._painel.setStyleSheet(f"""
-            QFrame {{
-                background:transparent;
-                border:none;
-                border-left:1px solid {IA_COR_MAUVE}30;
-                padding-left:6px;
-            }}
-        """)
+        self._painel.setStyleSheet("QFrame { background:transparent; border:none; padding-left:4px; }")
         self._painel.setVisible(False)
         pl = QVBoxLayout(self._painel)
         pl.setContentsMargins(6, 4, 0, 4)
@@ -1842,11 +1835,11 @@ class _BolhaHen(QWidget):
                     }}
                     QCheckBox::indicator {{
                         width:8px; height:8px;
-                        border:1px solid {_OVER0}44; border-radius:1px;
-                        background:transparent;
+                        border:none; border-radius:1px;
+                        background:{_OVER0}44;
                     }}
                     QCheckBox::indicator:checked {{
-                        background:{IA_COR_MAUVE}; border-color:{IA_COR_MAUVE};
+                        background:{IA_COR_MAUVE}; border:none;
                     }}
                 """)
                 lbl_sug = QLabel(sug)
@@ -1891,7 +1884,7 @@ class _BolhaHen(QWidget):
     def _toggle(self):
         self._expandido = not self._expandido
         self._painel.setVisible(self._expandido)
-        self._btn_toggle.setText("▾" if self._expandido else "▸")
+        self._btn_toggle.set_aberta(self._expandido)
         self.updateGeometry()
 
     def _fechar(self):
@@ -1955,22 +1948,25 @@ class _BolhaPip(QFrame):
 # ── Scroll ────────────────────────────────────────────────────────────────────
 
 class _Scroll(QScrollArea):
+    abrir_arquivo_solicitado = Signal(str)
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWidgetResizable(True)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setStyleSheet(f"""
-            QScrollArea {{ background:{_BG}; border:1px solid {TODAS_BORDAS}; }}
-            QScrollBar:vertical {{ background:{_BG2}; width:3px; border:1px solid {TODAS_BORDAS}; }}
-            QScrollBar::handle:vertical {{ background:{_SURF1}; border-radius:1px; }}
+            QScrollArea {{ background:transparent; border:none; }}
+            QScrollBar:vertical {{ background:transparent; width:6px; }}
+            QScrollBar::handle:vertical {{ background:{_SEL}; border-radius:3px; min-height:20px; }}
             QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height:0; }}
         """)
         self._cont = QWidget()
-        self._cont.setStyleSheet(f"background:{_BG};")
+        self._cont.setStyleSheet("background:transparent;")
         self._lay = QVBoxLayout(self._cont)
         self._lay.setContentsMargins(0, 8, 0, 8)
         self._lay.setSpacing(2)
-        self._lay.addStretch()
+        # Keep viewport slack at the end instead of stretching message items.
+        self._lay.addStretch(1)
         self.setWidget(self._cont)
         self._stream:     _BolhaStream | None = None
         self._status_bar: _BarraStatus | None = None
@@ -1978,6 +1974,14 @@ class _Scroll(QScrollArea):
         # crie três QTimers. Em respostas longas isso chegava a centenas de
         # timers ativos e deixava o loop da GUI sob pressão.
         self._fim_pendente = False
+
+    def _inserir_widget(self, widget: QWidget, indice: int | None = None) -> None:
+        if indice is None:
+            indice = self._lay.count() - 1
+        # Align top so each item keeps its content-based height.
+        self._lay.insertWidget(
+            indice, widget, 0, Qt.AlignmentFlag.AlignTop,
+        )
 
     def add(self, role, texto):
         inicio = time.perf_counter()
@@ -1988,6 +1992,8 @@ class _Scroll(QScrollArea):
         )
         if role == "pip":
             b = _BolhaPip(texto)
+        elif role == "erro":
+            b = _BolhaSistema(texto, erro=True)
         elif role == "sistema":
             b = _BolhaSistema(texto)
         else:
@@ -1996,7 +2002,7 @@ class _Scroll(QScrollArea):
             "_Scroll.add",
             f"fronteira 01 — widget criado | tipo={type(b).__name__}",
         )
-        self._lay.insertWidget(self._lay.count() - 1, b)
+        self._inserir_widget(b)
         _diag("_Scroll.add", "fronteira 02 — widget inserido no layout")
         self._fim()
         _diag(
@@ -2007,28 +2013,48 @@ class _Scroll(QScrollArea):
         return b
 
     def iniciar_ferramenta(self, cmd: str, arg: str):
-        """Roteia para _BarraStatus ativa ou cria _PillFerramenta standalone."""
+        """Adiciona a ação ao registro ativo ou cria um registro standalone."""
         if self._status_bar is not None:
             try:
                 return self._status_bar.adicionar_ferramenta(cmd, arg)
             except RuntimeError:
                 self._status_bar = None
         p = _PillFerramenta(cmd, arg)
-        self._lay.insertWidget(self._lay.count() - 1, p)
+        p.abrir_arquivo_solicitado.connect(
+            self.abrir_arquivo_solicitado
+        )
+        self._inserir_widget(p)
         self._fim()
         return p
 
     def start_stream(self, nome_ia: str = "IA"):
-        # Barra de status (linha1 + linha2 + painel) fica acima do texto
+        # Registro de atividades fica acima do texto de streaming.
         sb = _BarraStatus(nome_ia)
+        sb.abrir_arquivo_solicitado.connect(
+            self.abrir_arquivo_solicitado
+        )
         self._status_bar = sb
-        self._lay.insertWidget(self._lay.count() - 1, sb)
+        self._inserir_widget(sb)
         # Area de texto de streaming abaixo da barra
         bs = _BolhaStream(nome_ia)
         self._stream = bs
-        self._lay.insertWidget(self._lay.count() - 1, bs)
+        self._inserir_widget(bs)
         self._fim()
         return bs
+
+    def descartar_stream(self):
+        """Remove o stream aberto sem criar bolha — nenhum token chegou."""
+        if not self._stream:
+            return
+        if self._status_bar is not None:
+            try:
+                self._status_bar.finalizar()
+            except RuntimeError:
+                self._status_bar = None
+        self._lay.removeWidget(self._stream)
+        self._stream.deleteLater()
+        self._stream = None
+        self._fim()
 
     def end_stream(self):
         if not self._stream:
@@ -2046,13 +2072,17 @@ class _Scroll(QScrollArea):
         self._stream.deleteLater()
         self._stream = None
         b = _Bolha("assistant", texto, nome_ia)
-        self._lay.insertWidget(idx, b)
+        if idx >= 0:
+            self._inserir_widget(b, idx)
+        else:
+            log.erro("ias.py", "end_stream", "widget de streaming não encontrado no layout")
+            self._inserir_widget(b)
         self._fim()
 
     def add_hen(self, analise: str) -> "_BolhaHen":
         """Adiciona widget hen? colapsavel apos o ultimo item do chat."""
         bh = _BolhaHen(analise)
-        self._lay.insertWidget(self._lay.count() - 1, bh)
+        self._inserir_widget(bh)
         self._fim()
         return bh
 
@@ -2074,8 +2104,20 @@ class _Scroll(QScrollArea):
         row.setContentsMargins(8, 1, 8, 1)
         row.addStretch(1)
         row.addWidget(ba)
-        self._lay.insertWidget(self._lay.count() - 1, container)
+        self._inserir_widget(container)
         self._fim()
+
+    def finalizar_atividades(self) -> None:
+        if self._status_bar is not None:
+            try:
+                self._status_bar.finalizar()
+            except RuntimeError:
+                self._status_bar = None
+
+    def adicionar_widget(self, widget: QWidget) -> QWidget:
+        self._inserir_widget(widget)
+        self._fim()
+        return widget
 
     def limpar(self):
         _diag("_Scroll.limpar", f"entrada | itens={self._lay.count()}")
@@ -2129,6 +2171,12 @@ class _Chip(QFrame):
         self._fixavel = fixavel
         self._label = QLabel(nome)
         self._botao = QToolButton()
+        self._separador = QFrame(self)
+        self._separador.setObjectName("context_separator")
+        self._separador.setFixedSize(1, 14)
+        self._separador.setAttribute(
+            Qt.WidgetAttribute.WA_TransparentForMouseEvents
+        )
         self._aplicar_tema()
         self.setFixedHeight(24)
         lay = QHBoxLayout(self)
@@ -2148,12 +2196,21 @@ class _Chip(QFrame):
             )
         )
         lay.addWidget(self._botao)
+        lay.addWidget(self._separador)
 
     def _aplicar_tema(self):
+        fundo = "transparent" if self._fixavel else _SURF0
+        borda = "none" if self._fixavel else f"1px solid {TODAS_BORDAS}"
+        raio = "0" if self._fixavel else "4px"
         self.setStyleSheet(f"""
             QFrame {{
-                background:{_SURF0}; border-radius:8px;
-                border:1px solid {TODAS_BORDAS};
+                background:{fundo};
+                border:{borda};
+                border-radius:{raio};
+            }}
+            QFrame#context_separator {{
+                background:{TODAS_BORDAS};
+                border:none;
             }}
         """)
         self._label.setStyleSheet(
@@ -2311,6 +2368,7 @@ class PainelChat(QFrame):
     parar_ia                 = Signal()      # stop: interrompe o IAWorker ativo
     pip_install_solicitado   = Signal(str)  # nome do pacote a instalar
     hen_solicitado          = Signal()      # revisão manual da última resposta
+    abrir_arquivo_solicitado = Signal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -2328,9 +2386,13 @@ class PainelChat(QFrame):
         self._chip_sugerido: _Chip | None = None
         self._sequencia_contexto = 0
         self._stream: _BolhaStream | None = None
+        self._texto_stream_anterior    = ""
         self._arqs: dict[str, str]      = {}
         self.setAcceptDrops(True)
         self._build()
+        self._scroll.abrir_arquivo_solicitado.connect(
+            self.abrir_arquivo_solicitado
+        )
 
     # ⚠️  função grande (101 linhas)
     def _build(self):
@@ -2348,7 +2410,7 @@ class PainelChat(QFrame):
         lay.addWidget(self._scroll, 1)
 
         self._ctx_frame = QFrame()
-        self._ctx_frame.setStyleSheet(f"background:{_BG2}; border:1px solid {TODAS_BORDAS};")
+        self._ctx_frame.setStyleSheet(f"background:{_BG2}; border:none;")
         _ctx_outer_lay = QVBoxLayout(self._ctx_frame)
         _ctx_outer_lay.setContentsMargins(0, 0, 0, 0)
         _ctx_outer_lay.setSpacing(0)
@@ -2383,7 +2445,7 @@ class PainelChat(QFrame):
             "QFrame#input_row {"
             f"  background:{_inp_bg};"
             f"  border:1px solid {TODAS_BORDAS};"
-            "  border-radius:8px;"
+            "  border-radius:6px;"
             "}"
         )
         rv = QVBoxLayout(row)
@@ -2566,7 +2628,7 @@ class PainelChat(QFrame):
         return f"""
 
             QToolButton {{
-                background:#5a1a1a; border:1px solid {_RED};
+                background:#5a1a1a; border:none;
                 border-radius:6px; font-size:13px; color:{_RED};
             }}
         """
@@ -2606,32 +2668,32 @@ class PainelChat(QFrame):
         return f"""
 
             QToolButton {{
-                background:transparent; border:1px solid {TODAS_BORDAS};
-                border-radius:6px; font-size:13px; color:{_TEXT};
+                background:transparent; border:none;
+                border-radius:3px; font-size:13px; color:{_TEXT};
             }}
-            QToolButton:hover {{ background:{_SURF0}; }}
+            QToolButton:hover {{ background:{_HOVER}; }}
         """
 
     def _stop_style(self):
         return f"""
 
             QPushButton {{
-                background:#5a1a1a; color:{_RED};
-                border:1px solid {_RED}; border-radius:6px;
+                background:{_RED}; color:#ffffff;
+                border:none; border-radius:3px;
                 font-size:11px; font-weight:bold;
             }}
-            QPushButton:hover {{ background:#7a2020; }}
+            QPushButton:hover {{ background:{_RED}; color:#ffffff; }}
         """
 
     def _btn_perguntas_style(self):
         return (
 
             f"QToolButton {{"
-            f"  background:{_SURF0}; color:{_OVER0};"
-            f"  border:1px solid {TODAS_BORDAS}; border-radius:6px;"
+            f"  background:transparent; color:{_OVER0};"
+            f"  border:none; border-radius:3px;"
             f"  font-size:11px; padding:0 6px;"
             f"}}"
-            f"QToolButton:hover {{ border-color:{_BLUE}; color:{_TEXT}; }}"
+            f"QToolButton:hover {{ background:{_HOVER}; color:{_TEXT}; }}"
         )
 
     def _menu_perguntas_style(self):
@@ -2639,11 +2701,11 @@ class PainelChat(QFrame):
 
             f"QMenu {{"
             f"  background:{_BG2}; color:{_TEXT};"
-            f"  border:1px solid {TODAS_BORDAS}; border-radius:6px;"
+            f"  border:none; border-radius:4px;"
             f"  font-size:12px; padding:4px 0;"
             f"}}"
             f"QMenu::item {{ padding:5px 18px; }}"
-            f"QMenu::item:selected {{ background:{_SURF0}; color:{_TEXT}; }}"
+            f"QMenu::item:selected {{ background:{_HOVER}; color:{_TEXT}; }}"
         )
 
     def _mostrar_menu_cat(self, menu, btn):
@@ -2837,7 +2899,6 @@ class PainelChat(QFrame):
         )
         self.le.clear()
         self._pendentes.clear()
-        self.mensagem_com_anexos.emit(texto, caminhos)
         self.mensagem_com_contextos.emit(texto, [], contextos)
         self._contextos_anexados.clear()
         for chave in tuple(self._ctx):
@@ -2911,6 +2972,9 @@ class PainelChat(QFrame):
         """Abre pill HEN-* em estado rodando. Chame pill.concluir(ok, resumo) ao terminar."""
         return self._scroll.iniciar_ferramenta(cmd, arg)
 
+    def finalizar_atividades(self) -> None:
+        self._scroll.finalizar_atividades()
+
     # 💡 nome_ia_opc = Literal["IA"] ← defina os valores válidos
     def append_mensagem(self, role: str, texto: str, nome_ia: str = "IA"):
         if role == "assistant" and not texto:
@@ -2919,6 +2983,30 @@ class PainelChat(QFrame):
             return
 
         self._scroll.add(role, texto)
+
+    def concluir_stream(self, texto_final: str) -> None:
+        """Fecha o streaming e garante que a resposta final ficou visível.
+
+        Sem streaming (provedor sem tokens), a bolha fica vazia e o texto
+        nunca aparecia. Aqui a bolha vazia é descartada e o texto final é
+        inserido como mensagem normal.
+        """
+        texto_final = str(texto_final or "")
+        if self._stream is not None:
+            try:
+                ja_mostrado = bool(self._stream.buffer().strip())
+            except RuntimeError:
+                ja_mostrado = False
+            if ja_mostrado:
+                self.set_digitando(False)
+                return
+            self._scroll.descartar_stream()
+            self._stream = None
+        if not texto_final.strip():
+            return
+        if texto_final.strip() == self._texto_stream_anterior.strip():
+            return
+        self._scroll.add("assistant", texto_final)
 
     @Slot(str)
     def append_chunk(self, delta: str):
@@ -2949,6 +3037,10 @@ class PainelChat(QFrame):
     @Slot(bool)
     def set_digitando(self, ativo: bool):
         if not ativo and self._stream:
+            try:
+                self._texto_stream_anterior = self._stream.buffer()
+            except RuntimeError:
+                self._texto_stream_anterior = ""
             self._scroll.end_stream()
             self._stream = None
         self._respondendo = bool(ativo)
@@ -3059,17 +3151,35 @@ class PainelChat(QFrame):
         row.addStretch(1)
         row.addWidget(bh)   # sem stretch factor — largura controlada por setMaximumWidth
 
-        self._scroll._lay.insertWidget(self._scroll._lay.count() - 1, container)
-        self._scroll._fim()
+        self._scroll.adicionar_widget(container)
 
     @Slot(str, str, str)
     def adicionar_agente(self, nome: str, verbo: str, texto: str):
         """Roteia info de agente para _BarraStatus ativa ou pill standalone."""
         self._scroll.adicionar_agente_barra(nome, verbo, texto)
 
+    def paintEvent(self, event):
+        """Fundo em gradiente igual ao da Árvore de Arquivos."""
+        painter = QPainter(self)
+        dados = _tema_global().dados().get("painel_arquivos", {})
+        cor_ini = getattr(self, "_fundo_cor_ini", "") or dados.get("fundo", _BG)
+        cor_mei = getattr(self, "_fundo_cor_mei", "")
+        cor_fim = getattr(self, "_fundo_cor_fim", "")
+        if cor_fim:
+            grad = QLinearGradient(0, 0, 0, self.height())
+            grad.setColorAt(0.0, QColor(cor_ini))
+            if cor_mei:
+                grad.setColorAt(0.5, QColor(cor_mei))
+            grad.setColorAt(1.0, QColor(cor_fim))
+            painter.fillRect(self.rect(), QBrush(grad))
+        else:
+            painter.fillRect(self.rect(), QColor(cor_ini))
+        painter.end()
+
     # ⚠️  função grande (53 linhas)
     def atualizar_tema(self, tema: dict):
         global _BG, _BG2, _SURF0, _SURF1, _OVER0, _TEXT, _BLUE, _GREEN, _RED, _GOLD
+        global _HOVER, _SEL, _CALHA
         _c = _cores()
         _BG    = _c["BG"]
         _BG2   = _c["BG2"]
@@ -3081,33 +3191,35 @@ class PainelChat(QFrame):
         _GREEN = _c["GREEN"]
         _RED   = _c["RED"]
         _GOLD  = _c["GOLD"]
+        _HOVER = _c["HOVER"]
+        _SEL   = _c["SEL"]
+        _CALHA = _c["CALHA"]
 
         ia  = tema.get("painel_ia", {})
         _if = tema.get("interface", {})
-        fundo       = ia.get("fundo",             "#000000")
+        pa  = tema.get("painel_arquivos", {})
+        fundo       = pa.get("fundo", ia.get("fundo", "#000000"))
+        self._fundo_cor_ini = fundo
+        self._fundo_cor_mei = pa.get("fundo_grad_meio", "")
+        self._fundo_cor_fim = pa.get("fundo_grad_fim", "")
+        self.update()
         fundo_inp   = _if.get("inputs",       ia.get("fundo_input", "#111111"))  # interface.inputs tem prioridade
-        borda_foco  = ia.get("borda_input_foco",  "#4a90d9")
-        texto       = ia.get("texto",             "#e0e0e0")
-        texto_fraco = ia.get("texto_fraco",       "#888888")
-        borda       = ia.get("borda",             "#1a1a1a")
-        btn_fundo   = ia.get("botao_enviar_fundo","#4a90d9")
-        btn_hover   = ia.get("botao_enviar_hover","#5ba0e9")
-        btn_texto   = ia.get("botao_enviar_texto","#ffffff")
+        texto       = pa.get("texto", ia.get("texto", "#e0e0e0"))
+        selecionado = pa.get("item_selecionado", "#264f78")
 
         self._scroll.setStyleSheet(f"""
-            QScrollArea {{ background:{fundo}; border:1px solid {TODAS_BORDAS}; }}
-            QScrollBar:vertical {{ background:{fundo_inp}; width:3px; border:1px solid {TODAS_BORDAS}; }}
-            QScrollBar::handle:vertical {{ background:{borda}; border-radius:1px; }}
+            QScrollArea {{ background:transparent; border:none; }}
+            QScrollBar:vertical {{ background:transparent; width:6px; }}
+            QScrollBar::handle:vertical {{ background:{selecionado}; border-radius:3px; min-height:20px; }}
             QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height:0; }}
         """)
-        self._scroll._cont.setStyleSheet(f"background:{fundo};")
+        self._scroll._cont.setStyleSheet("background:transparent;")
 
         self.le.setStyleSheet(f"""
             QTextEdit {{
-                background:{fundo_inp}; border:1px solid {TODAS_BORDAS};
-                border-radius:8px; padding:5px 8px; color:{texto};
+                background:transparent; border:none;
+                padding:2px 4px; color:{texto}; font-size:{_f_input()}px;
             }}
-            QTextEdit:focus {{ border-color:{borda_foco}; }}
         """)
 
         self.btn_stop.setStyleSheet(self._stop_style())
@@ -3118,12 +3230,20 @@ class PainelChat(QFrame):
         for menu in self._cat_menus.values():
             menu.setStyleSheet(self._menu_perguntas_style())
 
-        # Frames internos — sem bordas separadoras visíveis
+        # Frames internos sem contorno visível.
         from PySide6.QtWidgets import QFrame as _QF
         input_row = self.findChild(_QF, "input_row")
         if input_row:
-            input_row.setStyleSheet(f"background:{_BG2}; border:1px solid {TODAS_BORDAS};")
-        self._ctx_frame.setStyleSheet(f"background:{_BG2}; border:1px solid {TODAS_BORDAS};")
+            input_row.setStyleSheet(
+                "QFrame#input_row {"
+                f"  background:{fundo_inp};"
+                f"  border:1px solid {TODAS_BORDAS};"
+                "  border-radius:6px;"
+                "}"
+            )
+        self._ctx_frame.setStyleSheet(
+            f"background:{fundo_inp}; border:none; border-radius:4px;"
+        )
         self.btn_anexar.setStyleSheet(self._icon_style())
         self.btn_hen.setStyleSheet(self._icon_style())
         self.btn_hen.setIcon(icone_tema("mdi.robot-outline"))

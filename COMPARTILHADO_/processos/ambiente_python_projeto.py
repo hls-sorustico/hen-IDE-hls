@@ -1,3 +1,4 @@
+# 📁 COMPARTILHADO_/processos/ambiente_python_projeto.py
 """Prepara processos Python para usarem exclusivamente a virtualenv do projeto."""
 from __future__ import annotations
 

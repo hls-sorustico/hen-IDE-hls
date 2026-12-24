@@ -1,9 +1,13 @@
-# 📁 CONFIGURA_/_STATUSCONFIGURA_.txt
+# 📁 CONFIGURA_/_STATUS_CONFIGURA_.txt
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 hen IDE — Módulo CONFIGURA_
 Última atualização: 2026-07-17 (Sessão 28: IMP-D — ATALHO_PROMPTS_NUCLEO + PromptNucleoExplorer)
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Estado atual: Ctrl+7 abre `sac.json`; a configuração antiga `nucleo.json`
+é mesclada de forma compatível. O leitor antigo foi substituído por
+`_MOTORES_/SAC/configuracao.py`.
 
 # STATUS DO MÓDULO
 
@@ -14,7 +18,7 @@ hen IDE — Módulo CONFIGURA_
   - __init__.py com constantes globais completas
     (cores, fontes, tamanhos, caminhos, paleta ANSI de 16 cores,
     +21 constantes adicionadas na Sessão 6)
-    ATALHO_NUCLEO = "Ctrl+7" adicionado na Sessão 10.
+    ATALHO_SAC = "Ctrl+7" abre as configurações globais do SAC.
     ATALHO_PROMPTS_NUCLEO = "Ctrl+0" adicionado na Sessão 28 (IMP-D).
     ARQUIVO_PROMPTS_NUCLEO = os.path.join(PASTA_APPDATA, "nucleo_prompts.json") (IMP-D).
 
@@ -25,7 +29,7 @@ hen IDE — Módulo CONFIGURA_
       Ctrl+4  ATALHO_EDITAR_ATALHOS   → Atalhos (atalhos.json)
       Ctrl+5  ATALHO_MOTORES_/editorCONFIG    → Configurações (configurar.json)
       Ctrl+6  ATALHO_AUTOCOMPLETE     → Autocomplete
-      Ctrl+7  ATALHO_NUCLEO           → Núcleo
+      Ctrl+7  ATALHO_SAC              → SAC
 
   - gerenciador_tema.py — singleton tema_global(), .cor() com
     chave pontilhada e fallback, hot-reload via QFileSystemWatcher;
@@ -39,7 +43,7 @@ hen IDE — Módulo CONFIGURA_
     com _aplicar_fonte_widget() (stylesheet pt, nunca px);
     Bug de font-size=0 em hot-reload eliminado.
 
-  - gerenciador_nucleo.py — leitor de nucleo.json para _NUCLEO_/
+  - ConfiguracaoSAC — carrega e mescla configurações do arquivo sac.json
 
   - gerenciador_perfil.py  [identificado em auditoria 2026-06-29]
     obter_perfil(chave, padrao), obter_nome_usuario() — acessa seção
@@ -90,8 +94,8 @@ hen IDE — Módulo CONFIGURA_
   - _MOTORES_.TERMINAIS/autocomplete_explorer.py
     AutocompleteExplorer (Ctrl+6): ambiente + snippets add/remove.
 
-  - _MOTORES_.TERMINAIS/nucleo_explorer.py
-    NucleoExplorer (Ctrl+7): 7 seções com controles por tipo.
+  - sac.json (Ctrl+7): configuração global do SAC, também editável na aba
+    SAC > Configurações.
 
   - _MOTORES_.TERMINAIS/prompt_nucleo_explorer.py  [NOVO — Sessão 28 / IMP-D]
     PromptNucleoExplorer (Ctrl+0): editor visual de nucleo_prompts.json.
@@ -114,7 +118,7 @@ hen IDE — Módulo CONFIGURA_
     Editar Atalhos     (Ctrl+4)
     Config do Editor   (Ctrl+5)
     Autocomplete       (Ctrl+6)
-    Núcleo             (Ctrl+7)  ← item novo adicionado
+    Configuração do SAC (Ctrl+7)
     ─────────────────────────────
     Criar Venv / Ativar Venv + Pip / Painel de Erros / Restaurar Padrões
 

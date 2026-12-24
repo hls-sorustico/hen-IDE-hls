@@ -4,154 +4,163 @@
 //  Use // em qualquer linha para comentar.
 //
 //  Formato: "tecla": "modulo::Acao"
-//  Exemplos de teclas: ctrl-s, alt-up, f5, ctrl-shift-n, ctrl-alt-f
 // ══════════════════════════════════════════════════════════════════════
 
 [
   {
     // ── Buscas ────────────────────────────────────────────────────────
-    // Atalhos da barra de busca universal (prefixos @, *, #, >, $, :).
     "contexto": "Buscas",
-    "descricao": "Atalhos da barra de busca universal",
+    "descricao": "Atalhos da barra de busca e do editor",
     "atalhos": {
-      "ctrl-b":       "busca::AbrirBarra",
       "ctrl-f":       "busca::BuscarNoArquivo",
       "ctrl-h":       "busca::AbrirSubstituicao",
       "ctrl-g":       "busca::IrParaLinha",
       "ctrl-l":       "busca::BuscarMarcacao",
-      "ctrl-j":       "busca::BuscarNoProjeto",
-      "ctrl-p":       "busca::AbrirArquivoPorNome",
+      "ctrl-@":       "busca::BuscarNoProjeto",
+      "ctrl-*":       "busca::AbrirArquivoPorNome",
       "ctrl-k":       "busca::AbrirCommandPalette"
     }
   },
 
   {
     // ── Global ────────────────────────────────────────────────────────
-    // Atalhos que funcionam em qualquer lugar da IDE.
+    // Atalhos de arquivos, projetos e comandos gerais.
     "contexto": "Global",
-    "descricao": "Atalhos que funcionam em qualquer lugar da IDE",
+    "descricao": "Atalhos de arquivos, projetos e comandos gerais",
     "atalhos": {
-      "ctrl-s":       "editor::SalvarArquivo",
-      "ctrl-n":       "editor::NovoArquivo",
-      "ctrl-o":       "editor::AbrirArquivo",
-      "ctrl-shift-n": "ide::NovoProjeto",
-      "ctrl-shift-o": "ide::AbrirProjeto",
-
-      "ctrl-z":       "editor::Desfazer",
-      "ctrl-y":       "editor::Refazer",
-      "ctrl-shift-z": "editor::RefazerAlternativo",
-      "ctrl-a":       "editor::SelecionarTudo",
-
-
       "f11":          "ide::TelaCheia",
-      "ctrl-shift-p":       "ide::AlternarPainelArquivos",
-      "ctrl-shift-i":     "ide::AlternarPainelIA",
-      "ctrl-shift-g":     "ide::AlternarPainelGit",
-      "ctrl-shift-t":    "terminal::AlternarVisibilidade",
-      "ctrl-shift-e":    "ide::AlternarEditor",
+      "ctrl-n": "editor::NovoArquivo",
+      "ctrl-o": "editor::AbrirArquivo",
+      "ctrl-alt-n": "filetree::NovoArquivo",
+      "ctrl-alt-a": "ide::AbrirProjeto",
+      // Painel de Erros: ainda iremos criar — atalho desativado por enquanto.
+      // "alt-6": "ide::AbrirPainelErros",
+      "ctrl-alt-=": "editor::AumentarFonte",
+      "ctrl-0": "editor::ResetarFonte",
 
-      "ctrl-alt-=":      "editor::AumentarFonte",
-      "ctrl-0":       "editor::ResetarFonte"
-
+      // ── IA ──────────────────────────────────────────────────────────
+      "ctrl-alt-i": "ia::FocarInput",
+      "ctrl-alt-m": "ia::GravarVoz"
     }
   },
 
   {
     // ── Editor ────────────────────────────────────────────────────────
-    // Atalhos ativos apenas quando o editor de código está em foco.
     "contexto": "Editor",
-    "descricao": "Atalhos ativos apenas quando o editor de código está em foco",
+    "descricao": "Atalhos do editor registrados pela IDE",
     "atalhos": {
-    // Execução e navegação de definição
-      "f5":               "editor::ExecutarCodigo",
-      "f12":              "editor::IrParaDefinicao",
-      "alt-left":         "editor::VoltarDefinicao",
+      "f1": "editor::ExecutarCodigo",
+      "ctrl-y": "editor::Refazer",
+      "ctrl-a": "editor::SelecionarTudo",
+      "ctrl-d": "editor::DuplicarLinha",
+      "ctrl-q": "editor::FecharAba",
+      "ctrl-space": "editor::CentralizarLinha",
+      "ctrl-shift-up": "editor::MoverLinhaParaCima",
+      "ctrl-shift-down": "editor::MoverLinhaParaBaixo",
 
-    // Movimentação de linhas
-      "alt-up":           "editor::MoverLinhaParaCima",
-      "alt-down":         "editor::MoverLinhaParaBaixo",
-      "ctrl-shift-up":    "editor::MoverLinhaParaCima",
-      "ctrl-shift-down":  "editor::MoverLinhaParaBaixo",
+      // ESPECIAIS  ****
+      "ctrl-alt-l": "editor::SelecionarTodasOcorrencias",
+      "ctrl-alt-p": "editor::SelecionarProximaOcorrencia",
 
-    // Linhas novas
-      "ctrl-enter":       "editor::NovaLinhaAbaixo",
-      "shift-enter":      "editor::NovaLinhaAbaixo",
-
-    // ctrl-home / ctrl-end  tratados nativamente pelo /editor.
-
-    // Múltiplos cursores e ocorrências
-    // ctrl-alt-up, ctrl-alt-down, ctrl-alt-p, ctrl-alt-l e ctrl-d tratados
-    // no keyPressEvent (editor_acoes.py) — QShortcut ApplicationShortcut
-    // intercepta antes do keyPressEvent E conflita com AltGr no ABNT2.
-
-      "ctrl-alt-p":   "editor::SelecionarProximaOcorrencia",
-      // ctrl-shift-f removido — conflito com busca::BuscarNoProjeto; agora em ctrl-j
-
-    // Dobramento de código
-    // ctrl--, ctrl-+ : atalhos de fold tratados diretamente no keyPressEvent do editor (editor_acoes.py)
-    // Não devem estar aqui — QShortcut intercepta antes do keyPressEvent
-    // e impede o funcionamento correto no ABNT2.
-
-    // Edição de linhas
-      "ctrl-/":         "editor::ComentarLinha",
-      "ctrl-space":     "editor::CentralizarLinha",
-      "ctrl-d":         "editor::DuplicarLinha",
-
-    // Outline e painéis
-      "ctrl-r":           "outline::AlternarFoco",
-      "alt-6":            "ide::AbrirPainelErros"
+      // Anexa o arquivo (ou trecho selecionado) aberto no editor ao chat da IA.
+      "ctrl-alt-c": "ia::AnexarArquivoAtual"
     }
   },
 
   {
     // ── Workspace ─────────────────────────────────────────────────────
-    // Atalhos de configuração, formatação e tarefas da IDE.
     "contexto": "Workspace",
-    "descricao": "Atalhos de configuração e tarefas da IDE",
+    "descricao": "Arquivos de configuração e operações especiais",
     "atalhos": {
-    // Abrir arquivos de configuração diretamente no editor
-      "ctrl-1": "ide::AbrirTarefasDoProjeto",
-      "ctrl-2": "ide::AbrirTarefasGlobais",
-      "ctrl-3": "ide::AbrirArquivoConfiguracoes",
-      "ctrl-4": "ide::AbrirArquivoAtalhos",
-      "ctrl-5": "ide::AbrirEditorConfig",
-      "ctrl-6": "ide::AbrirAutoComplete",
-      "ctrl-7": "ide::AbrirArquivoNucleo",
-      "ctrl-8": "ide::AbrirExecutores",
-      "ctrl-9": "ide::AbrirArquivoExecutavel",
-
-
-      // Formatação e ambiente
-      "ctrl-alt-f": "ide::FormatarCodigo",  // Ctrl+Alt+F — chama Formatar Código do Núcleo
-      "ctrl-alt-a": "tarefa::CriarVenv",
-      "ctrl-alt-z": "tarefa::AtivarVenvAtualizarPip",
-      "ctrl-alt-n": "tarefa::ConfigurarNovoProjeto"
+      // Formata o editor ativo; os atalhos SAC abaixo atuam no projeto inteiro.
+      "ctrl-alt-f": "ide::FormatarCodigo",
+      // Atualiza cabeçalhos e formata o projeto inteiro pelo painel SAC.
+      "ctrl-alt-shift-c": "sac::AtualizarCabecalhos",
+      "ctrl-alt-shift-f": "sac::FormatarProjeto",
+      "ctrl-alt-v": "tarefa::CriarVenv",
+      "ctrl-alt-z": "tarefa::AtivarVenvAtualizarPip"
     }
   },
 
   {
     // ── Terminal ──────────────────────────────────────────────────────
-    // Atalhos ativos apenas quando o terminal está em foco.
     "contexto": "Terminal",
-    "descricao": "Atalhos ativos apenas com o terminal em foco",
+    "descricao": "Atalhos ativos com o terminal em foco",
     "atalhos": {
-      "ctrl-t": "terminal::NovoTerminal",
+      "ctrl-t":       "terminal::NovoTerminal",
       "ctrl-w":       "terminal::FecharTerminalAtivo",
-      "ctrl-shift-l": "terminal::LimparTerminal"
+      "ctrl-shift-l": "terminal::LimparTerminal",
+      // Envia a seleção (ou o final da saída) do terminal para o chat da IA.
+      "ctrl-alt-e":   "terminal::EnviarParaIA"
     }
   },
 
   {
-    // ── Navegador ─────────────────────────────────────────────────────
-    // Atalho global para abrir a aba ou focar o navegador integrado.
-    "contexto": "Navegador",
-    "descricao": "Abre ou foca o navegador integrado",
+    // ── Explorador de arquivos ────────────────────────────────────────
+    "contexto": "FileTree",
+    "descricao": "Atalhos ativos com o explorador de arquivos em foco",
     "atalhos": {
-      "ctrl-shift-b": "navegador::AbrirNavegador"
+      "ctrl-alt-p": "filetree::NovaPasta",
+      "ctrl-r":   "filetree::Renomear",
+      "ctrl-c":   "filetree::Copiar",
+      "ctrl-x":   "filetree::Recortar",
+      "ctrl-v":   "filetree::Colar",
+      "del":      "filetree::Apagar",
+      "ctrl-z":   "filetree::Desfazer",
+      "enter":    "filetree::Abrir",
+      "space":    "filetree::AbrirPrevia"
     }
   }
 ]
-// obs:
-// colocar alt-tab  aqui e implementar mais navegçao por abas
-// implementar os botes tipo o 6 do mouse revert ultima coisa feita na ide
-// tipo aba fechada defaze = ultimas coisas feita pelo usuario
+
+//  --------------------------ATALHOS NATIVOS IDE ---------------------------
+// não editáveis
+
+
+// ══════════════════════════════════════════════════════════════════════
+//  ATALHOS PAINÉIS
+// ══════════════════════════════════════════════════════════════════════
+// "ctrl-shift-J": ide::JanelaInicial
+// "ctrl-shift-f": ide::AlternarPainelArquivos
+// "ctrl-shift-i": ide::AlternarPainelIA
+// "ctrl-shift-g": ide::AlternarPainelGit
+// "ctrl-shift-t": terminal::AlternarVisibilidade
+// "ctrl-shift-e": ide::AlternarEditor
+// "ctrl-shift-o": outline::AlternarFoco
+// "ctrl-shift-n": navegador::AbrirNavegador
+// "ctrl-shift-b": busca::AbrirBarra
+
+// ══════════════════════════════════════════════════════════════════════
+//  ATALHOS EDITOR
+// ══════════════════════════════════════════════════════════════════════
+// "ctrl-s":       editor::SalvarArquivo
+// "ctrl-z":       editor::Desfazer
+// "ctrl-home":    editor::IrParaInicio
+// "ctrl-end":     editor::IrParaFim
+// "ctrl-+/-":     editor::Aumentar / DiminuirFonte
+// "ctrl + roda":  editor::Zoom pelo mouse
+// "ctrl-/":       editor::ComentarLinha
+// "f12":          editor::IrParaDefinicao
+// "alt-left":     editor::VoltarDefinicao
+// "alt-up":       editor::MoverLinhaParaCima
+// "alt-down":     editor::MoverLinhaParaBaixo
+// "ctrl-alt-up":      editor::AdicionarCursorAcima
+// "ctrl-alt-down":    editor::AdicionarCursorAbaixo
+// "ctrl--":           editor::RecolherBloco
+// "ctrl-+":           editor::ExpandirBloco
+// "ctrl-alt--":       editor::RecolherTudo
+// "ctrl-alt-+":       editor::ExpandirTudo
+//
+// ══════════════════════════════════════════════════════════════════════
+//  ATALHOS CONFIGURAÇÃO
+// ══════════════════════════════════════════════════════════════════════
+// "ctrl-1": ide::AbrirTarefasDoProjeto
+// "ctrl-2": ide::AbrirTarefasGlobais
+// "ctrl-3": ide::AbrirArquivoConfiguracoes
+// "ctrl-4": ide::AbrirArquivoAtalhos
+// "ctrl-5": ide::AbrirEditorConfig
+// "ctrl-6": ide::AbrirAutoComplete
+// "ctrl-7": ide::AbrirConfiguracoesSAC
+// "ctrl-8": ide::AbrirExecutores
+// "ctrl-9": ide::AbrirArquivoExecutavel
+//

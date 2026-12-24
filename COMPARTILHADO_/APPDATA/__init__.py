@@ -1,4 +1,4 @@
-# 📁 COMPARTILHADO_.APPDATA/__init__.py
+# 📁 COMPARTILHADO_/APPDATA/__init__.py
 """
 COMPARTILHADO_.APPDATA — Pacote de gerenciamento do AppData da hen IDE.
 

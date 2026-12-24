@@ -1,4 +1,4 @@
-# _MOTORES_.EDITORES/Mult_Linguas/YAML/__init__.py
+# 📁 _MOTORES_/EDITORES/Mult_Linguas/YAML/__init__.py
 from __future__ import annotations
 from PySide6.QtGui import QTextDocument
 

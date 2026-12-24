@@ -1,4 +1,4 @@
-# 📁 _MOTORES_/Git/git_terminal.py
+# 📁 _MOTORES_/GITS/git_terminal.py
 """
 📁 _MOTORES_/Git/git_terminal.py
 Terminal global do GitHub.
@@ -6,7 +6,11 @@ Compartilhado entre todas as telas do painel Git.
 Nunca é limpo durante a sessão.
 """
 from datetime import datetime
-from PySide6.QtWidgets import QTextEdit, QPushButton
+import re
+import time
+from PySide6.QtCore import QTimer, Signal, QSize
+from PySide6.QtWidgets import QTextEdit, QPushButton, QLabel, QSizePolicy
+from COMPARTILHADO_.UTILITARIOS.icones import icone_tema
 from CONFIGURA_.gerenciador_tema import tema_global
 from CONFIGURA_ import COR_INFO, COR_SEPARADOR, FONTE_MONO
 from _MOTORES_.TRADUTOR import traduzir
@@ -20,14 +24,32 @@ class GitTerminal(QTextEdit):
     Lê cores de painel_git.terminal_* no thema.json.
     Suporta hot-reload via atualizar_tema().
     """
+    progresso_git_recebido = Signal(object)
+    contexto_terminal_solicitado = Signal(str, str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setReadOnly(True)
         self.setMinimumHeight(120)
-        self.setMaximumHeight(160)
+        self.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Expanding,
+        )
         self._callback_acao = None
         self._callback_cancelar = None
+        self._progresso_inicio = None
+        self._progresso_ultima_linha = None
+        self._progresso_etapa = ""
+        self._progresso_percentual = 0
+        self._progresso_detalhe = ""
+        self._rotulo_progresso = QLabel(self)
+        self._rotulo_progresso.setFixedHeight(34)
+        self._rotulo_progresso.setWordWrap(True)
+        self._rotulo_progresso.hide()
+        self._timer_progresso = QTimer(self)
+        self._timer_progresso.setInterval(1000)
+        self._timer_progresso.timeout.connect(self._atualizar_rotulo_progresso)
+        self.progresso_git_recebido.connect(self._ao_receber_progresso_git)
         self._acao_recuperacao = QPushButton(self)
         self._acao_recuperacao.setFixedHeight(24)
         self._acao_recuperacao.hide()
@@ -36,7 +58,16 @@ class GitTerminal(QTextEdit):
         self._btn_cancelar.setFixedSize(76, 24)
         self._btn_cancelar.hide()
         self._btn_cancelar.clicked.connect(self._executar_cancelamento)
+        self._btn_ia = QPushButton(self)
+        self._btn_ia.setObjectName("git_terminal_btn_ia")
+        self._btn_ia.setFixedSize(24, 24)
+        self._btn_ia.setIconSize(QSize(16, 16))
+        self._btn_ia.setToolTip(
+            "Enviar as últimas 80 linhas do Git para o Chat da IA"
+        )
+        self._btn_ia.clicked.connect(self._enviar_para_ia)
         self._aplicar_estilo()
+        self._atualizar_margens_acoes()
         log.ok(_ARQ, "__init__", "GitTerminal pronto — tradução ativa via COMPARTILHADO_.TRADUZIR")
 
     # ──────────────────────────────────────────────────────────────
@@ -113,6 +144,27 @@ class GitTerminal(QTextEdit):
             QPushButton:hover {{ background:{hover_cancelar}; }}
             QPushButton:disabled {{ color:{texto_fraco}; }}
         """)
+        self._btn_ia.setIcon(icone_tema("mdi.robot-outline"))
+        self._btn_ia.setStyleSheet(f"""
+            QPushButton#git_terminal_btn_ia {{
+                background: transparent;
+                border: none;
+            }}
+            QPushButton#git_terminal_btn_ia:hover {{
+                background: {hover_cancelar};
+                border-radius: 3px;
+            }}
+        """)
+        self._rotulo_progresso.setStyleSheet(f"""
+            QLabel {{
+                background: {fundo};
+                color: {texto};
+                border: 1px solid {borda};
+                padding: 1px 5px;
+                font-size: 8px;
+                font-family: Consolas, monospace;
+            }}
+        """)
 
     def atualizar_tema(self, tema: dict = None):
         """Chamado pelo hot-reload do gerenciador_tema."""
@@ -167,21 +219,110 @@ class GitTerminal(QTextEdit):
             self._atualizar_margens_acoes()
 
     def _atualizar_margens_acoes(self):
-        ativos = (
-            getattr(self, "_btn_cancelar", None) is not None
-            and not self._btn_cancelar.isHidden()
-        ) or (
-            getattr(self, "_acao_recuperacao", None) is not None
-            and not self._acao_recuperacao.isHidden()
+        progresso_visivel = (
+            getattr(self, "_rotulo_progresso", None) is not None
+            and not self._rotulo_progresso.isHidden()
         )
-        self.setViewportMargins(0, 0, 0, 30 if ativos else 0)
+        self.setViewportMargins(
+            0,
+            36 if progresso_visivel else 0,
+            0,
+            30,
+        )
+
+    def iniciar_progresso(self, etapa: str = "Operação Git"):
+        """Exibe etapa, marcos estimados e os dois cronômetros da operação."""
+        self._progresso_inicio = time.monotonic()
+        self._progresso_ultima_linha = self._progresso_inicio
+        self._progresso_etapa = etapa
+        self._progresso_percentual = 0
+        self._progresso_detalhe = ""
+        self._rotulo_progresso.show()
+        self._timer_progresso.start()
+        self._atualizar_margens_acoes()
+        self._posicionar_rotulo_progresso()
+        self._atualizar_rotulo_progresso()
+
+    def relatar_progresso(self, evento: dict):
+        """Encaminha progresso de worker para a thread Qt."""
+        try:
+            self.progresso_git_recebido.emit(evento)
+        except RuntimeError:
+            log.aviso(
+                _ARQ,
+                "relatar_progresso",
+                "progresso descartado porque o terminal foi destruído",
+            )
+
+    def atualizar_etapa_progresso(self, etapa: str, percentual: int | None = None):
+        if self._progresso_inicio is None:
+            self.iniciar_progresso(etapa)
+            return
+        if etapa != self._progresso_etapa:
+            self._progresso_etapa = etapa
+            self._progresso_detalhe = ""
+        if percentual is not None:
+            self._progresso_percentual = max(0, min(100, percentual))
+        self._atualizar_rotulo_progresso()
+
+    def _ao_receber_progresso_git(self, evento: dict):
+        if self._progresso_inicio is None or not isinstance(evento, dict):
+            return
+        etapa = str(evento.get("stage") or "").strip()
+        if etapa and etapa != self._progresso_etapa:
+            self._progresso_etapa = etapa
+            self._progresso_detalhe = ""
+        if evento.get("estimated") and isinstance(evento.get("percent"), int):
+            self._progresso_percentual = max(
+                0, min(100, evento["percent"])
+            )
+        linha = str(evento.get("line") or "").strip()
+        if linha:
+            self._progresso_ultima_linha = time.monotonic()
+            self._escrever("↳", linha)
+            correspondencia = re.search(
+                r"((?:Counting|Enumerating|Compressing|Writing|Receiving|Resolving|"
+                r"Updating|Unpacking) objects:\s*\d+%)",
+                linha,
+                re.IGNORECASE,
+            )
+            if correspondencia:
+                self._progresso_detalhe = correspondencia.group(1)
+            self._atualizar_rotulo_progresso()
+
+    def _atualizar_rotulo_progresso(self):
+        if self._progresso_inicio is None:
+            return
+        agora = time.monotonic()
+        ativo = int(agora - self._progresso_inicio)
+        sem_linhas = int(agora - self._progresso_ultima_linha)
+        texto = (
+            f"{self._progresso_etapa} — ~{self._progresso_percentual}% "
+            f"(estimado) | ativo há {ativo}s | sem novas linhas há "
+            f"{sem_linhas}s"
+        )
+        self._rotulo_progresso.setText(texto)
+        detalhe = (
+            f"\nProgresso Git: {self._progresso_detalhe}"
+            if self._progresso_detalhe
+            else ""
+        )
+        self._rotulo_progresso.setToolTip(texto + detalhe)
+
+    def finalizar_progresso(self):
+        self._timer_progresso.stop()
+        self._progresso_inicio = None
+        self._progresso_ultima_linha = None
+        self._progresso_detalhe = ""
+        self._rotulo_progresso.hide()
+        self._atualizar_margens_acoes()
 
     def _posicionar_acao_recuperacao(self):
         if self._acao_recuperacao.isHidden():
             return
         margem = 6
         altura = self._acao_recuperacao.height()
-        inicio = 88 if not self._btn_cancelar.isHidden() else margem
+        inicio = self._inicio_acao_recuperacao(margem)
         self._acao_recuperacao.setGeometry(
             inicio,
             max(0, self.height() - altura - margem),
@@ -190,9 +331,28 @@ class GitTerminal(QTextEdit):
         )
         self._acao_recuperacao.raise_()
 
-    def _posicionar_acoes(self):
+    def _inicio_acao_recuperacao(self, margem: int = 6) -> int:
+        inicio = margem
         if not self._btn_cancelar.isHidden():
-            margem = 6
+            inicio += self._btn_cancelar.width() + margem
+        return inicio + self._btn_ia.width() + margem
+
+    def _posicionar_rotulo_progresso(self):
+        if self._rotulo_progresso.isHidden():
+            return
+        self._rotulo_progresso.setGeometry(
+            3,
+            2,
+            max(0, self.width() - 6),
+            self._rotulo_progresso.height(),
+        )
+        self._rotulo_progresso.raise_()
+
+    def _posicionar_acoes(self):
+        margem = 6
+        altura_ia = self._btn_ia.height()
+        inicio_ia = margem
+        if not self._btn_cancelar.isHidden():
             altura = self._btn_cancelar.height()
             self._btn_cancelar.setGeometry(
                 margem,
@@ -201,7 +361,26 @@ class GitTerminal(QTextEdit):
                 altura,
             )
             self._btn_cancelar.raise_()
+            inicio_ia += self._btn_cancelar.width() + margem
+        self._btn_ia.setGeometry(
+            inicio_ia,
+            max(0, self.height() - altura_ia - margem),
+            self._btn_ia.width(),
+            altura_ia,
+        )
+        self._btn_ia.raise_()
         self._posicionar_acao_recuperacao()
+
+    def _enviar_para_ia(self):
+        linhas = self.toPlainText().splitlines()[-80:]
+        conteudo = "\n".join(linhas).strip()
+        if not conteudo:
+            log.aviso(_ARQ, "_enviar_para_ia", "terminal Git sem saída para anexar")
+            return
+        self.contexto_terminal_solicitado.emit(
+            conteudo,
+            "Git (últimas 80 linhas)",
+        )
 
     def _executar_acao(self, _checked=False):
         callback = self._callback_acao
@@ -233,6 +412,7 @@ class GitTerminal(QTextEdit):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        self._posicionar_rotulo_progresso()
         self._posicionar_acoes()
 
     # ──────────────────────────────────────────────────────────────

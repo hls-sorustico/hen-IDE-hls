@@ -1,4 +1,4 @@
-# _MOTORES_.EDITORES/Mult_Linguas/__init__.py
+# 📁 _MOTORES_/EDITORES/Mult_Linguas/__init__.py
 """
 LanguageManager — registro central de providers de linguagem.
 

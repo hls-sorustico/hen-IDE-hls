@@ -1,3 +1,4 @@
+# 📁 _NUCLEO_/APP/navegador_host_adapter.py
 """Adaptador da MainWindow para o contrato opcional NavegadorHost."""
 
 from __future__ import annotations
@@ -6,8 +7,19 @@ import os
 import shlex
 
 from COMPARTILHADO_.THREAD.diagnostico_workers import event
-from _NUCLEO_.APP.browser_address import resolve_browser_address
-from _NUCLEO_.contratos import CapabilityUnavailable, EditorActionResult
+from _NUCLEO_.APP.browser_address import (
+    DEFAULT_SEARCH_ENGINE,
+    SEARCH_ENGINES,
+    is_http_url,
+    normalizar_url_servidor_local,
+    resolve_browser_address,
+)
+from _NUCLEO_.APP.browser_context import preparar_contexto_pagina
+from _NUCLEO_.contratos import (
+    CapabilityUnavailable,
+    EditorActionResult,
+    MotorAusente,
+)
 
 
 class LegacyMainWindowNavegadorHost:
@@ -21,6 +33,8 @@ class LegacyMainWindowNavegadorHost:
         self._encerrado = False
         self._abertura_agendada = False
         self._url_abertura_pendente: tuple[str, bool] | None = None
+        self._terminal_navegador_indice_anterior: int | None = None
+        self._html_preview_server = None
 
     def _motor_ativo(self) -> bool:
         loader = getattr(self._window, "_motor_loader", None)
@@ -31,6 +45,99 @@ class LegacyMainWindowNavegadorHost:
             return bool(consultar("NAVEGADOR"))
         except (KeyError, ValueError):
             return False
+
+    @staticmethod
+    def _config_navegador(chave: str, padrao: bool) -> bool:
+        from CONFIGURA_.gerenciador_configurar import config_global
+
+        valor = config_global().obter("navegador", chave, padrao)
+        return valor if isinstance(valor, bool) else padrao
+
+    def obter_preferencias_navegador(
+        self,
+    ) -> dict[str, bool | str]:
+        from CONFIGURA_.gerenciador_configurar import config_global
+
+        config = config_global()
+        preferencias: dict[str, bool | str] = {}
+        for chave, padrao in (
+            ("usar_interno", True),
+            ("abrir_localhost_auto", True),
+            ("abrir_links_terminal_interno", True),
+        ):
+            valor = config.obter("navegador", chave, padrao)
+            preferencias[chave] = valor if isinstance(valor, bool) else padrao
+
+        buscador = config.obter(
+            "navegador", "buscador_padrao", DEFAULT_SEARCH_ENGINE
+        )
+        preferencias["buscador_padrao"] = (
+            buscador
+            if isinstance(buscador, str) and buscador in SEARCH_ENGINES
+            else DEFAULT_SEARCH_ENGINE
+        )
+        return preferencias
+
+    def definir_preferencia_navegador(
+        self, chave: str, valor: bool | str
+    ) -> EditorActionResult:
+        if chave in {
+            "usar_interno",
+            "abrir_localhost_auto",
+            "abrir_links_terminal_interno",
+        }:
+            valido = isinstance(valor, bool)
+        elif chave == "buscador_padrao":
+            valido = isinstance(valor, str) and valor in SEARCH_ENGINES
+        else:
+            valido = False
+        if not valido:
+            return CapabilityUnavailable(
+                "definir_preferencia_navegador",
+                "A preferência do navegador não é válida.",
+            )
+
+        from CONFIGURA_.gerenciador_configurar import config_global
+
+        salvar = getattr(config_global(), "atualizar_preferencia", None)
+        if not callable(salvar) or not salvar("navegador", chave, valor):
+            mensagem = (
+                "Não foi possível salvar a preferência em configurar.json."
+            )
+            self.show_status(mensagem, 5000)
+            return CapabilityUnavailable(
+                "definir_preferencia_navegador", mensagem
+            )
+        return None
+
+    @staticmethod
+    def _webengine_indisponivel(erro: BaseException) -> bool:
+        pendentes = [erro]
+        vistos: set[int] = set()
+        while pendentes:
+            atual = pendentes.pop()
+            if id(atual) in vistos:
+                continue
+            vistos.add(id(atual))
+            if isinstance(atual, ModuleNotFoundError):
+                nome = getattr(atual, "name", "") or ""
+                if nome == "PySide6.QtWebEngine" or nome.startswith(
+                    "PySide6.QtWebEngine."
+                ) or nome.startswith(
+                    "PySide6.QtWebEngineCore"
+                ) or nome.startswith(
+                    "PySide6.QtWebEngineWidgets"
+                ):
+                    return True
+            if isinstance(atual, ImportError) and "QtWebEngine" in str(atual):
+                return True
+            erro_aninhado = getattr(atual, "erro", None)
+            if isinstance(erro_aninhado, BaseException):
+                pendentes.append(erro_aninhado)
+            causa = atual.__cause__
+            if causa is not None:
+                pendentes.append(causa)
+        return False
 
     def show_status(
         self, mensagem: str, timeout_ms: int = 0
@@ -71,6 +178,13 @@ class LegacyMainWindowNavegadorHost:
         painel.destroyed.connect(
             lambda *_args, widget=painel: self._ao_destruir_painel(widget)
         )
+        sinal_contexto = getattr(painel, "contexto_ia_solicitado", None)
+        conectar_contexto = getattr(sinal_contexto, "connect", None)
+        if callable(conectar_contexto):
+            conectar_contexto(
+                lambda contexto, widget=painel:
+                    self._ao_contexto_ia_solicitado(widget, contexto)
+            )
         self._painel = painel
         tabs = getattr(self._window, "tabs", None)
         aba_fechada = getattr(tabs, "aba_fechada", None)
@@ -172,6 +286,60 @@ class LegacyMainWindowNavegadorHost:
             return
         executar(acao)
 
+    def solicitar_contexto_pagina_ia(self) -> EditorActionResult:
+        if not self._motor_ativo():
+            return CapabilityUnavailable(
+                "solicitar_contexto_pagina_ia",
+                "O motor NAVEGADOR está desativado no perfil ativo.",
+            )
+        painel = self._painel
+        solicitar = getattr(painel, "solicitar_contexto_ia", None)
+        if not callable(solicitar):
+            return CapabilityUnavailable(
+                "solicitar_contexto_pagina_ia",
+                "Nenhuma página web está aberta no navegador.",
+            )
+        try:
+            return solicitar()
+        except (RuntimeError, TypeError) as exc:
+            mensagem = f"Não foi possível solicitar o contexto da página: {exc}"
+            self.show_status(mensagem, 5000)
+            return CapabilityUnavailable("solicitar_contexto_pagina_ia", mensagem)
+
+    def _ao_contexto_ia_solicitado(self, painel, contexto: object) -> None:
+        if self._encerrado or painel is not self._painel:
+            return
+        preparado = preparar_contexto_pagina(contexto)
+        if isinstance(preparado, CapabilityUnavailable):
+            resultado = preparado
+        else:
+            titulo, conteudo = preparado
+            inteligencia = getattr(self._window, "_intelligence_host", None)
+            anexar = getattr(inteligencia, "anexar_contexto_chat", None)
+            if not callable(anexar):
+                resultado = CapabilityUnavailable(
+                    "anexar_contexto_pagina",
+                    "O serviço de anexos do painel da IA não está disponível.",
+                )
+            else:
+                try:
+                    resultado = anexar(
+                        "pagina_web",
+                        titulo,
+                        conteudo=conteudo,
+                        focar_input=True,
+                    )
+                except (RuntimeError, TypeError, ValueError) as exc:
+                    resultado = CapabilityUnavailable(
+                        "anexar_contexto_pagina",
+                        f"Não foi possível anexar o contexto à IA: {exc}",
+                    )
+        finalizar = getattr(painel, "finalizar_contexto_ia", None)
+        if callable(finalizar):
+            finalizar(resultado)
+        if isinstance(resultado, CapabilityUnavailable):
+            self.show_status(resultado.message, 5000)
+
     def alternar_devtools(self, mostrar: bool) -> None:
         terminal = self._abrir_terminal_navegador(
             "devtools" if mostrar else "favoritos"
@@ -185,11 +353,128 @@ class LegacyMainWindowNavegadorHost:
             getattr(self._painel, "view_atual", lambda: None)()
         )
 
+    def alternar_terminal_navegador(self) -> EditorActionResult:
+        """Seleciona ou alterna a aba inferior de ferramentas do navegador."""
+        tabs = getattr(self._window, "terminal_tabs", None)
+        if tabs is None:
+            mensagem = "O painel inferior não está disponível."
+            self.show_status(mensagem, 5000)
+            return CapabilityUnavailable(
+                "alternar_terminal_navegador", mensagem
+            )
+        obter = getattr(tabs, "obter_aba_navegador", None)
+        terminal = obter() if callable(obter) else self._terminal_navegador
+        atual = getattr(tabs, "currentWidget", lambda: None)()
+        if terminal is not None and atual is terminal:
+            indice_anterior = self._terminal_navegador_indice_anterior
+            definir_indice = getattr(tabs, "setCurrentIndex", None)
+            if (
+                indice_anterior is not None
+                and indice_anterior >= 0
+                and indice_anterior < tabs.count()
+                and callable(definir_indice)
+            ):
+                definir_indice(indice_anterior)
+                self._terminal_navegador_indice_anterior = None
+                return None
+            return None
+
+        indice_atual = getattr(tabs, "currentIndex", lambda: -1)()
+        if terminal is None or atual is not terminal:
+            self._terminal_navegador_indice_anterior = (
+                indice_atual if indice_atual >= 0 else None
+            )
+        terminal = self._abrir_terminal_navegador("devtools")
+        if terminal is None:
+            mensagem = "Não foi possível abrir as ferramentas do navegador."
+            self.show_status(mensagem, 5000)
+            return CapabilityUnavailable(
+                "alternar_terminal_navegador", mensagem
+            )
+        self.vincular_devtools(
+            getattr(self._painel, "view_atual", lambda: None)()
+        )
+        return None
+
     def focar_omnibox(self) -> None:
         campo = getattr(self._painel, "_endereco", None)
         if campo is not None:
             campo.setFocus()
             campo.selectAll()
+
+    def _agendar_inicializacao_webengine(
+        self, painel, *, focar_omnibox: bool = False
+    ) -> None:
+        pronto = getattr(painel, "_webengine_ready", None)
+        if pronto is True:
+            if focar_omnibox:
+                self.focar_omnibox()
+            return
+        inicializar = getattr(painel, "inicializar_webengine", None)
+        if not callable(inicializar):
+            if focar_omnibox:
+                self.focar_omnibox()
+            return
+        if getattr(painel, "_hen_webengine_init_scheduled", False):
+            if focar_omnibox:
+                sinal = getattr(painel, "webengine_pronto", None)
+                conectar = getattr(sinal, "connect", None)
+                if callable(conectar):
+                    conectar(self.focar_omnibox)
+            return
+
+        painel._hen_webengine_init_scheduled = True
+        sinal = getattr(painel, "webengine_pronto", None)
+        conectar = getattr(sinal, "connect", None)
+        if focar_omnibox and callable(conectar):
+            conectar(self.focar_omnibox)
+        from PySide6.QtCore import QTimer
+        from time import perf_counter
+
+        inicio = perf_counter()
+        event(
+            "BROWSER_ENGINE_INIT_SCHEDULED",
+            component="NAVEGADOR",
+            task="browser-engine-init",
+            pipeline_stage="WEBENGINE_INIT",
+            delay_ms=180,
+        )
+
+        def inicializar_depois_de_exibir() -> None:
+            if self._encerrado:
+                return
+            event(
+                "BROWSER_ENGINE_INIT_START",
+                component="NAVEGADOR",
+                task="browser-engine-init",
+                pipeline_stage="WEBENGINE_INIT",
+            )
+            try:
+                inicializar()
+            except Exception as exc:
+                painel._hen_webengine_init_scheduled = False
+                event(
+                    "BROWSER_ENGINE_INIT_FAILED",
+                    component="NAVEGADOR",
+                    task="browser-engine-init",
+                    pipeline_stage="WEBENGINE_INIT",
+                    error_type=type(exc).__name__,
+                )
+                self.show_status(
+                    "O navegador não pôde ser inicializado. "
+                    "Consulte o log para detalhes.",
+                    7000,
+                )
+                return
+            event(
+                "BROWSER_ENGINE_INIT_READY",
+                component="NAVEGADOR",
+                task="browser-engine-init",
+                pipeline_stage="WEBENGINE_INIT",
+                duration_ms=round((perf_counter() - inicio) * 1000, 1),
+            )
+
+        QTimer.singleShot(180, inicializar_depois_de_exibir)
 
     def abrir_ou_focar(self) -> EditorActionResult:
         """Abre/reutiliza a aba central e foca a barra de endereço."""
@@ -198,6 +483,11 @@ class LegacyMainWindowNavegadorHost:
             self.show_status(mensagem, 5000)
             return CapabilityUnavailable("abrir_ou_focar", mensagem)
 
+        if self._painel is None:
+            if self._abertura_agendada:
+                return None
+            if self._agendar_abertura_inicial("", False):
+                return None
         try:
             painel = self._criar_painel()
             abas = getattr(self._window, "tabs", None)
@@ -206,7 +496,9 @@ class LegacyMainWindowNavegadorHost:
                 raise RuntimeError("As abas centrais não estão disponíveis.")
             hospedar(painel)
             self.sincronizar_aba_ativa()
-            self.focar_omnibox()
+            self._agendar_inicializacao_webengine(
+                painel, focar_omnibox=True
+            )
             return None
         except Exception as exc:
             mensagem = f"O navegador não pôde ser aberto: {exc}"
@@ -255,6 +547,16 @@ class LegacyMainWindowNavegadorHost:
     def atualizar_configuracao(self) -> None:
         """Reaplica dimensões da barra quando configurar.json é recarregado."""
         self.atualizar_tema()
+        sincronizar = getattr(
+            self._painel, "sincronizar_preferencias_navegador", None
+        )
+        if callable(sincronizar):
+            sincronizar()
+        atualizar = getattr(
+            self._terminal_navegador, "atualizar_preferencias", None
+        )
+        if callable(atualizar):
+            atualizar()
 
     def _agendar_abertura_inicial(
         self, target: str, nova_aba: bool
@@ -320,12 +622,29 @@ class LegacyMainWindowNavegadorHost:
                     "As abas centrais do editor não estão disponíveis.",
                 )
             hospedar(painel)
+            self._agendar_inicializacao_webengine(painel)
             self.sincronizar_aba_ativa()
-            resultado = (
-                painel.abrir_url(target, nova_aba=nova_aba)
-                if painel_existia
-                else None
-            )
+            if getattr(painel, "_webengine_ready", None) is False:
+                if target and painel_existia:
+                    resultado = painel.abrir_url(
+                        target, nova_aba=nova_aba
+                    )
+                else:
+                    resultado = None
+                if target and not painel_existia:
+                    painel._initial_url = target
+                if target:
+                    sinal_pronto = getattr(painel, "webengine_pronto", None)
+                    conectar_pronto = getattr(sinal_pronto, "connect", None)
+                    focar = getattr(painel, "focar_pagina_ativa", None)
+                    if callable(conectar_pronto) and callable(focar):
+                        conectar_pronto(focar)
+            else:
+                resultado = (
+                    painel.abrir_url(target, nova_aba=nova_aba)
+                    if painel_existia
+                    else None
+                )
             if isinstance(resultado, CapabilityUnavailable):
                 event(
                     "BROWSER_OPEN_UNAVAILABLE",
@@ -337,9 +656,6 @@ class LegacyMainWindowNavegadorHost:
                 self.show_status(resultado.message, 5000)
                 return resultado
 
-            secao_terminal = getattr(
-                self._terminal_navegador, "secao_atual", "devtools"
-            )
             terminal_tabs = getattr(self._window, "terminal_tabs", None)
             obter_terminal = getattr(
                 terminal_tabs, "obter_aba_navegador", None
@@ -349,41 +665,28 @@ class LegacyMainWindowNavegadorHost:
                 if callable(obter_terminal)
                 else self._terminal_navegador
             )
-            terminal = (
-                self._abrir_terminal_navegador(
-                    secao_terminal if painel_existia else "devtools"
-                )
-                if not painel_existia or terminal_existente is None
-                else self._terminal_navegador
-            )
-            if terminal is None:
-                event(
-                    "BROWSER_TOOLS_UNAVAILABLE",
-                    component="NAVEGADOR",
-                    task="browser-open",
-                    pipeline_stage="OPEN",
-                    reason="terminal_panel_missing",
-                )
-                self.show_status(
-                    "Navegador aberto; o painel inferior de ferramentas "
-                    "não está disponível.",
-                    5000,
-                )
-            else:
+            terminal = terminal_existente or self._terminal_navegador
+            if terminal is not None:
+                self._terminal_navegador = terminal
+                is_visible = getattr(terminal_tabs, "isVisible", None)
+                secao = getattr(terminal, "secao_atual", "")
+                if (
+                    callable(is_visible)
+                    and is_visible()
+                    and secao == "devtools"
+                ):
+                    self.vincular_devtools(
+                        getattr(painel, "view_atual", lambda: None)()
+                    )
+            if getattr(painel, "_webengine_ready", None) is not False:
                 focar = getattr(painel, "focar_pagina_ativa", None)
                 if callable(focar):
                     focar()
-                status_bar = getattr(self._window, "statusBar", None)
-                if callable(status_bar):
-                    limpar = getattr(status_bar(), "clearMessage", None)
-                    if callable(limpar):
-                        limpar()
-                event(
-                    "BROWSER_TOOLS_READY",
-                    component="NAVEGADOR",
-                    task="browser-open",
-                    pipeline_stage="OPEN",
-                )
+            status_bar = getattr(self._window, "statusBar", None)
+            if callable(status_bar):
+                limpar = getattr(status_bar(), "clearMessage", None)
+                if callable(limpar):
+                    limpar()
             event(
                 "BROWSER_OPEN_READY",
                 component="NAVEGADOR",
@@ -406,11 +709,17 @@ class LegacyMainWindowNavegadorHost:
     def abrir_url(
         self, url: str, nova_aba: bool = False
     ) -> EditorActionResult:
-        from _MOTORES_.NAVEGADOR.storage import carregar_buscador_padrao
+        from CONFIGURA_.gerenciador_configurar import config_global
+
+        buscador = config_global().obter(
+            "navegador", "buscador_padrao", DEFAULT_SEARCH_ENGINE
+        )
+        if not isinstance(buscador, str) or buscador not in SEARCH_ENGINES:
+            buscador = DEFAULT_SEARCH_ENGINE
 
         target = resolve_browser_address(
             url,
-            carregar_buscador_padrao(),
+            buscador,
             search_if_invalid=True,
         )
         if target is None:
@@ -442,28 +751,191 @@ class LegacyMainWindowNavegadorHost:
             return None
         return self._abrir_url_imediato(target, nova_aba)
 
-    def obter_contexto_pagina_ativa(self):
+    def abrir_url_local_dev(self, url: str) -> EditorActionResult:
+        """Abre ou atualiza uma origem local em segundo plano, sem fallback externo."""
+        if not self._config_navegador("usar_interno", True) or not (
+            self._config_navegador("abrir_localhost_auto", True)
+        ):
+            return None
+        normalizada = normalizar_url_servidor_local(url)
+        if normalizada is None:
+            mensagem = "A URL detectada não é um servidor local HTTP(S) válido."
+            self.show_status(mensagem, 5000)
+            return CapabilityUnavailable("abrir_url_local_dev", mensagem)
+        target, _origem = normalizada
         if not self._motor_ativo():
-            return CapabilityUnavailable(
-                "obter_contexto_pagina_ativa",
-                "O motor NAVEGADOR está desativado no perfil ativo.",
+            mensagem = (
+                "Servidor local detectado; o NAVEGADOR interno está "
+                "desativado ou indisponível."
             )
-        if self._painel is None:
-            return CapabilityUnavailable(
-                "obter_contexto_pagina_ativa",
-                "Nenhuma página web está aberta.",
-            )
+            self.show_status(mensagem, 5000)
+            return CapabilityUnavailable("abrir_url_local_dev", mensagem)
+
         try:
-            return self._painel.obter_contexto_pagina_ativa()
-        except (AttributeError, RuntimeError, TypeError) as exc:
-            return CapabilityUnavailable(
-                "obter_contexto_pagina_ativa",
-                f"Não foi possível obter o contexto da página: {exc}",
+            painel = self._criar_painel(
+                target if self._painel is None else None
             )
+            abas = getattr(self._window, "tabs", None)
+            hospedar = getattr(
+                abas, "abrir_aba_navegador_em_segundo_plano", None
+            )
+            if not callable(hospedar):
+                mensagem = (
+                    "As abas centrais não permitem abrir o navegador "
+                    "em segundo plano."
+                )
+                self.show_status(mensagem, 5000)
+                return CapabilityUnavailable("abrir_url_local_dev", mensagem)
+            hospedar(painel)
+            self._agendar_inicializacao_webengine(painel)
+            if getattr(painel, "_webengine_ready", None) is False:
+                painel._initial_url = target
+                return None
+            resultado = painel.abrir_url_local_dev(target)
+            if isinstance(resultado, CapabilityUnavailable):
+                self.show_status(resultado.message, 5000)
+                return resultado
+            return None
+        except Exception as exc:
+            mensagem = f"O servidor local não pôde ser aberto no navegador: {exc}"
+            self.show_status(mensagem, 5000)
+            return CapabilityUnavailable("abrir_url_local_dev", mensagem)
+
+    def abrir_url_de_terminal(self, url: str) -> EditorActionResult:
+        """Encaminha clique de terminal ao navegador interno ou fallback externo."""
+        if not is_http_url(url):
+            mensagem = "Só é possível abrir endereços HTTP(S) válidos."
+            self.show_status(mensagem, 5000)
+            return CapabilityUnavailable("abrir_url_de_terminal", mensagem)
+        if (
+            not self._config_navegador("usar_interno", True)
+            or not self._config_navegador(
+                "abrir_links_terminal_interno", True
+            )
+            or not self._motor_ativo()
+        ):
+            return self.abrir_url_externo(url)
+
+        try:
+            self._criar_painel()
+        except Exception as exc:
+            if isinstance(exc, MotorAusente) or self._webengine_indisponivel(exc):
+                return self.abrir_url_externo(url)
+            mensagem = f"O navegador interno não pôde ser carregado: {exc}"
+            self.show_status(mensagem, 5000)
+            return CapabilityUnavailable("abrir_url_de_terminal", mensagem)
+        return self.abrir_url(url)
+
+    def abrir_url_externo(self, url: str) -> EditorActionResult:
+        """Abre somente URLs HTTP(S) no navegador configurado pelo sistema."""
+        if not is_http_url(url):
+            mensagem = "Só é possível abrir endereços HTTP(S) válidos."
+            self.show_status(mensagem, 5000)
+            return CapabilityUnavailable("abrir_url_externo", mensagem)
+
+        try:
+            from PySide6.QtCore import QUrl
+            from PySide6.QtGui import QDesktopServices
+
+            abriu = QDesktopServices.openUrl(QUrl(url))
+        except (ImportError, RuntimeError, TypeError, ValueError) as exc:
+            mensagem = f"Não foi possível abrir o navegador externo: {exc}"
+            self.show_status(mensagem, 5000)
+            return CapabilityUnavailable("abrir_url_externo", mensagem)
+
+        if not abriu:
+            mensagem = "O sistema não conseguiu abrir o navegador externo."
+            self.show_status(mensagem, 5000)
+            return CapabilityUnavailable("abrir_url_externo", mensagem)
+        return None
+
+    def abrir_arquivo_html(self, path: str) -> EditorActionResult:
+        """Serve a pasta do HTML no loopback e navega pelo NAVEGADOR interno."""
+        from pathlib import Path
+
+        from _NUCLEO_.APP.html_preview_server import HtmlPreviewServer
+
+        servidor_novo = None
+        anterior = self._html_preview_server
+        try:
+            source = Path(path).absolute()
+            if not source.is_file() or source.suffix.lower() not in {".html", ".htm"}:
+                raise ValueError("Selecione um arquivo HTML existente.")
+            if not self._motor_ativo():
+                raise RuntimeError("O motor NAVEGADOR está desativado.")
+            if not self._config_navegador("usar_interno", True):
+                raise RuntimeError("O NAVEGADOR interno está desativado.")
+
+            server = self._html_preview_server
+            novo_servidor = (
+                server is None
+                or server.root_directory != source.parent.resolve(strict=True)
+            )
+            if novo_servidor:
+                server = HtmlPreviewServer(str(source))
+                servidor_novo = server
+                server.start()
+
+            url = server.url_for(str(source))
+            if novo_servidor:
+                self._html_preview_server = server
+            resultado = self.abrir_url(url)
+            if isinstance(resultado, CapabilityUnavailable) and novo_servidor:
+                self._html_preview_server = anterior
+                server.close()
+            elif novo_servidor and anterior is not None:
+                anterior.close()
+            if isinstance(resultado, CapabilityUnavailable):
+                self.show_status(resultado.message, 5000)
+            return resultado
+        except (OSError, RuntimeError, TypeError, ValueError) as exc:
+            if servidor_novo is not None:
+                if self._html_preview_server is servidor_novo:
+                    self._html_preview_server = anterior
+                servidor_novo.close()
+            mensagem = f"Não foi possível abrir o preview HTML interno: {exc}"
+            self.show_status(mensagem, 5000)
+            return CapabilityUnavailable("abrir_arquivo_html", mensagem)
+
+    def abrir_arquivo_html_externo(self, path: str) -> EditorActionResult:
+        """Abre um HTML local externamente somente quando solicitado pelo usuário."""
+        from pathlib import Path
+
+        try:
+            source = Path(path).resolve(strict=True)
+            if not source.is_file() or source.suffix.lower() not in {".html", ".htm"}:
+                raise ValueError("Selecione um arquivo HTML existente.")
+            from PySide6.QtCore import QUrl
+            from PySide6.QtGui import QDesktopServices
+
+            abriu = QDesktopServices.openUrl(QUrl.fromLocalFile(str(source)))
+        except (ImportError, OSError, RuntimeError, TypeError, ValueError) as exc:
+            mensagem = f"Não foi possível abrir o HTML externamente: {exc}"
+            self.show_status(mensagem, 5000)
+            return CapabilityUnavailable("abrir_arquivo_html_externo", mensagem)
+
+        if not abriu:
+            mensagem = "O sistema não conseguiu abrir o HTML externamente."
+            self.show_status(mensagem, 5000)
+            return CapabilityUnavailable("abrir_arquivo_html_externo", mensagem)
+        return None
+
+    def encerrar_preview_html(self) -> EditorActionResult:
+        servidor = self._html_preview_server
+        self._html_preview_server = None
+        if servidor is not None:
+            try:
+                servidor.close()
+            except (OSError, RuntimeError) as exc:
+                mensagem = f"Não foi possível encerrar o servidor de preview: {exc}"
+                self.show_status(mensagem, 5000)
+                return CapabilityUnavailable("encerrar_preview_html", mensagem)
+        return None
 
     def encerrar(self) -> None:
         self._encerrado = True
         self._url_abertura_pendente = None
+        self.encerrar_preview_html()
         painel = self._painel
         if painel is not None:
             encerrar = getattr(painel, "encerrar", None)

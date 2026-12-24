@@ -1,9 +1,9 @@
-# 📁 _MOTORES_.EDITORES/Mult_Linguas/_DOC_MULT_LINGUAS.txt
+# 📁 _MOTORES_/EDITORES/Mult_Linguas/_DOC_MULT_LINGUAS.txt
 
 ════════════════════════════════════════════════════════════════════════════════
   MÓDULO: _MOTORES_.EDITORES/Mult_Linguas
   Documento: _DOC_MULT_LINGUAS.txt
-  Última atualização: 2026-07-31 (Sessão 42: spell_check restaurado em PythonProvider)
+  Última atualização: 2026-12-18 (realce Python mais rápido)
 ════════════════════════════════════════════════════════════════════════════════
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -111,7 +111,7 @@ Localização: hen/_MOTORES_.EDITORES/Mult_Linguas/
   │ Makefile/        │ .mk  .makefile                     │ tree_make    │ ✅      │ ✗/none   │ ✅       │
   │ Lua/             │ .lua                               │ tree_lua     │ ⏳fase2 │ ✗/none   │ ✅       │
   │ Dockerfile/      │ .dockerfile                        │ none         │ ✅      │ ✗/none   │ —        │
-  │ Texto/           │ .txt .log .csv .ini .cfg .toml     │ none         │ ✗inerte │ ✗/none   │ —        │
+  │ Texto/           │ .txt .log .csv .ini .cfg .toml     │ none         │ #: headers│ ✗/none   │ —        │
   │ hen/            │ .hen                              │ tree_hen    │ ✅      │ ✗/none   │ —        │
   └──────────────────┴────────────────────────────────────┴──────────────┴─────────┴──────────┴──────────┘
 
@@ -520,3 +520,17 @@ Mult_Linguas/
     Futuro: matching por basename no LanguageManager.
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ATUALIZAÇÃO 2026-12-18 — Python/realce.py
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+- Keywords e builtins agrupados em uma única regex cada.
+- _RE_ABERTURA_TRIPLICE no nível do módulo; fechamento localizado com str.find.
+- aplicar_tema(tema, rehighlight=True); construtor usa rehighlight=False.
+
+- 2026-12-18: ValidadorImports (Python/validador.py): o viewport não recebe
+  mais installEventFilter — o menu QMenu "Instalar via pip" no clique foi
+  desligado para deixar só o PopupQuickFix. O fallback regex passou a extrair
+  o módulo com padrão de identificador ([A-Za-z_][\w.]*) em _regex,
+  _localizar_modulo_na_linha e _verificar_por_regex, evitando nomes colados
+  quando a linha contém "\n" literal.

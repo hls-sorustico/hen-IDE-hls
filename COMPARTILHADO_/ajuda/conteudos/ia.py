@@ -1,3 +1,4 @@
+# 📁 COMPARTILHADO_/ajuda/conteudos/ia.py
 """Ajuda do painel de Inteligência Artificial."""
 
 from COMPARTILHADO_.ajuda.atalhos import tecla_de

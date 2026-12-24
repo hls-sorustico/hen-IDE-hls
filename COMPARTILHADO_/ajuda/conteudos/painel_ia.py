@@ -1,3 +1,4 @@
+# 📁 COMPARTILHADO_/ajuda/conteudos/painel_ia.py
 """Ajuda do PainelIA / Sage."""
 
 from CONFIGURA_.gerenciador_tema import tema_global

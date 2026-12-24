@@ -1,3 +1,4 @@
+# 📁 _MOTORES_/EDITORES/Editor_hen/_blocos_arquivo_hen.py
 """Leitura e escrita dos blocos de arquivos do Editor Caderno.
 
 Sintaxe:

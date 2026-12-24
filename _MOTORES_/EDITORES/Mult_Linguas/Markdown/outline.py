@@ -1,4 +1,4 @@
-# _MOTORES_.EDITORES/Mult_Linguas/Markdown/outline.py
+# 📁 _MOTORES_/EDITORES/Mult_Linguas/Markdown/outline.py
 """
 Preview de Markdown para o PainelOutline.
 popular_preview_md() e md_para_html() extraídos de

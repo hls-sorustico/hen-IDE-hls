@@ -1,5 +1,5 @@
-# 📁 COMPARTILHADO_/_ajuda_/conteudos/tarefas.py
-"""Texto de ajuda do painel de Tarefas F2–F10 (_MOTORES_.TERMINAIS/Tarefas/tarefas_explorer.py)."""
+# 📁 COMPARTILHADO_/ajuda/conteudos/tarefas.py
+"""Texto de ajuda do painel de tarefas configuráveis (_MOTORES_.TERMINAIS/Tarefas/tarefas_explorer.py)."""
 from CONFIGURA_.gerenciador_tema import tema_global
 
 

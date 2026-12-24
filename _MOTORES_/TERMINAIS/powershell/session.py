@@ -1,9 +1,63 @@
+# 📁 _MOTORES_/TERMINAIS/powershell/session.py
 """Responsabilidades de session do terminal PowerShell."""
 
 from ._shared import *
 
 
 class SessionMixin:
+    def _agendar_callback_sessao(self, intervalo, callback):
+        if self._sessao_encerrando:
+            return None
+        timer = QTimer(self)
+        timer.setSingleShot(True)
+        self._timers_sessao_adiados.add(timer)
+        timer.timeout.connect(callback)
+        timer.timeout.connect(self._finalizar_callback_sessao)
+        timer.start(intervalo)
+        return timer
+
+
+    def _finalizar_callback_sessao(self):
+        timer = self.sender()
+        if timer is None:
+            return
+        self._timers_sessao_adiados.discard(timer)
+        timer.deleteLater()
+
+
+    def _cancelar_callbacks_sessao(self):
+        self._sessao_encerrando = True
+        for timer in tuple(self._timers_sessao_adiados):
+            try:
+                timer.stop()
+                timer.timeout.disconnect()
+                timer.deleteLater()
+            except RuntimeError:
+                pass
+        self._timers_sessao_adiados.clear()
+
+
+    def _desconectar_sinais_qprocess(self, processo):
+        if not _qobject_valido(processo):
+            self._qprocess_sinais_ativos = None
+            return
+        for nome_sinal, callback in (
+            ("readyReadStandardOutput", self._ler_saida),
+            ("readyReadStandardError", self._ler_erro),
+            ("errorOccurred", self._qprocess_com_erro),
+            ("finished", self._qprocess_finalizado),
+            ("started", self._ao_qprocess_fallback_iniciado),
+        ):
+            sinal = getattr(processo, nome_sinal, None)
+            desconectar = getattr(sinal, "disconnect", None)
+            if callable(desconectar):
+                try:
+                    desconectar(callback)
+                except (RuntimeError, TypeError):
+                    pass
+        self._qprocess_sinais_ativos = None
+
+
     def _iniciar_processo(self):
         from _MOTORES_.TERMINAIS.pty_backend import PtyBackend
         from COMPARTILHADO_.processos.ambiente_python_projeto import (
@@ -31,7 +85,12 @@ class SessionMixin:
             program = os.environ.get("SHELL", "/bin/bash")
             args = []
 
-        self._pty_backend.iniciar(program, args, env=env)
+        cwd = (
+            self.project_path
+            if self.project_path and os.path.isdir(self.project_path)
+            else None
+        )
+        self._pty_backend.iniciar(program, args, cwd=cwd, env=env)
         self.process = self._pty_backend.process
         if self._pty_backend.mode == "qprocess":
             self._conectar_sinais_qprocess(self.process)
@@ -41,14 +100,22 @@ class SessionMixin:
             self._pty_timer.timeout.connect(self._ler_pty)
             self._pty_timer.start()
             self._pty_backend.redimensionar(24, 80)
-            QTimer.singleShot(0, self._redimensionar_pty)
+            self._agendar_callback_sessao(0, self._redimensionar_pty)
 
         if self.project_path:
-            _pp = self.project_path
-            QTimer.singleShot(400, lambda: self.set_project_path(_pp))
+            self._agendar_callback_sessao(
+                400, self._iniciar_setup_projeto_pendente
+            )
         else:
             # sem projeto: configura encoding silenciosamente
-            QTimer.singleShot(400, self._setup_encoding_sem_projeto)
+            self._agendar_callback_sessao(
+                400, self._setup_encoding_sem_projeto
+            )
+
+
+    def _iniciar_setup_projeto_pendente(self):
+        if not self._sessao_encerrando and self.project_path:
+            self.set_project_path(self.project_path)
 
 
     def _conectar_sinais_qprocess(self, processo):
@@ -120,7 +187,9 @@ class SessionMixin:
             except (AttributeError, RuntimeError):
                 em_execucao = False
             if em_execucao:
-                QTimer.singleShot(0, self._ao_qprocess_fallback_iniciado)
+                self._agendar_callback_sessao(
+                    0, self._ao_qprocess_fallback_iniciado
+                )
             return True
         finally:
             self._fallback_qprocess_ativando = False
@@ -254,15 +323,13 @@ class SessionMixin:
     def _ao_timeout_setup(self):
         backend = self._pty_backend
         if backend is not None and backend.mode == "winpty":
-            diagnostico = backend.diagnostico_estado()
-            if not diagnostico.get("is_alive", False):
-                _, motivo_sinalizado = backend.obter_falha_winpty()
-                motivo = (
-                    motivo_sinalizado
-                    or "WinPTY morreu após spawn"
-                )
-                self._ativar_fallback_qprocess(motivo)
+            if backend.esta_ativo():
+                self._setup_watchdog.start(2500)
                 return
+            _, motivo_sinalizado = backend.obter_falha_winpty()
+            motivo = motivo_sinalizado or "WinPTY morreu após spawn"
+            self._ativar_fallback_qprocess(motivo)
+            return
         if not self._suprimindo_setup:
             return
         self._suprimindo_setup = False
@@ -278,7 +345,20 @@ class SessionMixin:
 
     def _ler_saida(self):
         raw  = self.process.readAllStandardOutput().data()
+        if raw:
+            self._rastrear_controles_ansi(bytes(raw))
         text = self._stdout_decoder.decode(raw)
+        from COMPARTILHADO_.terminal_diagnostics import registrar_evento
+
+        registrar_evento(
+            "powershell",
+            "stdout_received",
+            session_id=getattr(self, "_terminal_id", None),
+            mode=getattr(self._pty_backend, "mode", None),
+            pid=getattr(self._pty_backend, "pid", None),
+            data_hex=bytes(raw).hex(),
+            text=text,
+        )
         self._processar_saida(text)
 
 
@@ -292,17 +372,34 @@ class SessionMixin:
             )
             return
         raw = self._pty_backend.read_available()
+        if not raw:
+            return
+        self._rastrear_controles_ansi(raw)
         text = self._pty_decoder.decode(raw)
-        self._processar_saida(text)
+        if text:
+            self._processar_saida(text)
 
 
     def _ler_erro(self):
         raw  = self.process.readAllStandardError().data()
+        if raw:
+            self._rastrear_controles_ansi(bytes(raw))
         text = self._stderr_decoder.decode(raw)
+        from COMPARTILHADO_.terminal_diagnostics import registrar_evento
+
+        registrar_evento(
+            "powershell",
+            "stderr_received",
+            session_id=getattr(self, "_terminal_id", None),
+            mode=getattr(self._pty_backend, "mode", None),
+            pid=getattr(self._pty_backend, "pid", None),
+            data_hex=bytes(raw).hex(),
+            text=text,
+        )
         if self._suprimindo_setup:
             self._processar_saida(text)
             return
-        text = self._traduzir_saida_sem_prompt(text)
+        text = self._traduzir_saida_terminal(text)
         if not text:
             return
 
@@ -317,6 +414,11 @@ class SessionMixin:
 
     def encerrar_sessao(self):
         """Encerra a árvore pertencente ao terminal, sem alterar a ação Limpar."""
+        self._cancelar_callbacks_sessao()
+        setup_watchdog = getattr(self, "_setup_watchdog", None)
+        if _qobject_valido(setup_watchdog):
+            setup_watchdog.stop()
+
         timer = self._pty_timer
         self._pty_timer = None
         if _qobject_valido(timer):
@@ -331,6 +433,8 @@ class SessionMixin:
 
         backend = self._pty_backend
         self._pty_backend = None
+        processo = getattr(self, "process", None)
+        self._desconectar_sinais_qprocess(processo)
         if backend is not None:
             backend.encerrar_arvore()
 
@@ -351,6 +455,8 @@ class SessionMixin:
         linhas = max(5, viewport.height() // altura)
         if linhas <= 0 or colunas <= 0:
             return
+        self._terminal_pty_rows = linhas
+        self._terminal_pty_columns = colunas
         try:
             self._pty_backend.redimensionar(linhas, colunas)
         except Exception as exc:
@@ -367,7 +473,7 @@ class SessionMixin:
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        QTimer.singleShot(0, self._redimensionar_pty)
+        self._agendar_callback_sessao(0, self._redimensionar_pty)
 
 
     def closeEvent(self, event): # Reset defensivo: garante que flags de supressão não fiquem travados

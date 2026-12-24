@@ -1,4 +1,4 @@
-# 📁 COMPARTILHADO_/_ajuda_/conteudos/git_terminal.py
+# 📁 COMPARTILHADO_/ajuda/conteudos/git_terminal.py
 """Texto de ajuda do terminal Git (aba ⎇  Git no painel de terminais)."""
 from CONFIGURA_.gerenciador_tema import tema_global
 

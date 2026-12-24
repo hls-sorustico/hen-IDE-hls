@@ -100,8 +100,14 @@ class GerenciadorTema:
                 try:
                     if not _qt_objeto_valido(janela):
                         return
-                    for attr in ("painel_arquivos", "painel_ia", "painel_git",
-                                 "painel_abas_inferior", "_barra_central"):
+                    for attr in (
+                        "painel_arquivos",
+                        "painel_ia",
+                        "painel_git",
+                        "painel_abas_inferior",
+                        "_barra_central",
+                        "_editor_empty_state",
+                    ):
                         w = getattr(janela, attr, None)
                         if w and hasattr(w, "atualizar_tema"):
                             try:

@@ -1,4 +1,4 @@
-# 📁 COMPARTILHADO_/_ajuda_/__init__.py
+# 📁 COMPARTILHADO_/ajuda/__init__.py
 """
 Módulo central dos botões de ajuda (?) da IDE.
 

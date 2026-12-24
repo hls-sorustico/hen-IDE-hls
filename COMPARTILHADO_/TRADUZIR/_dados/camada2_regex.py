@@ -1,3 +1,4 @@
+# 📁 COMPARTILHADO_/TRADUZIR/_dados/camada2_regex.py
 """Compatibilidade: padrões regex do tradutor oficial."""
 
 from _MOTORES_.TRADUTOR._dados.camada2_regex import PADROES

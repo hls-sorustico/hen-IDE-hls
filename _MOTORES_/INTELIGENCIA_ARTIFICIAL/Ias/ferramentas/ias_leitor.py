@@ -10,8 +10,13 @@ Estratégia:
   Isso evita explodir o contexto mandando 500 arquivos de uma vez.
 """
 
+import json
 import os
+import subprocess
 from pathlib import Path
+from COMPARTILHADO_.processos.processo_sem_console import (
+    opcoes_processo_sem_console,
+)
 from .ias_ast_scanner import escanear_projeto, indice_para_ia
 # ─────────────────────────────────────────────────────────────────────────────
 # Configuração
@@ -25,6 +30,65 @@ EXTS_TEXTO = {
 }
 
 MAX_BYTES_POR_ARQUIVO = 200_000   # 200KB por arquivo
+TIMEOUT_INVENTARIO_PACOTES = 60
+
+
+def listar_pacotes_venv(raiz: Path) -> tuple[list[dict[str, str]], str | None]:
+    """Consulta todos os pacotes da .venv do projeto, sem usar o Python da IDE."""
+    from COMPARTILHADO_.processos.venv_projeto import python_venv_projeto
+
+    python = python_venv_projeto(str(raiz))
+    if not python:
+        return [], "A .venv do projeto não está disponível."
+
+    try:
+        resultado = subprocess.run(
+            [
+                python,
+                "-m",
+                "pip",
+                "list",
+                "--format=json",
+                "--disable-pip-version-check",
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=TIMEOUT_INVENTARIO_PACOTES,
+            check=False,
+            **opcoes_processo_sem_console(capturar_saida=True),
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return [], f"Não foi possível consultar os pacotes da .venv: {exc}"
+
+    if resultado.returncode != 0:
+        detalhe = (resultado.stderr or resultado.stdout or "").strip()
+        return [], (
+            "pip list terminou com código "
+            f"{resultado.returncode}"
+            + (f": {detalhe}" if detalhe else "")
+        )
+
+    try:
+        pacotes = json.loads(resultado.stdout)
+    except json.JSONDecodeError as exc:
+        return [], f"pip list retornou JSON inválido: {exc}"
+    if not isinstance(pacotes, list) or any(
+        not isinstance(item, dict)
+        or not isinstance(item.get("name"), str)
+        or not isinstance(item.get("version"), str)
+        for item in pacotes
+    ):
+        return [], "pip list retornou uma estrutura de pacotes inválida."
+
+    return sorted(
+        (
+            {"nome": item["name"], "versao": item["version"]}
+            for item in pacotes
+        ),
+        key=lambda item: item["nome"].casefold(),
+    ), None
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Funções principais

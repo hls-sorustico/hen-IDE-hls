@@ -23,6 +23,15 @@ from .embedder import Embedder
 # Dimensão do modelo all-MiniLM-L6-v2
 _DIM = 384
 
+EXTENSOES_INDEXAVEIS = {
+    ".py", ".pyi", ".js", ".jsx", ".ts", ".tsx", ".json", ".jsonc",
+    ".yaml", ".yml", ".toml", ".md", ".markdown", ".txt", ".html",
+    ".htm", ".css", ".scss", ".sass", ".less", ".xml", ".ini", ".cfg",
+    ".conf", ".sh", ".bat", ".ps1", ".sql", ".c", ".h", ".cpp", ".hpp",
+    ".cc", ".cxx", ".cs", ".java", ".go", ".rs", ".rb", ".php", ".vue",
+    ".svelte",
+}
+
 class IndiceVetorial:
     """
     Índice FAISS para busca semântica no projeto hen.
@@ -225,7 +234,7 @@ class IndiceVetorial:
 
     def esta_atualizado(self, caminhos: list) -> bool:
         """
-        Retorna True se nenhum arquivo .py foi modificado após o timestamp
+        Retorna True se nenhum arquivo indexável foi modificado após o timestamp
         do índice. Usado por _FaissIndexWorker para skip quando tudo está atual.
         """
         if self._timestamp == 0.0:
@@ -233,7 +242,7 @@ class IndiceVetorial:
         if self._indice is None or self._indice.ntotal == 0:
             return False
         for caminho in caminhos:
-            if not str(caminho).endswith(".py"):
+            if Path(caminho).suffix.lower() not in EXTENSOES_INDEXAVEIS:
                 continue
             try:
                 if Path(caminho).stat().st_mtime > self._timestamp:

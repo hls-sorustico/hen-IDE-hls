@@ -1,3 +1,4 @@
+# 📁 _NUCLEO_/APP/painel_motor_indisponivel.py
 """Placeholder visual comum para motores desativados ou indisponíveis."""
 
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget

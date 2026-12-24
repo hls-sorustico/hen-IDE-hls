@@ -13,6 +13,20 @@
 import re
 PADROES: list[tuple[re.Pattern, str]] = [
 
+    # ── pandas — truth value ──────────────────────────────────────────────────
+    (re.compile(
+        r"The truth value of a Series is ambiguous\. "
+        r"Use a\.empty, a\.bool\(\), a\.item\(\), a\.any\(\) or a\.all\(\)",
+        re.I,
+    ), "O valor verdade de uma série é ambíguo. "
+       "Utilize a.empty, a.bool(), a.item(), a.any() ou a.all()"),
+    (re.compile(
+        r"The truth value of a DataFrame is ambiguous\. "
+        r"Use a\.empty, a\.bool\(\), a\.item\(\), a\.any\(\) or a\.all\(\)",
+        re.I,
+    ), "O valor verdade de um dataframe é ambíguo. "
+       "Utilize a.empty, a.bool(), a.item(), a.any() ou a.all()"),
+
     # ── NameError ─────────────────────────────────────────────────────────────
     (re.compile(r"NameError:\s*name\s+'([^']+)'\s+is not defined", re.I),
      r"NameError: nome '\1' não está definido"),
@@ -63,7 +77,7 @@ PADROES: list[tuple[re.Pattern, str]] = [
 
     # ── ModuleNotFoundError ───────────────────────────────────────────────────
     (re.compile(r"ModuleNotFoundError:\s*No module named\s+'([^']+)'", re.I),
-     r"ModuleNotFoundError: módulo '\1' não encontrado"),
+     r"ModuleNotFoundError: '\1'"),
 
     # ── ImportError ───────────────────────────────────────────────────────────
     (re.compile(r"ImportError:\s*cannot import name\s+'([^']+)'\s+from\s+'([^']+)'", re.I),
@@ -91,14 +105,14 @@ PADROES: list[tuple[re.Pattern, str]] = [
 
     # ── ZeroDivisionError ─────────────────────────────────────────────────────
     (re.compile(r"ZeroDivisionError:\s*division by zero", re.I),
-     "ZeroDivisionError: divisão por zero"),
+     "ZeroDivisionError: divisor igual a zero"),
 
     (re.compile(r"ZeroDivisionError:\s*(.+)", re.I),
      r"ZeroDivisionError: \1"),
 
     # ── RecursionError / RuntimeError ─────────────────────────────────────────
     (re.compile(r"RecursionError:\s*maximum recursion depth exceeded", re.I),
-     "RecursionError: profundidade máxima de recursão excedida"),
+     "RecursionError: limite de recursão excedido"),
 
     (re.compile(r"RuntimeError:\s*maximum recursion depth exceeded", re.I),
      "RuntimeError: profundidade máxima de recursão excedida"),
@@ -109,7 +123,7 @@ PADROES: list[tuple[re.Pattern, str]] = [
 
     # ── FileNotFoundError ─────────────────────────────────────────────────────
     (re.compile(r"FileNotFoundError:\s*\[Errno \d+\]\s*No such file or directory:\s*'([^']+)'", re.I),
-     r"FileNotFoundError: arquivo ou diretório inexistente: '\1'"),
+     r"FileNotFoundError: '\1'"),
 
     (re.compile(r"FileNotFoundError:\s*\[WinError \d+\]\s*[^:]+:\s*'([^']+)'", re.I),
      r"FileNotFoundError: arquivo não encontrado: '\1'"),
@@ -136,7 +150,10 @@ PADROES: list[tuple[re.Pattern, str]] = [
     (re.compile(r"TimeoutError:\s*(.+)", re.I),
      r"TimeoutError: tempo esgotado — \1"),
 
-    (re.compile(r"ConnectionRefusedError:\s*(.+)", re.I),
+    (re.compile(r"ConnectionRefusedError:\s*\[Errno (\d+)\]\s*Connection refused", re.I),
+     r"ConnectionRefusedError: falha ao conectar (errno \1)"),
+
+    (re.compile(r"ConnectionRefusedError:(?!\s*falha ao conectar)\s*(.+)", re.I),
      r"ConnectionRefusedError: conexão recusada — \1"),
 
     (re.compile(r"ConnectionResetError:\s*(.+)", re.I),

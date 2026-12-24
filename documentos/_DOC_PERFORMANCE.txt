@@ -1,4 +1,4 @@
-# hen-basic/nucleo/_DOC_PERFORMANCE.txt
+# 📁 documentos/_DOC_PERFORMANCE.txt
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
   hen IDE — LOG DE PERFORMANCE
   Última atualização: 2026-11-30 (auditoria noconsole, PTY e encerramento do indexador)
@@ -286,7 +286,7 @@ FATOS CONFIRMADOS NO CÓDIGO
 • Foram encontradas chamadas sem o helper em
   _MOTORES_/Git/c__git_ui_projeto/_projeto.py (git describe, em
   _ao_salvar quando não há VERSION) e no build_ci.py gerado por
-  _MOTORES_.EXECUTAVEL/release/gerador_workflow.py (version-file/PyInstaller; executado
+  _MOTORES_.DISTRIBUIR/release/gerador_workflow.py (version-file/PyInstaller; executado
   no workflow de release, não no runtime normal da IDE).
 • Outros subprocessos sem o helper são lançadores intencionais de navegador/
   Explorer/abridor do sistema: _MOTORES_/Git/a__git_ui_entrar.py

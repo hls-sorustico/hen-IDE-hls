@@ -1,4 +1,4 @@
-# _MOTORES_.EDITORES/Mult_Linguas/HTML/__init__.py
+# 📁 _MOTORES_/EDITORES/Mult_Linguas/HTML/__init__.py
 from __future__ import annotations
 import re
 from PySide6.QtGui import QSyntaxHighlighter, QTextDocument
@@ -15,7 +15,7 @@ class HTMLProvider(LanguageProvider):
     lint             = False
     autocomplete     = 'none'
 
-    # F1 abre HTMLVisorTerminal (botão de abrir no navegador + auto-atualizar)
+    # F1 abre HTMLVisorTerminal (preview interno via NÚCLEO + auto-atualizar)
     can_run       = True
     run_extensoes = ['.html', '.htm']
 

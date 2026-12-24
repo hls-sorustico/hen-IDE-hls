@@ -1,3 +1,4 @@
+# 📁 _NUCLEO_/APP/host_adapter_utils.py
 """Helpers compartilhados pelos adaptadores de serviços da MainWindow."""
 
 from __future__ import annotations

@@ -1,4 +1,4 @@
-# 📁 _MOTORES_.EDITORES/Funcionalidades/find_references.py
+# 📁 _MOTORES_/EDITORES/Funcionalidades/find_references.py
 # -*- coding: utf-8 -*-
 """
 Find References — mostra todos os usos de um símbolo no projeto.

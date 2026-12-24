@@ -1,4 +1,4 @@
-# 📁 _MOTORES_.TERMINAIS/Debug/cliente_dap.py
+# 📁 _MOTORES_/TERMINAIS/Debug/cliente_dap.py
 """
 Cliente DAP (Debug Adapter Protocol) para integração com debugpy.
 

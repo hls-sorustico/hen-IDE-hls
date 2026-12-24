@@ -1,3 +1,4 @@
+# 📁 _NUCLEO_/APP/shared_venv_host_adapter.py
 """Adaptador da MainWindow para o contrato SharedVenvHost."""
 
 from __future__ import annotations

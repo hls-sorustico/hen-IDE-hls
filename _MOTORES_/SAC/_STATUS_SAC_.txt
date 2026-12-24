@@ -1,21 +1,41 @@
+# 📁 _MOTORES_/SAC/_STATUS_SAC_.txt
 # Estado atual do SAC
 
-Última atualização: 2026-11-23
+Última atualização: 2026-12-22
 
 ## Implementado
 
 - Nome oficial: SAC — Sistema de Análise e Conhecimento.
 - Pacote atual: `_MOTORES_/SAC/`; módulos principais usam o prefixo `sac_`.
 - Dados do projeto em `.hen/sac/`; arquivos internos em `.hen/sac/_dados_/`.
+- Preferências globais em `AppData/configuracoes/sac.json`; migra valores do
+  antigo `nucleo.json` sem remover a origem nem sobrescrever preferências atuais.
+- Cabeçalhos configuráveis por modo (nome, texto ou ambos) e linha em branco,
+  nas preferências do painel SAC.
+- Cabeçalhos de arquivos do projeto usam caminhos relativos à raiz; criação
+  pela árvore e primeiro salvamento de arquivos novos respeitam esse caminho.
 - Migração de `.hen/nucleo/` copia dados existentes sem apagar a origem nem
   sobrescrever arquivos no destino; arquivos de credenciais e segredos são
   ignorados.
 - Indexação AST incremental e diagnóstico estrutural sem IA.
+- Diagnóstico usa limites e opções do `sac.json` ativo; a análise completa
+  aplica `.gitignore` da raiz, exclusões configuradas e pastas locais
+  técnicas, mantendo `tests/`, `_NUCLEO_` e `SAC` por padrão e preservando
+  `CHANGELOG.md`, `VERSION` e `iNTRO/` de regras do `.gitignore`.
+- Grafo e relatório resolvem imports locais por caminho de módulo; o relatório
+  separa a contagem de arquivos Python das linhas dos arquivos de texto e
+  sinaliza arquivos Python com erro de leitura/sintaxe. Os totais distinguem
+  arquivos de teste e produção; alertas de função sem referência são
+  heurísticos e ausência de `__init__.py` é informativa.
+- Backup das configurações corrige os nomes dos helpers de log e tem testes
+  para sucesso e falha de cópia.
 - Contexto persistente para IA, incluindo notas do projeto, alertas e histórico.
 - Atualização sob demanda de `.hen/sac/_DOC_PERFORMANCE.txt` a partir das notas;
   o log também pode ser incluído nas chamadas de IA.
 - Documentação, README, estrutura para site e docstrings assistidos por IA.
 - Formatação de código e painéis de projeto/terminal disponíveis.
+- Atalhos do SAC: `Ctrl+Alt+H` atualiza cabeçalhos e `Ctrl+Alt+Shift+F`
+  formata o projeto inteiro; `Ctrl+Alt+F` continua formatando o editor ativo.
 - Adaptador da `MainWindow` presente em `_NUCLEO_/APP/sac_host_adapter.py`.
 - Aliases legados como `NucleoProjeto` e `PainelNucleoTerminal` ainda existem
   para compatibilidade.
@@ -28,6 +48,10 @@
   IDE.
 - O grafo de dependências se concentra em Python; HTML, CSS, JavaScript e
   TypeScript precisam de parsers próprios.
+- A leitura compartilhada de `.gitignore` considera somente o arquivo da raiz;
+  arquivos `.gitignore` aninhados ainda não são combinados.
+- Avisos de função sem referência não detectam todos os usos
+  dinâmicos/reflexivos.
 - O SAC oferece `gerar_para_commit()` e o adaptador oferece
   `notificar_commit()`, mas não foi encontrada neste workspace uma chamada que
   conecte essa notificação ao fluxo de push do Git. A integração automática

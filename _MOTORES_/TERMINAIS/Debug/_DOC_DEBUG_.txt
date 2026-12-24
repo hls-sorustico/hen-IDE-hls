@@ -1,4 +1,4 @@
-# 📁 _MOTORES_.TERMINAIS/Debug/_DOC_DEBUG_.txt
+# 📁 _MOTORES_/TERMINAIS/Debug/_DOC_DEBUG_.txt
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 hen IDE — Sub-módulo _MOTORES_.TERMINAIS/Debug/

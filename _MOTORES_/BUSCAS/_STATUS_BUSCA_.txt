@@ -1,4 +1,4 @@
-# 📁 _MOTORES_.BUSCAS/_STATUS_MOTORES_/busca.txt
+# 📁 _MOTORES_/BUSCAS/_STATUS_BUSCA_.txt
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
   _MOTORES_.BUSCAS — STATUS DO MÓDULO

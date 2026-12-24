@@ -34,6 +34,8 @@ Se a solicitação for simples (pergunta factual, conversa casual), use:
 
 
 class PlanejadorWorker(_WorkerBase):
+    papel = "planejador"
+
     plano_pronto = Signal(str)
     erro         = Signal(str)
 

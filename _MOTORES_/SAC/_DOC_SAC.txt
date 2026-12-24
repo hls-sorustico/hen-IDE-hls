@@ -1,3 +1,4 @@
+# 📁 _MOTORES_/SAC/_DOC_SAC.txt
 # SAC — Sistema de Análise e Conhecimento
 
 ## Identidade
@@ -10,8 +11,9 @@ projetos que a IDE abre.
 
 ## O que faz
 
-- Indexa código Python e atualiza o índice incrementalmente.
-- Detecta problemas estruturais por AST, sem chamar IA.
+- Indexa arquivos Python e atualiza o índice incrementalmente.
+- Detecta problemas estruturais por AST, sem chamar IA, usando os limites e
+  opções de alerta da seção `diagnostico` do `sac.json` ativo.
 - Mantém contexto e histórico do projeto para outras inteligências artificiais.
 - Inclui contexto do projeto nas chamadas de IA e atualiza um log de performance
   a partir das notas do usuário quando essa ação é solicitada.
@@ -28,8 +30,12 @@ O pacote atual do subsistema é `_MOTORES_/SAC/`. Seus principais componentes s�
 
 - `sac_projeto.py`: orquestra índice, diagnóstico e conhecimento do projeto;
   exporta `SACProjeto`.
-- `sac_indice.py`: análise AST e atualização incremental do índice.
-- `sac_diagnostico.py`: diagnósticos estruturais sem IA.
+- `sac_indice.py`: análise AST e atualização incremental do índice Python;
+  respeita exclusões configuradas, caches/ambientes e o `.gitignore`, mantendo
+  `tests/` indexada por padrão e resolvendo imports por caminho de módulo.
+- `sac_diagnostico.py`: diagnósticos estruturais sem IA; limites e alertas
+  vêm da configuração SAC ativa. Avisos de função sem chamada são heurísticos,
+  e a ausência de `__init__.py` é informativa, não um defeito garantido.
 - `sac_conhecimento.py`: contexto persistente, documentos e histórico.
 - `sac_ia.py`: chamadas de IA e prompts editáveis.
 - `sac_documentador.py`: documentação do projeto e materiais de publicação.
@@ -61,6 +67,45 @@ entradas já registradas não são repetidas.
 O nome antigo `.hen` continua excluído das varreduras para evitar que dados
 legados sejam indexados.
 
+### Escopo da análise e exclusões
+
+- A análise AST e o grafo de dependências cobrem arquivos `.py`; outros tipos
+  de texto entram apenas na soma de linhas definida por `indice.extensoes_texto`.
+- A varredura aplica as regras do `.gitignore` da raiz do projeto, as listas de
+  exclusão de `formatar` e `indice` no `sac.json` ativo e exclusões permanentes
+  para metadados, ambientes virtuais, caches e saídas comuns de build.
+- Pastas de código do projeto, como `_NUCLEO_`, `SAC` e `tests/`, não são
+  ignoradas apenas pelo nome. Testes entram na análise, salvo exclusão
+  explícita pelo `.gitignore` ou pela configuração do SAC.
+- Para o SAC, regras do `.gitignore` não ocultam `CHANGELOG.md`, `VERSION` e
+  conteúdo em `iNTRO/`; exclusões explícitas da configuração e pastas técnicas
+  continuam sendo respeitadas.
+- O SAC e DISTRIBUIR usam o leitor comum em `COMPARTILHADO_/gitignore.py`;
+  a leitura considera o `.gitignore` da raiz, não arquivos aninhados.
+- Uma análise completa reconstrói o índice, removendo referências a arquivos
+  apagados ou excluídos desde a análise anterior.
+
+### Alertas e interpretação
+
+- `limite_linhas_funcao`, `limite_linhas_arquivo` e
+  `limite_arquivos_pasta` controlam os limites correspondentes; os alertas
+  de arquivos grandes, funções longas, pastas densas, funções sem referência,
+  ciclos e pastas sem `__init__.py` podem ser ligados/desligados pelos campos
+  `alertar_*`. O painel de configurações grava esses valores no arquivo ativo
+  do usuário; `CONFIGURA_/sac.json` é apenas o modelo.
+- O relatório diferencia linhas dos arquivos Python indexados das linhas
+  somadas em todas as extensões de texto configuradas (incluindo Python); não
+  chama a contagem Python de total de arquivos do projeto. As estatísticas
+  também distinguem arquivos de teste e produção, inclusive por pasta.
+- O alerta de funções sem referência é uma heurística estática, não prova de
+  código morto. Usos dinâmicos ou externos podem não ser encontrados.
+- A resolução de ciclos usa caminhos de módulos Python, evitando comparar
+  arquivos distintos somente pelo nome-base. Somente ciclos mútuos encontrados
+  estaticamente são listados.
+- Pastas Python sem `__init__.py` são informativas: podem ser namespace
+  packages válidos.
+- Erros de leitura ou sintaxe encontrados ao indexar são mostrados no relatório.
+
 ## Integração com IA
 
 - O papel atual de provedor de IA é `sac`.
@@ -68,8 +113,21 @@ legados sejam indexados.
   `nucleo` antes do fallback local Ollama.
 - Prompts atuais ficam em `sac_prompts.json`; o arquivo antigo é copiado se o
   novo ainda não existir.
-- A camada de configuração atual é `gerenciador_sac`; enquanto a IDE não tiver
-  esse módulo, o SAC aceita `gerenciador_nucleo`.
+- A configuração global ativa fica em `AppData/configuracoes/sac.json`
+  (template em `CONFIGURA_/sac.json`, com comentários `//`). O SAC aceita o
+  `nucleo.json` legado enquanto ele existir. `Ctrl+7` abre o `sac.json` sem
+  sobrescrever edições do usuário. `ConfiguracaoSAC` relê o arquivo quando ele
+  muda; os limites e flags de diagnóstico valem na próxima análise.
+- A seção `cabecalhos` define nome, destaque, texto multilinha e extensões.
+  O formato Markdown usa comentários HTML para não criar títulos; `.json`
+  só é processado quando solicitado, pois comentários invalidam JSON.
+- Cabeçalhos de arquivos dentro de um projeto usam o caminho relativo à raiz
+  (por exemplo, `src/utils.py`); arquivos novos salvos pelo editor também
+  recebem o cabeçalho na primeira gravação, se estiverem dentro do projeto.
+- O mesmo gerador é usado ao criar arquivos pela árvore do editor e ao criar
+  arquivos de templates na tela de boas-vindas. Blocos existentes são
+  atualizados somente quando reconhecidos estruturalmente; ambiguidades são
+  reportadas sem apagar conteúdo.
 - O contexto enviado à IA pode incluir `projeto.md`, `decisoes.md`, as notas do
   usuário, alertas, o estado do SAC e as últimas linhas do `historico.md`.
 - Se `_DOC_PERFORMANCE.txt` existir e tiver o marcador `LOG DE PERFORMANCE`,
@@ -114,7 +172,10 @@ legados sejam indexados.
 - Não chamar IA automaticamente a cada salvamento.
 - Manter o histórico acumulativo.
 - Não executar código do usuário no ambiente virtual da IDE.
-- Não indexar `.hen`, `.git`, ambientes virtuais ou caches.
+- Não indexar `.hen`, `.git`, ambientes virtuais, caches nem caminhos excluídos
+  pelas preferências do projeto ou pelo `.gitignore`. A pasta `tests/` não é
+  excluída por padrão. O indexador preserva materiais úteis como `CHANGELOG.md`,
+  `VERSION` e `iNTRO/` mesmo se constarem no `.gitignore`.
 
 ## Limitação conhecida
 

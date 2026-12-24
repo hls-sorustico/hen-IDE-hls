@@ -1,4 +1,4 @@
-# 📁 _MOTORES_/Git/git_ui_utils.py
+# 📁 _MOTORES_/GITS/git_ui_utils.py
 
 import threading
 from PySide6.QtCore import Qt, Signal, QObject

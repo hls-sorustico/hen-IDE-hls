@@ -1,4 +1,4 @@
-# _MOTORES_.EDITORES/Mult_Linguas/JSON/outline.py
+# 📁 _MOTORES_/EDITORES/Mult_Linguas/JSON/outline.py
 """
 Funções de análise de outline para JSON.
 Extraídas de _MOTORES_.EDITORES/Outline/painel_outline.py na Fase 2.

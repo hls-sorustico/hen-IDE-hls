@@ -1,4 +1,4 @@
-# 📁 COMPARTILHADO_/hen_context_menu.py
+# 📁 COMPARTILHADO_/UTILITARIOS/hen_context_menu.py
 """
 Menu de contexto universal da hen IDE.
 Cores vêm de thema.json > "menu_contexto".

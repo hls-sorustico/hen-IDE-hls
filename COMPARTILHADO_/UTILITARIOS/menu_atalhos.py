@@ -1,3 +1,4 @@
+# 📁 COMPARTILHADO_/UTILITARIOS/menu_atalhos.py
 """Registro de rótulos de menu vinculados ao cache de atalhos."""
 
 

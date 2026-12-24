@@ -1,4 +1,4 @@
-# 📁 _MOTORES_/FileTree/_workers.py
+# 📁 _NUCLEO_/FILE_TREE/_workers.py
 """
 Worker Git — executa `git status --porcelain` em QThread separada.
 """
@@ -9,6 +9,32 @@ import time
 
 from PySide6.QtCore import QObject, QThread, Signal
 from COMPARTILHADO_.processos.processo_sem_console import opcoes_processo_sem_console
+from ._tooltip_pastas import contar_conteudo_pasta
+
+
+class _WorkerTooltipPasta(QObject):
+    """Conta recursivamente uma pasta sem bloquear a thread da interface."""
+
+    concluido = Signal(str, object, int)
+    finalizado = Signal()
+
+    def __init__(self, caminho: str, geracao: int, limite: int = 20_000):
+        super().__init__()
+        self._caminho = caminho
+        self._geracao = geracao
+        self._limite = limite
+
+    def rodar(self):
+        try:
+            resultado = contar_conteudo_pasta(
+                self._caminho,
+                limite=self._limite,
+                cancelado=lambda: QThread.currentThread().isInterruptionRequested(),
+            )
+            if resultado is not None and not QThread.currentThread().isInterruptionRequested():
+                self.concluido.emit(self._caminho, resultado, self._geracao)
+        finally:
+            self.finalizado.emit()
 
 
 class _WorkerTamanhoPasta(QObject):
@@ -21,7 +47,7 @@ class _WorkerTamanhoPasta(QObject):
     varredura). Por isso roda aqui, fora da thread da UI.
     """
 
-    concluido = Signal(float, float)  # tamanho_projeto_mb, tamanho_venv_mb
+    concluido = Signal(str, float, float)  # caminho, tamanho_projeto_mb, tamanho_venv_mb
 
     def __init__(self, caminho_projeto: str, caminho_venv: str | None):
         super().__init__()
@@ -61,7 +87,11 @@ class _WorkerTamanhoPasta(QObject):
             tamanho_venv = self._tamanho_pasta(self._caminho_venv)
             if tamanho_venv is None:
                 return
-        self.concluido.emit(tamanho_proj, tamanho_venv)
+        self.concluido.emit(
+            self._caminho_projeto,
+            tamanho_proj,
+            tamanho_venv,
+        )
 
 
 class _WorkerGit(QObject):

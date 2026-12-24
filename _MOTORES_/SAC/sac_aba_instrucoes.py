@@ -1,6 +1,7 @@
-# _MOTORES_/SAC/sac_aba_instrucoes.py
+# 📁 _MOTORES_/SAC/sac_aba_instrucoes.py
 from CONFIGURA_ import FONTE_MONO, FONTE_MONO_FALLBACK
 from CONFIGURA_.gerenciador_tema import tema_global
+from COMPARTILHADO_.ajuda.atalhos import tecla_de
 """
 Aba de instruções do SAC — exibida no painel terminal central.
 
@@ -66,7 +67,11 @@ diretamente no arquivo <code>.py</code>.<br>
 <h3>{ICO_FORMATAR} Formatar código</h3>
 <p>Executa o formatador <code>black</code> no venv do projeto (nunca no venv da IDE).
 Requer que o projeto tenha um venv ativo com <code>black</code> instalado.<br>
-Atalho: <code>Ctrl+Alt+F</code></p>
+Atalho: <code>{ATALHO_FORMATAR}</code></p>
+
+<h3>{ICO_CABECALHOS} Atualizar cabeçalhos</h3>
+<p>Sincroniza os cabeçalhos conforme as extensões configuradas no SAC.<br>
+Atalho: <code>{ATALHO_CABECALHOS}</code></p>
 
 <h3>{ICO_EXPORTAR} Exportar completo</h3>
 <p>Gera os arquivos do SAC de uma vez: índice, documentação e
@@ -74,9 +79,12 @@ o arquivo <code>PROJ.md</code> com a visão geral do projeto.<br>
 Também é acionado automaticamente após um <span class="ok">push</span> para o GitHub.</p>
 
 <h2>Configuração do SAC</h2>
-<p>Os valores de formatação e indexação são lidos pela camada de configuração
-da IDE. A configuração legada <code>nucleo.json</code> continua aceita durante
-a transição. Abra com <code>Ctrl+7</code> ou pelo menu Projeto.</p>
+<p>Os valores de formatação, indexação e cabeçalhos são lidos de
+<code>sac.json</code>. A configuração legada <code>nucleo.json</code> continua
+aceita durante a transição. Abra com <code>Ctrl+7</code> ou pelo menu Projeto.</p>
+<p>Os cabeçalhos podem ser limitados por extensão. Em Markdown, o SAC usa
+comentários HTML para não transformar linhas em títulos. Evite adicionar
+<code>.json</code> à lista: comentários deixam o arquivo inválido como JSON.</p>
 
 <h3>Seção <code>"ia"</code></h3>
 <ul>
@@ -120,11 +128,14 @@ class AbaInstrucoes(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         texto = _TEMPLATE_INSTRUCOES.format(
+            ATALHO_FORMATAR=tecla_de("sac::FormatarProjeto"),
+            ATALHO_CABECALHOS=tecla_de("sac::AtualizarCabecalhos"),
             ICO_SAC      = _ico_html("mdi.hexagon"),
             ICO_INDEXAR  = _ico_html("mdi.magnify"),
             ICO_DOC      = _ico_html("mdi.file-document"),
             ICO_DOCSTR   = _ico_html("mdi.text-box-plus-outline"),
             ICO_FORMATAR = _ico_html("mdi.wrench"),
+            ICO_CABECALHOS = _ico_html("mdi.file-edit-outline"),
             ICO_EXPORTAR = _ico_html("mdi.export"),
             ICO_ALERTA   = _ico_html("mdi.alert"),
             ICO_IA       = _ico_html("mdi.robot"),

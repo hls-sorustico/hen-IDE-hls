@@ -1,4 +1,4 @@
-# 📁 _MOTORES_.EDITORES/Outline/__init__.py
+# 📁 _MOTORES_/EDITORES/Outline/__init__.py
 from .delegate_outline import _DelegateOutline
 from .item_outline    import ItemOutline
 from .painel_outline  import PainelOutline

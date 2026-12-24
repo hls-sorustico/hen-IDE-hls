@@ -1,4 +1,4 @@
-# _MOTORES_.EDITORES/Mult_Linguas/YAML/outline.py
+# 📁 _MOTORES_/EDITORES/Mult_Linguas/YAML/outline.py
 """
 Funções de análise de outline para YAML.
 Extraídas de _MOTORES_.EDITORES/Outline/painel_outline.py na Fase 2.

@@ -1,3 +1,4 @@
+# 📁 _MOTORES_/TERMINAIS/powershell/ARQUITETURA_POWERSHELL.txt
 Arquitetura modular do terminal PowerShell
 ==========================================
 
@@ -13,9 +14,11 @@ Arquivos
 - commands.py: envia comandos e configura o shell para o projeto, incluindo
   ambiente Python/.venv, encoding UTF-8 e apresentação do cabeçalho/prompt.
 - output.py: consome saída do processo, reconhece setup/prompt e instalações,
-  traduz texto e renderiza ANSI, controles de cursor e links no QTextEdit.
-- input.py: trata eventos Qt, teclas/atalhos, menu de contexto, busca e
-  autocomplete de arquivos e módulos.
+  renderiza controles/cursor ANSI (incluindo CUP `CSI row;column H/f`) e links
+  no QTextEdit; saída de TTY mantém o texto original para não invalidar as
+  colunas de redesenho do PSReadLine.
+- input.py: trata eventos Qt, teclas/atalhos, colagem encaminhada ao TTY,
+  menu de contexto, busca e autocomplete de arquivos e módulos.
 - servers.py: detecta servidores locais, persiste o rastreamento e oferece ações
   para encerrar processos/portas.
 

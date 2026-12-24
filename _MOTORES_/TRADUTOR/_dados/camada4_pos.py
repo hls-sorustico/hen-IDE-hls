@@ -17,13 +17,12 @@ from .camada0_pre import _Cofre
 # Mantemos o nome original da exceção + mensagem traduzida.
 
 _REDUNDANCIAS: list[tuple[re.Pattern, str]] = [
-    (re.compile(r'Divisão por zero:\s*divisão por zero',                  re.I), 'ZeroDivisionError: divisão por zero'),
+    (re.compile(r'Divisão por zero:\s*divisor igual a zero',              re.I), 'Erro de divisão por zero: divisor igual a zero'),
     (re.compile(r'Divisão por zero:\s*divisão de ponto flutuante',        re.I), 'ZeroDivisionError: divisão de ponto flutuante por zero'),
     (re.compile(r'Divisão por zero:\s*divisão inteira',                   re.I), 'ZeroDivisionError: divisão inteira por zero'),
     (re.compile(r'Erro de memória:\s*memória insuficiente',               re.I), 'MemoryError: memória insuficiente'),
     (re.compile(r'Erro de memória:\s*erro de memória',                    re.I), 'MemoryError: erro de memória'),
     (re.compile(r'Arquivo não encontrado:\s*arquivo não encontrado',      re.I), 'FileNotFoundError: arquivo não encontrado'),
-    (re.compile(r'Arquivo não encontrado:\s*arquivo ou diretório',        re.I), 'FileNotFoundError: arquivo ou diretório inexistente'),
     (re.compile(r'Módulo não encontrado:\s*módulo',                       re.I), 'ModuleNotFoundError: módulo'),
     (re.compile(r'Erro de índice:\s*índice de',                           re.I), 'IndexError: índice de'),
     (re.compile(r'Erro de sintaxe:\s*sintaxe inválida',                   re.I), 'SyntaxError: sintaxe inválida'),
@@ -52,9 +51,7 @@ _REDUNDANCIAS: list[tuple[re.Pattern, str]] = [
     (re.compile(r'Erro de decodificação Unicode:\s*erro de decodificação',re.I), 'UnicodeDecodeError: erro de decodificação unicode'),
     (re.compile(r'Erro de codificação Unicode:\s*erro de codificação',    re.I), 'UnicodeEncodeError: erro de codificação unicode'),
     (re.compile(r'Erro de estouro:\s*erro de estouro',                    re.I), 'OverflowError: resultado muito grande'),
-    (re.compile(r'Erro de recursão:\s*profundidade máxima',               re.I), 'RecursionError: profundidade máxima de recursão excedida'),
     (re.compile(r'Erro em tempo de execução:\s*erro em tempo de execução',re.I), 'RuntimeError: erro em tempo de execução'),
-    (re.compile(r'Variável local não vinculada:\s*variável local',        re.I), 'UnboundLocalError: variável local usada antes de ser definida'),
     (re.compile(r'Conexão recusada:\s*conexão recusada',                  re.I), 'ConnectionRefusedError: conexão recusada'),
     (re.compile(r'Conexão resetada:\s*conexão resetada',                  re.I), 'ConnectionResetError: conexão resetada'),
     (re.compile(r'Conexão abortada:\s*conexão abortada',                  re.I), 'ConnectionAbortedError: conexão abortada'),
@@ -78,6 +75,45 @@ _REDUNDANCIAS: list[tuple[re.Pattern, str]] = [
 # Espaços duplos, linhas com só espaços, etc.
 _RE_ESPACOS_DUPLOS = re.compile(r'  +')
 _RE_LINHA_SO_ESPACOS = re.compile(r'^\s+$', re.MULTILINE)
+_ROTULOS_ERRO_PT = {
+    "AttributeError": "Erro de atributo",
+    "KeyError": "Erro de chave",
+    "TypeError": "Erro de tipo",
+    "ValueError": "Erro de valor",
+    "IndexError": "Erro de índice",
+    "NameError": "Erro de nome",
+    "ImportError": "Erro de importação",
+    "ModuleNotFoundError": "Módulo não encontrado",
+    "FileNotFoundError": "Arquivo não encontrado",
+    "PermissionError": "Erro de permissão",
+    "IsADirectoryError": "É um diretório",
+    "NotADirectoryError": "Não é um diretório",
+    "FileExistsError": "Arquivo já existe",
+    "OSError": "Erro do sistema operacional",
+    "IOError": "Erro de E/S",
+    "EOFError": "Erro de fim de arquivo",
+    "UnicodeDecodeError": "Erro de decodificação Unicode",
+    "UnicodeEncodeError": "Erro de codificação Unicode",
+    "ZeroDivisionError": "Erro de divisão por zero",
+    "OverflowError": "Erro de estouro",
+    "MemoryError": "Erro de memória",
+    "RecursionError": "Erro de recursão",
+    "RuntimeError": "Erro em tempo de execução",
+    "StopIteration": "Iteração encerrada",
+    "NotImplementedError": "Não implementado",
+    "SyntaxError": "Erro de sintaxe",
+    "IndentationError": "Erro de indentação",
+    "TabError": "Erro de tabulação",
+    "UnboundLocalError": "Variável local não vinculada",
+    "ConnectionRefusedError": "Conexão recusada",
+    "ConnectionResetError": "Conexão resetada",
+    "ConnectionAbortedError": "Conexão abortada",
+    "TimeoutError": "Tempo esgotado",
+    "BrokenPipeError": "Pipe quebrado",
+    "DeprecationWarning": "Aviso de descontinuação",
+    "RuntimeWarning": "Aviso de tempo de execução",
+    "UserWarning": "Aviso do usuário",
+}
 
 def restaurar(texto: str, cofre: "_Cofre | dict") -> str:
     """
@@ -100,6 +136,17 @@ def remover_redundancias(texto: str) -> str:
         texto = padrao.sub(substituto, texto)
 
     return texto
+
+
+def traduzir_rotulos_erros(texto: str) -> str:
+    """Traduz nomes de exceção no início de linhas de diagnóstico."""
+    for nome, rotulo in _ROTULOS_ERRO_PT.items():
+        padrao = re.compile(
+            rf"(?m)^([ \t]*){re.escape(nome)}(?=:|[ \t]*$)"
+        )
+        texto = padrao.sub(rf"\1{rotulo}", texto)
+    return texto
+
 
 def corrigir_capitalizacao(texto: str) -> str:
     """

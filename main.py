@@ -1,6 +1,6 @@
+
 # main.py
 """
-
 Ponto de entrada da IDE hen-basic-ide.
 Execute este arquivo para iniciar o editor.
 
@@ -136,6 +136,13 @@ def _qt_message_handler(mode, context, message):
     texto = message.strip()
     if not texto:
         return
+    if (
+        "QObject::setParent: Cannot set parent, new parent is in a different thread"
+        in texto
+    ):
+        import traceback
+        pilha = "".join(traceback.format_stack(limit=24)[:-1])
+        texto = f"{texto}\nPilha Python no ponto do aviso:\n{pilha}"
     try:
         from LOG_.traducao_legivel import incluir_traducao_legivel
         texto = incluir_traducao_legivel(texto, "LOG_/Qt")

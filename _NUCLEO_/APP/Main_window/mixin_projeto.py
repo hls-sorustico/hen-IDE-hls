@@ -1,4 +1,4 @@
-# _NUCLEO_.APP/main_window/mixin_projeto.py
+# 📁 _NUCLEO_/APP/Main_window/mixin_projeto.py
 
 
 """MixinProjeto — abrir/criar projeto, venv e salvar/abrir arquivo.
@@ -167,14 +167,34 @@ class MixinProjeto:
 
     def _abrir_pasta_appdata(self):
         from CONFIGURA_ import PASTA_APPDATA
-        from PySide6.QtWidgets import QFileDialog
-        caminho, _ = QFileDialog.getOpenFileName(
-            self,
-            "Pasta de dados hen — abrir arquivo",
-            PASTA_APPDATA,
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+
+        caminho = os.path.abspath(PASTA_APPDATA)
+        if not os.path.isdir(caminho):
+            self.statusBar().showMessage(
+                f"Pasta de dados hen não encontrada: {caminho}",
+                6000,
+            )
+            return
+
+        if not QDesktopServices.openUrl(QUrl.fromLocalFile(caminho)):
+            from LOG_.log import log
+            log.erro(
+                "mixin_projeto.py",
+                "_abrir_pasta_appdata",
+                f"Não foi possível abrir a pasta de dados do sistema: {caminho}",
+            )
+            self.statusBar().showMessage(
+                f"Não foi possível abrir a pasta de dados hen: {caminho}",
+                6000,
+            )
+            return
+
+        self.statusBar().showMessage(
+            "Pasta de dados hen aberta no gerenciador de arquivos.",
+            4000,
         )
-        if caminho:
-            self.abrir_arquivo(caminho)
 
     # ══════════════════════════════════════════════════════════════════
 
@@ -339,6 +359,7 @@ class MixinProjeto:
 
         _projeto_anterior = self.current_project_path  # IMP-02: captura antes de atualizar
         self.current_project_path = caminho
+        self._atualizar_titulo_projeto()
 
         # terminal: aparece somente ao abrir projeto, quando o motor existe.
         terminal_disponivel = self.terminal_tabs.terminal_disponivel
@@ -357,6 +378,10 @@ class MixinProjeto:
         _garantir_hen_no_gitignore(caminho)
 
         self.tabs.project_path = caminho
+        self.tabs.atualizar_cor_abas_externas()
+        for painel_abas in getattr(self, "_paineis_secundarios", ()):
+            painel_abas.project_path = caminho
+            painel_abas.atualizar_cor_abas_externas()
 
         # Invalida cache de I/O do quick-fix ao trocar de projeto
         if getattr(self.tabs, "editor_disponivel", False):
@@ -443,7 +468,7 @@ class MixinProjeto:
         _pev()
 
         # Bug #8: fecha abas de explorer do projeto ANTERIOR no painel de
-        # terminais (TarefasExplorer, ExecutavelExplorer, JsonExplorer).
+        # terminais (TarefasExplorer, ExecutavelExplorer, ReleaseExplorer, JsonExplorer).
         # Essas abas são vinculadas ao projeto e ficavam "presas" ao trocar.
         # Abas de terminal real (PowerShell/Bash) são mantidas e têm o
         # diretório de trabalho atualizado via set_project_path() acima.
@@ -453,8 +478,11 @@ class MixinProjeto:
                     "TERMINAIS", "Tarefas.tarefas_explorer"
                 ).TarefasExplorer
                 _EE = self._motor_loader.carregar_modulo(
-                    "EXECUTAVEL", "executavel_explorer"
+                    "DISTRIBUIR", "executavel_explorer"
                 ).ExecutavelExplorer
+                _RE = self._motor_loader.carregar_modulo(
+                    "DISTRIBUIR", "release_explorer"
+                ).ReleaseExplorer
                 _JE = self._motor_loader.carregar_modulo(
                     "TERMINAIS", "json_explorer"
                 ).JsonExplorer
@@ -462,7 +490,7 @@ class MixinProjeto:
                 _indices_fechar = []
                 for _i in range(self.terminal_tabs.count()):
                     _w = self.terminal_tabs.widget(_i)
-                    if isinstance(_w, (_TE, _EE, _JE)):
+                    if isinstance(_w, (_TE, _EE, _RE, _JE)):
                         # Fecha apenas abas do projeto anterior (não abas globais)
                         _cam = os.path.normcase(os.path.abspath(
                             getattr(_w, "_caminho", "") or ""
@@ -562,13 +590,7 @@ class MixinProjeto:
                     )
 
                 if _qobject_valido(terminal_atual):
-                    console = getattr(terminal_atual, "console", None)
-                    append_output = getattr(
-                        terminal_atual, "append_output", None
-                    )
-                    if _qobject_valido(console) and callable(append_output):
-                        terminais.setVisible(True)
-                        append_output(f"=== Projeto ===\n{caminho}\n\n")
+                    terminais.setVisible(True)
             except (AttributeError, RuntimeError, TypeError) as exc:
                 log.aviso(
                     "mixin_projeto.py",

@@ -1,4 +1,4 @@
-# 📁 COMPARTILHADO_/_ajuda_/conteudos/__init__.py
+# 📁 COMPARTILHADO_/ajuda/conteudos/__init__.py
 """
 Um arquivo por tela/módulo que tem botão de ajuda. Cada arquivo expõe
 uma função `texto() -> str` com o HTML (RichText) do popup.
@@ -12,6 +12,7 @@ Arquivos existentes:
 - outline.py        → árvore de símbolos e tarefas do Outline
 - painel_ia.py      → painel de Inteligência Artificial
 - painel_inferior.py → contêiner inferior esquerdo
+- sac.py            → painel SAC e preferências
 - tarefas.py        → painel de tarefas F2–F10
 - terminal.py       → painel de terminais e aba Saída
 

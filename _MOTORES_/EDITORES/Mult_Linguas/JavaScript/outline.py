@@ -1,4 +1,4 @@
-# _MOTORES_.EDITORES/Mult_Linguas/JavaScript/outline.py
+# 📁 _MOTORES_/EDITORES/Mult_Linguas/JavaScript/outline.py
 """
 Outline para JavaScript/TypeScript — regex-based (sem AST).
 Detecta: classes, funções nomeadas, métodos, arrow functions em const/let,

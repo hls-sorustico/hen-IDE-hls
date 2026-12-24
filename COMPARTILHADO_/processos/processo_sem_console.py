@@ -1,3 +1,4 @@
+# 📁 COMPARTILHADO_/processos/processo_sem_console.py
 """Opções comuns para subprocessos internos da hen IDE.
 
 Processos auxiliares não devem abrir uma janela de console no Windows.

@@ -1,3 +1,4 @@
+# 📁 _NUCLEO_/APP/Main_window/mixin_busca.py
 """MixinBusca — barra de busca global/local e navegação de resultados.
 
 Parte do pacote main_window/ — ver main_window/__init__.py.
