@@ -165,6 +165,11 @@ o usuário entenda sem conhecer o jargão do Git.
                            ConfiguracaoGitHub. Singleton config_github().
                            Salvo em PASTA_SEGURANCA/github_config.json; a conta
                            ativa fornece o token para Git, API e Release.
+                           Ao abrir um projeto, registra a conta ativa em
+                           projetos_recentes; se já houver conta registrada,
+                           restaura-a sem substituir o vínculo. Se a conta
+                           registrada não existir mais, desconecta a sessão e
+                           avisa antes de permitir uso de outra conta.
                            A validação de GET /user persiste o status e o
                            cabeçalho X-OAuth-Scopes no perfil ativo. Tokens
                            fine-grained sem esse cabeçalho ficam marcados como

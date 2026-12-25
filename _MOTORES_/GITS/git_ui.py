@@ -372,29 +372,24 @@ class PainelGitHub(QWidget):
         log.info(_ARQ, "set_projeto", f"projeto definido externamente: {caminho}")
         self._projeto_atual = self._projeto_valido(caminho)
         if self._projeto_atual:
+            cfg = config_github()
             try:
-                alvo = str(Path(self._projeto_atual).resolve()).casefold()
-                for projeto_recente in config_github().projetos_recentes():
-                    recente = projeto_recente.get("caminho", "")
-                    if (
-                        recente
-                        and str(Path(recente).resolve()).casefold() == alvo
-                    ):
-                        conta_projeto = str(
-                            projeto_recente.get("conta") or ""
-                        ).strip()
-                        if (
-                            conta_projeto
-                            and conta_projeto.casefold()
-                            != str(config_github().login or "").casefold()
-                        ):
-                            config_github().ativar_conta(conta_projeto)
-                        break
+                projeto = Path(self._projeto_atual)
+                conta_projeto, conta_disponivel = cfg.preparar_conta_projeto(
+                    projeto.name,
+                    str(projeto),
+                )
+                if conta_projeto and not conta_disponivel:
+                    self._terminal.aviso(
+                        f"A conta @{conta_projeto} salva para este projeto "
+                        "foi excluída deste dispositivo. Entre manualmente "
+                        "com outra conta para continuar."
+                    )
             except (OSError, RuntimeError, TypeError, ValueError) as exc:
                 log.aviso(
                     _ARQ,
                     "set_projeto",
-                    f"não consegui restaurar conta do projeto: {exc}",
+                    f"não consegui registrar/restaurar conta do projeto: {exc}",
                 )
 
         if not self._projeto_atual:

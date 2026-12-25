@@ -12,9 +12,11 @@ from unittest.mock import Mock, patch
 
 try:
     from _MOTORES_.GITS import git_ui
+    from _MOTORES_.GITS import git_config
     from _MOTORES_.GITS.b__git_ui_conta import GitUIConta
 except ImportError:
     git_ui = None
+    git_config = None
     GitUIConta = None
 
 
@@ -38,6 +40,7 @@ class GitUIProjectRoutingTests(unittest.TestCase):
             _tela_conta=self.tela_conta,
             _tela_projeto=self.tela_projeto,
             push_realizado=SimpleNamespace(emit=Mock()),
+            _terminal=SimpleNamespace(aviso=Mock()),
         )
         self.widget._projeto_valido = MethodType(
             git_ui.PainelGitHub._projeto_valido, self.widget
@@ -53,7 +56,11 @@ class GitUIProjectRoutingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             project = Path(temporary) / "Email_Replit"
             project.mkdir()
-            session = SimpleNamespace(esta_logado=lambda: True)
+            session = SimpleNamespace(
+                esta_logado=lambda: True,
+                login="",
+                preparar_conta_projeto=Mock(return_value=("", True)),
+            )
 
             with patch.object(git_ui, "config_github", return_value=session):
                 git_ui.PainelGitHub.set_projeto(self.widget, str(project))
@@ -64,6 +71,78 @@ class GitUIProjectRoutingTests(unittest.TestCase):
             )
             self.pilha.setCurrentIndex.assert_called_with(git_ui._TELA_PROJETO)
             self.tela_conta.set_projeto.assert_called_with(str(project.resolve()))
+
+    def test_project_open_saves_and_restores_one_of_two_fake_accounts(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            project_a = root / "Projeto A"
+            project_b = root / "Projeto B"
+            project_a.mkdir()
+            project_b.mkdir()
+            config_dir = root / "config"
+
+            with (
+                patch.object(git_config, "_PASTA", config_dir),
+                patch.object(git_config, "_ARQUIVO", config_dir / "github.json"),
+                patch.object(git_config, "_ARQUIVOS_LEGADOS", ()),
+            ):
+                cfg = git_config.ConfiguracaoGitHub()
+                cfg.registrar_sessao("fake-token-a", "conta-a", "Conta A")
+                cfg.registrar_sessao("fake-token-b", "conta-b", "Conta B")
+                cfg.ativar_conta("conta-a")
+
+                with patch.object(git_ui, "config_github", return_value=cfg):
+                    git_ui.PainelGitHub.set_projeto(
+                        self.widget, str(project_a)
+                    )
+                    cfg.ativar_conta("conta-b")
+                    git_ui.PainelGitHub.set_projeto(
+                        self.widget, str(project_b)
+                    )
+                    git_ui.PainelGitHub.set_projeto(
+                        self.widget, str(project_a)
+                    )
+
+                recentes = cfg.projetos_recentes()
+                contas_por_caminho = {
+                    Path(item["caminho"]).resolve(): item["conta"]
+                    for item in recentes
+                }
+                self.assertEqual(contas_por_caminho[project_a.resolve()], "conta-a")
+                self.assertEqual(contas_por_caminho[project_b.resolve()], "conta-b")
+                self.assertEqual(cfg.login, "conta-a")
+
+    def test_deleted_project_account_disconnects_instead_of_using_other_account(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            project = root / "Projeto"
+            project.mkdir()
+            config_dir = root / "config"
+
+            with (
+                patch.object(git_config, "_PASTA", config_dir),
+                patch.object(git_config, "_ARQUIVO", config_dir / "github.json"),
+                patch.object(git_config, "_ARQUIVOS_LEGADOS", ()),
+            ):
+                cfg = git_config.ConfiguracaoGitHub()
+                cfg.registrar_sessao("fake-token-a", "conta-a", "Conta A")
+                cfg.registrar_sessao("fake-token-b", "conta-b", "Conta B")
+                cfg.ativar_conta("conta-a")
+                cfg.adicionar_projeto_recente(
+                    "Projeto", str(project), "https://github.com/a/projeto"
+                )
+                cfg.remover_conta("conta-a")
+                cfg.ativar_conta("conta-b")
+
+                with patch.object(git_ui, "config_github", return_value=cfg):
+                    git_ui.PainelGitHub.set_projeto(self.widget, str(project))
+
+                self.assertFalse(cfg.esta_logado())
+                self.widget._terminal.aviso.assert_called_once()
+                self.assertIn(
+                    "@conta-a",
+                    self.widget._terminal.aviso.call_args.args[0],
+                )
 
     def test_authentication_and_account_switch_restore_active_project(self):
         with tempfile.TemporaryDirectory() as temporary:

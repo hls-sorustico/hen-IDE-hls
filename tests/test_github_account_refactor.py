@@ -110,6 +110,75 @@ class TestImportGitHubProjetoCompatibility(unittest.TestCase):
 
 
 class TestContaGitHubCentral(unittest.TestCase):
+    def test_abertura_de_projeto_salva_e_restaura_conta_sem_sobrescrever(self):
+        with tempfile.TemporaryDirectory() as diretorio:
+            pasta = Path(diretorio)
+            projeto_a = pasta / "Projeto A"
+            projeto_b = pasta / "Projeto B"
+            projeto_a.mkdir()
+            projeto_b.mkdir()
+            config_dir = pasta / "config"
+            with (
+                mock.patch.object(git_config, "_PASTA", config_dir),
+                mock.patch.object(
+                    git_config, "_ARQUIVO", config_dir / "github.json"
+                ),
+                mock.patch.object(git_config, "_ARQUIVOS_LEGADOS", ()),
+            ):
+                cfg = git_config.ConfiguracaoGitHub()
+                cfg.registrar_sessao("fake-token-a", "conta-a", "Conta A")
+                cfg.registrar_sessao("fake-token-b", "conta-b", "Conta B")
+                cfg.ativar_conta("conta-a")
+
+                self.assertEqual(
+                    cfg.preparar_conta_projeto("Projeto A", str(projeto_a)),
+                    ("conta-a", True),
+                )
+                cfg.ativar_conta("conta-b")
+                self.assertEqual(
+                    cfg.preparar_conta_projeto("Projeto B", str(projeto_b)),
+                    ("conta-b", True),
+                )
+                cfg.ativar_conta("conta-b")
+                self.assertEqual(
+                    cfg.preparar_conta_projeto("Projeto A", str(projeto_a)),
+                    ("conta-a", True),
+                )
+                contas = {
+                    Path(item["caminho"]).resolve(): item["conta"]
+                    for item in cfg.projetos_recentes()
+                }
+                self.assertEqual(contas[projeto_a.resolve()], "conta-a")
+                self.assertEqual(contas[projeto_b.resolve()], "conta-b")
+                self.assertEqual(cfg.login, "conta-a")
+
+    def test_abertura_desconecta_quando_conta_salva_foi_removida(self):
+        with tempfile.TemporaryDirectory() as diretorio:
+            pasta = Path(diretorio)
+            projeto = pasta / "Projeto"
+            projeto.mkdir()
+            config_dir = pasta / "config"
+            with (
+                mock.patch.object(git_config, "_PASTA", config_dir),
+                mock.patch.object(
+                    git_config, "_ARQUIVO", config_dir / "github.json"
+                ),
+                mock.patch.object(git_config, "_ARQUIVOS_LEGADOS", ()),
+            ):
+                cfg = git_config.ConfiguracaoGitHub()
+                cfg.registrar_sessao("fake-token-a", "conta-a", "Conta A")
+                cfg.registrar_sessao("fake-token-b", "conta-b", "Conta B")
+                cfg.ativar_conta("conta-a")
+                cfg.registrar_abertura_projeto("Projeto", str(projeto))
+                cfg.remover_conta("conta-a")
+                cfg.ativar_conta("conta-b")
+
+                self.assertEqual(
+                    cfg.preparar_conta_projeto("Projeto", str(projeto)),
+                    ("conta-a", False),
+                )
+                self.assertFalse(cfg.esta_logado())
+
     def test_persiste_escopos_reais_e_reseta_ao_substituir_token(self):
         with tempfile.TemporaryDirectory() as diretorio:
             pasta = Path(diretorio)

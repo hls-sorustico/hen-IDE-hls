@@ -312,14 +312,97 @@ class ConfiguracaoGitHub:
         self.salvar()
         return True
 
+    @staticmethod
+    def _caminho_projeto_normalizado(caminho: str) -> str:
+        try:
+            return str(Path(caminho).resolve()).casefold()
+        except (OSError, RuntimeError, TypeError, ValueError):
+            return str(caminho).strip().casefold()
+
+    def _projeto_recente_por_caminho(self, caminho: str) -> dict | None:
+        alvo = self._caminho_projeto_normalizado(caminho)
+        return next(
+            (
+                projeto
+                for projeto in self._dados.get("projetos_recentes", [])
+                if isinstance(projeto, dict)
+                and projeto.get("caminho")
+                and self._caminho_projeto_normalizado(
+                    str(projeto["caminho"])
+                ) == alvo
+            ),
+            None,
+        )
+
+    def registrar_abertura_projeto(
+        self,
+        nome: str,
+        caminho: str,
+        url: str = "",
+    ) -> str:
+        """Registra a conta da primeira abertura sem substituir vínculo salvo."""
+        projeto = self._projeto_recente_por_caminho(caminho)
+        conta_salva = str(projeto.get("conta") or "").strip() if projeto else ""
+        if conta_salva:
+            return conta_salva
+
+        conta = self.login
+        if projeto is None:
+            projeto = {
+                "nome": nome,
+                "caminho": caminho,
+                "url": url,
+                "conta": conta,
+            }
+            recentes = self._dados.setdefault("projetos_recentes", [])
+            recentes.insert(0, projeto)
+            del recentes[10:]
+        else:
+            projeto.update({
+                "nome": nome,
+                "caminho": caminho,
+                "url": url or projeto.get("url", ""),
+                "conta": conta,
+            })
+        self.salvar()
+        return conta
+
+    def preparar_conta_projeto(
+        self,
+        nome: str,
+        caminho: str,
+        url: str = "",
+    ) -> tuple[str, bool]:
+        """Registra a primeira conta do projeto ou restaura a já vinculada."""
+        conta = self.registrar_abertura_projeto(nome, caminho, url)
+        if not conta or self.ativar_conta(conta):
+            return conta, True
+        self.limpar_sessao()
+        return conta, False
+
     def adicionar_projeto_recente(self, nome: str, caminho: str, url: str):
         lst = self._dados.get("projetos_recentes", [])
-        lst = [p for p in lst if p.get("caminho") != caminho]
+        existente = self._projeto_recente_por_caminho(caminho)
+        conta = (
+            str(existente.get("conta") or "").strip()
+            if existente
+            else ""
+        ) or self.login
+        lst = [
+            p for p in lst
+            if not (
+                isinstance(p, dict)
+                and p.get("caminho")
+                and self._caminho_projeto_normalizado(
+                    str(p["caminho"])
+                ) == self._caminho_projeto_normalizado(caminho)
+            )
+        ]
         lst.insert(0, {
             "nome": nome,
             "caminho": caminho,
             "url": url,
-            "conta": self.login,
+            "conta": conta,
         })
         self._dados["projetos_recentes"] = lst[:10]
         self.salvar()
