@@ -239,6 +239,8 @@ class PainelNavegador(QWidget):
         self._contexto_ia_url = ""
         self._urls_sessao_pendentes: list[str] = []
         self._urls_navegacao_pendentes: list[tuple[str, bool]] = []
+        self._navegacao_aba_criada_em_processamento = False
+        self._fechamentos_agendados: set[int] = set()
         self._initial_url = initial_url
         self._webengine_ready = False
         self._webengine_initializing = False
@@ -258,6 +260,9 @@ class PainelNavegador(QWidget):
             folder.mkdir(parents=True, exist_ok=True)
         self._storage = NavegadorStorage(resolver_caminho_banco(self._data_root))
         self._buscador_padrao = DEFAULT_SEARCH_ENGINE
+        buscador_configurado = self._storage.sincronizar_buscador_padrao()
+        if isinstance(buscador_configurado, str) and buscador_configurado in SEARCH_ENGINES:
+            self._buscador_padrao = buscador_configurado
         self._normal_profile = None
         self._private_profile = None
 
@@ -704,6 +709,17 @@ class PainelNavegador(QWidget):
     def _aceitar_navegacao_aba_criada(
         self, pagina: NavegadorPage, url: QUrl
     ) -> bool:
+        if getattr(self, "_navegacao_aba_criada_em_processamento", False):
+            return False
+        self._navegacao_aba_criada_em_processamento = True
+        try:
+            return self._aceitar_navegacao_aba_criada_guardada(pagina, url)
+        finally:
+            self._navegacao_aba_criada_em_processamento = False
+
+    def _aceitar_navegacao_aba_criada_guardada(
+        self, pagina: NavegadorPage, url: QUrl
+    ) -> bool:
         normalizada = normalizar_url_servidor_local(url.toString())
         if normalizada is None:
             return True
@@ -743,7 +759,7 @@ class PainelNavegador(QWidget):
 
             indice_nova = self._abas.indexOf(view_nova)
             if indice_nova >= 0:
-                self._fechar_aba(indice_nova)
+                self._agendar_fechamento_aba(indice_nova)
             indice_existente = self._abas.indexOf(existente)
             if indice_existente >= 0:
                 self._abas.setCurrentIndex(indice_existente)
@@ -753,6 +769,28 @@ class PainelNavegador(QWidget):
         view_nova._hen_local_dev_origin = origem
         view_nova._hen_local_dev_target = target
         return True
+
+    def _agendar_fechamento_aba(self, indice: int) -> None:
+        view = self._abas.widget(indice)
+        identificador = id(view)
+        if identificador in self._fechamentos_agendados:
+            return
+        self._fechamentos_agendados.add(identificador)
+        QTimer.singleShot(
+            0,
+            lambda view=view, identificador=identificador: self._executar_fechamento_agendado(view, identificador),
+        )
+
+    def _executar_fechamento_agendado(
+        self, view: QWebEngineView, identificador: int
+    ) -> None:
+        self._fechamentos_agendados.discard(identificador)
+        if getattr(self, "_encerrado", False):
+            return
+        indice = self._abas.indexOf(view)
+        if indice < 0:
+            return
+        self._fechar_aba(indice)
 
     def _registrar_bloqueio_navegacao(
         self, motivo: str, scheme: str = ""
@@ -1021,6 +1059,11 @@ class PainelNavegador(QWidget):
         resultado = definir(chave, valor)
         if resultado is None and chave == "buscador_padrao":
             self._buscador_padrao = str(valor)
+            sincronizar_storage = getattr(
+                self._storage, "sincronizar_buscador_padrao", None
+            )
+            if callable(sincronizar_storage):
+                sincronizar_storage()
         return resultado
 
     def sincronizar_preferencias_navegador(self):
@@ -1163,6 +1206,9 @@ class PainelNavegador(QWidget):
         self._mostrar_inicio(view)
 
     def _fechar_aba(self, indice: int) -> None:
+        if getattr(self, "_navegacao_aba_criada_em_processamento", False):
+            self._agendar_fechamento_aba(indice)
+            return
         if self._abas.count() <= 1:
             return
         view = self._abas.widget(indice)

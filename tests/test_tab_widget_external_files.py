@@ -73,6 +73,31 @@ class ArquivosExternosDoProjetoTests(unittest.TestCase):
             mixin,
         )
 
+    def test_double_click_converte_preview_mesmo_sem_edicao(self):
+        tab_widget = (
+            ROOT / "_NUCLEO_/APP/tab_widget.py"
+        ).read_text(encoding="utf-8")
+        mixin = (
+            ROOT / "_NUCLEO_/APP/Main_window/mixin_projeto.py"
+        ).read_text(encoding="utf-8")
+
+        self.assertIn("force: bool = False", tab_widget)
+        self.assertIn("not force", tab_widget)
+        self.assertIn(
+            "_converter_preview_para_permanente(\n                        editor, force=True\n                    )",
+            mixin,
+        )
+
+    def test_custom_tab_close_schedules_bar_rebuild(self):
+        barra = (
+            ROOT / "_NUCLEO_/APP/barra_aba_topo.py"
+        ).read_text(encoding="utf-8")
+
+        self.assertIn(
+            "QTimer.singleShot(0, barra._reconstruir_abas)",
+            barra,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -5,9 +5,11 @@ Exibida quando há um projeto aberto com Git configurado.
 """
 import os
 import re
+import configparser
 import threading
 import webbrowser
 from html import escape as _html_escape
+from pathlib import Path
 from urllib.parse import urlparse
 from PySide6.QtCore    import Qt, Signal, QSize
 from PySide6.QtWidgets import (
@@ -631,6 +633,16 @@ class GitUIProjeto(QWidget):
             "permanecem no computador; o GitHub não é alterado."
         )
         self._btn_apagar_git_local.clicked.connect(self._ao_apagar_git_local)
+        self._btn_desfazer_ultimo = _botao(
+            "Desfazer último commit local"
+        )
+        self._btn_desfazer_ultimo.setToolTip(
+            "Remove o commit mais recente de HEAD, mantendo os arquivos "
+            "no disco e as alterações preparadas."
+        )
+        self._btn_desfazer_ultimo.clicked.connect(
+            self._ao_desfazer_ultimo_commit
+        )
 
     # ── API pública ───────────────────────────────────────────────────
 
@@ -696,40 +708,7 @@ class GitUIProjeto(QWidget):
             desvincular = menu.addAction("Desvincular repositório")
             desvincular.triggered.connect(self._acao_desvincular_repo)
         else:
-            criar = menu.addAction("Criar repositório no GitHub")
-            criar.setIcon(icone_tema("mdi.github"))
-            criar.triggered.connect(self._acao_criar_repo)
-            conectar = menu.addAction("Conectar repositório existente")
-            conectar.triggered.connect(self._acao_trocar_repo)
-
-        contas = config_github().contas()
-        if contas:
-            menu.addSeparator()
-            trocar_conta = menu.addMenu("Trocar conta GitHub")
-            for conta in contas:
-                login = conta["login"]
-                nome = conta.get("nome") or login
-                acao_conta = trocar_conta.addAction(f"@{login} — {nome}")
-                acao_conta.setCheckable(True)
-                acao_conta.setChecked(login == config_github().login)
-                acao_conta.triggered.connect(
-                    lambda _checked=False, conta_login=login:
-                    self._trocar_conta_github(conta_login)
-                )
-            excluir_conta = menu.addMenu("Excluir conta cadastrada")
-            for conta in contas:
-                login = conta["login"]
-                acao_excluir = excluir_conta.addAction(f"Excluir @{login}")
-                acao_excluir.triggered.connect(
-                    lambda _checked=False, conta_login=login:
-                    self._excluir_conta_github(conta_login)
-                )
-
-        if config_github().esta_logado():
-            menu.addSeparator()
-            sair = menu.addAction("Sair da conta")
-            sair.setIcon(icone_tema("mdi.logout"))
-            sair.triggered.connect(self._acao_sair_conta)
+            menu.addAction("Nenhum repositório remoto configurado")
 
         menu.exec(self._lbl_projeto.mapToGlobal(
             self._lbl_projeto.rect().bottomLeft()
@@ -1175,6 +1154,8 @@ class GitUIProjeto(QWidget):
                     for escopo in resultado.get("scopes", [])
                     if str(escopo).strip()
                 }
+                if "user" in escopos:
+                    escopos.update(("read:user", "user:email", "user:follow"))
                 self._escopos_github_ativos = sorted(escopos)
                 esperados = (
                     "repo",
@@ -1845,14 +1826,14 @@ class GitUIProjeto(QWidget):
                     self._terminal.erro(erro)
                     self._commits_pendentes_cache = None
                     if self._aba_github is not None:
-                        self._aba_github.setCurrentIndex(2)
+                        self._aba_github.setCurrentIndex(1)
                     self._carregar_commits_pendentes()
                 elif "Operação cancelada" not in erro:
                     self._terminal.erro(f"Falha ao enviar: {erro}")
                     if "envio bloqueado" in erro.casefold():
                         self._commits_pendentes_cache = None
                         if self._aba_github is not None:
-                            self._aba_github.setCurrentIndex(2)
+                            self._aba_github.setCurrentIndex(1)
                         self._carregar_commits_pendentes()
                 log.erro(_ARQ, "_ao_enviar_ate", "push seletivo falhou", erro)
 
@@ -2452,7 +2433,55 @@ class GitUIProjeto(QWidget):
             ["remote", "get-url", "origin"],
             caminho,
         )
-        return resultado.saida.strip() if resultado.ok else ""
+        if resultado.ok:
+            url = resultado.saida.strip()
+            if url:
+                return url
+        return self._url_origin_do_config(caminho)
+
+    def _url_origin_do_config(self, caminho: str) -> str:
+        """Fallback para atualizar o painel mesmo quando a consulta Git falha."""
+        raiz = Path(caminho)
+        marcador = raiz / ".git"
+        gitdir = marcador
+        if marcador.is_file():
+            try:
+                linha = marcador.read_text(
+                    encoding="utf-8", errors="replace"
+                ).strip()
+                if linha.lower().startswith("gitdir:"):
+                    gitdir = Path(linha.split(":", 1)[1].strip())
+                    if not gitdir.is_absolute():
+                        gitdir = (raiz / gitdir).resolve()
+            except OSError:
+                return ""
+        if not gitdir.is_dir():
+            return ""
+
+        config = configparser.RawConfigParser()
+        config.optionxform = str
+        config_path = gitdir / "config"
+        try:
+            if not config_path.is_file():
+                commondir_path = gitdir / "commondir"
+                if commondir_path.is_file():
+                    comum = commondir_path.read_text(
+                        encoding="utf-8", errors="replace"
+                    ).strip()
+                    comum_path = Path(comum)
+                    if not comum_path.is_absolute():
+                        comum_path = (gitdir / comum_path).resolve()
+                    config_path = comum_path / "config"
+            if not config_path.is_file():
+                return ""
+            with config_path.open("r", encoding="utf-8", errors="replace") as arquivo:
+                config.read_file(arquivo)
+            if not config.has_section('remote "origin"'):
+                return ""
+            url = config.get('remote "origin"', "url", fallback="").strip()
+            return url
+        except (OSError, configparser.Error):
+            return ""
 
     def _verificar_remoto(self) -> bool:
         return bool(self._url_origin())
@@ -2680,6 +2709,7 @@ class GitUIProjeto(QWidget):
         self._btn_historico.setText("Atualizar")
         self._btn_historico.setFixedHeight(24)
         linha_historico.addWidget(self._btn_historico)
+        linha_historico.addWidget(self._btn_desfazer_ultimo)
         linha_historico.addWidget(self._btn_apagar_git_local)
         lay_salvar.addLayout(linha_historico)
         lay_salvar.addWidget(self._painel_historico_inline, 1)
@@ -2836,22 +2866,6 @@ class GitUIProjeto(QWidget):
             QTabBar::tab:hover    { color:#c9d1d9; }
         """)
 
-        # Aba 0 — Conta
-        painel_conta = QWidget()
-        painel_conta.setStyleSheet("background:#0d0d0d;")
-        lay_conta = QVBoxLayout(painel_conta)
-        lay_conta.setContentsMargins(8, 8, 8, 8)
-        lay_conta.setSpacing(6)
-        lay_conta.addWidget(_descricao_painel(
-            "Confira a conta conectada e as permissões disponíveis para as ações do GitHub."
-        ))
-        lay_conta.addWidget(self._gh_lbl_usuario)
-        lay_conta.addWidget(self._gh_lbl_estado)
-        lay_conta.addWidget(self._gh_lbl_escopos)
-        lay_conta.addWidget(self._btn_gerenciar_token)
-        lay_conta.addWidget(self._btn_sair_conta)
-        lay_conta.addStretch()
-
         # Aba 1 — Repositório
         painel_repo = QWidget()
         painel_repo.setStyleSheet("background:#0d0d0d;")
@@ -2861,6 +2875,11 @@ class GitUIProjeto(QWidget):
         lay_repo.addWidget(_descricao_painel(
             "Use o seletor ao lado de GITHUB para criar ou conectar um repositório."
         ))
+        lay_repo.addWidget(self._gh_lbl_usuario)
+        lay_repo.addWidget(self._gh_lbl_estado)
+        lay_repo.addWidget(self._gh_lbl_escopos)
+        lay_repo.addWidget(self._btn_gerenciar_token)
+        lay_repo.addWidget(self._btn_sair_conta)
         lbl_repo_titulo = QLabel("Repositório remoto:")
         lbl_repo_titulo.setStyleSheet("font-size:10px; color:#555; background:transparent;")
         lay_repo.addWidget(lbl_repo_titulo)
@@ -2903,14 +2922,12 @@ class GitUIProjeto(QWidget):
         lay_baixar.addWidget(self._btn_atualizar)
         lay_baixar.addStretch()
 
-        abas_gh.addTab(painel_conta,   "Conta")
         abas_gh.addTab(painel_repo,    "Repositório")
         abas_gh.addTab(painel_enviar,  "Enviar")
         abas_gh.addTab(painel_baixar,  "Baixar")
-        abas_gh.setTabToolTip(0, "Conta conectada e permissões da sessão.")
-        abas_gh.setTabToolTip(1, "Vincula, cria ou apaga o repositório remoto.")
-        abas_gh.setTabToolTip(2, "Consulta versões pendentes e envia ao GitHub.")
-        abas_gh.setTabToolTip(3, "Atualiza o projeto com mudanças remotas.")
+        abas_gh.setTabToolTip(0, "Conta, permissões e vínculo do repositório remoto.")
+        abas_gh.setTabToolTip(1, "Consulta versões pendentes e envia ao GitHub.")
+        abas_gh.setTabToolTip(2, "Atualiza o projeto com mudanças remotas.")
         abas_gh.currentChanged.connect(self._ao_trocar_aba_github)
         self._aba_github = abas_gh
         lay_gh.addWidget(abas_gh, 1)
@@ -4141,7 +4158,7 @@ class GitUIProjeto(QWidget):
                     log.erro(_ARQ, "_ao_enviar", "push bloqueado por ignore global", erro)
                     self._commits_pendentes_cache = None
                     if self._aba_github is not None:
-                        self._aba_github.setCurrentIndex(2)
+                        self._aba_github.setCurrentIndex(1)
                     self._carregar_commits_pendentes()
                     return
                 if _push_bloqueado_por_segredo(erro):

@@ -872,6 +872,8 @@ class _ExecutableExplorerCore(QWidget):
         self._btn_stop:           QPushButton    | None = None
         self._lbl_build_status:   QLabel         | None = None
         self._terminal_output:    QPlainTextEdit | None = None
+        self._btn_retry_release:  QPushButton    | None = None
+        self._erro_release_tipo:  str            = "erro_release"
         self._frame_terminal:     QWidget        | None = None
         self._progress_build:     QProgressBar   | None = None
         self._btn_auto:           QPushButton    | None = None
@@ -1270,6 +1272,14 @@ class _ExecutableExplorerCore(QWidget):
             "QPushButton:hover { background:#1a3a1a; color:#98e698; }"
             "QPushButton:disabled { color:#333; border-color:#1a1a1a; }"
         )
+        self._btn_retry_release = QPushButton("Tentar novamente")
+        self._btn_retry_release.setFixedHeight(20)
+        self._btn_retry_release.setCursor(Qt.PointingHandCursor)
+        self._btn_retry_release.setStyleSheet(_estilo_btn_link)
+        self._btn_retry_release.clicked.connect(self._tentar_release_novamente)
+        self._btn_retry_release.setVisible(False)
+        lay_th.addWidget(self._btn_retry_release)
+
         self._btn_copiar_saida = QPushButton()
         self._btn_copiar_saida.setFixedSize(22, 20)
         self._btn_copiar_saida.setCursor(Qt.PointingHandCursor)
@@ -3151,6 +3161,8 @@ class _ExecutableExplorerCore(QWidget):
         self._iniciar_contexto_relatorio("release")
         self._iniciar_progresso_build("release", "validacao")
         self._mostrar_terminal_build()
+        if self._btn_retry_release is not None:
+            self._btn_retry_release.setVisible(False)
         self._escrever_build("Validando e preparando a publicação do Release...")
         self._travar_btn_build(True)
         if self._btn_stop is not None:
@@ -3519,8 +3531,30 @@ class _ExecutableExplorerCore(QWidget):
             if not sucesso:
                 self._set_status_build("✘  Release falhou", "#e05252")
                 self._escrever_build(f"\n✘ {mensagem}")
+                from _MOTORES_.DISTRIBUIR.release.processo_release import (
+                    classificar_erro_release,
+                )
+
+                self._erro_release_tipo = classificar_erro_release(mensagem)
+                if self._btn_retry_release is not None:
+                    if self._erro_release_tipo == "push_rejeitado_externo":
+                        self._btn_retry_release.setText(
+                            "Sincronizar público e tentar novamente"
+                        )
+                    elif self._erro_release_tipo == "falha_rede_github":
+                        self._btn_retry_release.setText("Tentar novamente")
+                    else:
+                        self._btn_retry_release.setVisible(False)
+                        self._btn_retry_release.setText("Tentar novamente")
+                        log.erro(
+                            _ARQ, "_ao_release_concluido", mensagem
+                        )
+                        return
+                    self._btn_retry_release.setVisible(True)
                 log.erro(_ARQ, "_ao_release_concluido", mensagem)
                 return
+            if self._btn_retry_release is not None:
+                self._btn_retry_release.setVisible(False)
             self._set_status_build("✔  Release enviado", "#4ec994")
             self._escrever_build(
                 f"\n✔ {mensagem} Acompanhe o build na aba Actions do GitHub."
@@ -3552,6 +3586,11 @@ class _ExecutableExplorerCore(QWidget):
                 self._travar_btn_build(False)
             finally:
                 self._restaurar_cursor_release()
+
+    def _tentar_release_novamente(self) -> None:
+        if self._btn_retry_release is not None:
+            self._btn_retry_release.setVisible(False)
+        self._iniciar_release()
 
     # ──────────────────────────────────────────────────────────────────
     # Tema / status

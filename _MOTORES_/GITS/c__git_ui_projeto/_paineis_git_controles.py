@@ -179,22 +179,13 @@ class PainelCommitsPendentes(QWidget):
         self._scroll.setWidget(self._conteudo)
         raiz.addWidget(self._scroll, 1)
 
-        self._btn_desfazer = QPushButton(
-            "Desfazer último commit local (git reset --soft HEAD~1)"
-        )
-        self._btn_desfazer.setToolTip(
-            "Remove o commit mais recente de HEAD, mantendo os arquivos "
-            "no disco e as alterações preparadas para um novo commit."
-        )
-        self._btn_desfazer.setStyleSheet(
-            "QPushButton { background:#3a0a0a; color:#e6a0a0;"
-            " border:1px solid #5a1a1a; border-radius:3px;"
-            " padding:5px 7px; font-size:9px; text-align:left; }"
-            "QPushButton:hover { background:#551010; }"
-        )
-        self._btn_desfazer.clicked.connect(self._ao_desfazer_ultimo)
-        self._btn_desfazer.hide()
-        raiz.addWidget(self._btn_desfazer)
+        self._mostrar_todos = False
+        self._commits_totais = []
+        self._btn_mostrar_mais = _botao("Mostrar mais")
+        self._btn_mostrar_mais.clicked.connect(self._alternar_mostrar_todos)
+        self._btn_mostrar_mais.hide()
+        raiz.addWidget(self._btn_mostrar_mais)
+
         self.atualizar_tema()
 
     def atualizar_tema(self, tema=None):
@@ -205,13 +196,11 @@ class PainelCommitsPendentes(QWidget):
         self._limpar_linhas()
         self._estado.setText(mensagem)
         self._estado.setStyleSheet("font-size:10px; color:#777; padding:2px;")
-        self._btn_desfazer.hide()
 
     def definir_erro(self, mensagem: str):
         self._limpar_linhas()
         self._estado.setText(mensagem)
         self._estado.setStyleSheet("font-size:10px; color:#e06c75; padding:2px;")
-        self._btn_desfazer.hide()
 
     def definir_commits(
         self,
@@ -294,7 +283,6 @@ class PainelCommitsPendentes(QWidget):
         if not commits:
             self._estado.setText("Nenhuma versão local pendente para enviar · 0 B.")
             self._estado.setStyleSheet("font-size:10px; color:#777; padding:2px;")
-            self._btn_desfazer.hide()
             return
 
         if tamanho_total_bytes is None:
@@ -308,12 +296,37 @@ class PainelCommitsPendentes(QWidget):
         )
         self._estado.setStyleSheet("font-size:10px; color:#c9d1d9; padding:2px;")
 
-        for commit in commits:
+        self._commits_totais = list(commits)
+        commits_exibidos = (
+            self._commits_totais
+            if self._mostrar_todos
+            else self._commits_totais[:5]
+        )
+        for commit in commits_exibidos:
             self._linhas.insertWidget(
                 self._linhas.count() - 1,
                 self._criar_linha(commit),
             )
-        self._btn_desfazer.setVisible(possui_arquivo_pesado)
+        self._btn_mostrar_mais.setVisible(len(self._commits_totais) > 5)
+        self._btn_mostrar_mais.setText(
+            "Mostrar menos" if self._mostrar_todos else "Mostrar mais"
+        )
+    def _alternar_mostrar_todos(self):
+        self._mostrar_todos = not self._mostrar_todos
+        commits = list(self._commits_totais)
+        if commits:
+            possui_pesado = any(
+                commit.get("arquivos_pesados", [])
+                for commit in commits
+            )
+            self.definir_commits(
+                commits,
+                possui_pesado,
+                sum(
+                    int(commit.get("tamanho_bytes", 0) or 0)
+                    for commit in commits
+                ),
+            )
 
     def _limpar_linhas(self):
         while self._linhas.count() > 1:

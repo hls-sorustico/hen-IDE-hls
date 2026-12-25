@@ -742,7 +742,9 @@ class TabWidget(QTabWidget):
 
         return editor
 
-    def _converter_preview_para_permanente(self, editor: 'CodeEditor'):
+    def _converter_preview_para_permanente(
+        self, editor: 'CodeEditor', *, force: bool = False
+    ):
         """Chamado no primeiro textChanged do preview — remove o modo preview."""
         if getattr(editor, "_carregando_preview", False):
             return
@@ -750,7 +752,11 @@ class TabWidget(QTabWidget):
         # (fold, restauração de estado, realce). Só converte quando o texto
         # difere de fato do arquivo carregado; assim o preview é reutilizado
         # no próximo clique em vez de virar aba permanente.
-        if hasattr(editor, "is_modified") and not editor.is_modified():
+        if (
+            not force
+            and hasattr(editor, "is_modified")
+            and not editor.is_modified()
+        ):
             return
         if self._preview_editor is editor:
             self._preview_editor = None

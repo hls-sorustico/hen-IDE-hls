@@ -1982,6 +1982,8 @@ class PainelNovoProjeto(QWidget):
         self.setStyleSheet(
             f"QLineEdit {{ background: {entrada}; color: {texto};"
             f" border: 1px solid {borda}; border-radius: 4px; padding: 6px; }}"
+            f"QTextEdit {{ background: {entrada}; color: {texto};"
+            f" border: 1px solid {borda}; border-radius: 4px; padding: 6px; }}"
             f"QLabel {{ background: transparent; color: {texto}; }}"
         )
 
@@ -2019,11 +2021,11 @@ class PainelNovoProjeto(QWidget):
         layout.addWidget(self._campo_nome_projeto)
 
         layout.addWidget(QLabel("Descrição (opcional)"))
-        self._campo_descricao_projeto = QLineEdit()
+        self._campo_descricao_projeto = QTextEdit()
         self._campo_descricao_projeto.setPlaceholderText(
             "Usada em {{descricao}} nos templates"
         )
-        self._campo_descricao_projeto.setFixedHeight(32)
+        self._campo_descricao_projeto.setFixedHeight(72)
         layout.addWidget(self._campo_descricao_projeto)
 
         layout.addStretch(1)
@@ -2076,7 +2078,12 @@ class PainelNovoProjeto(QWidget):
         """Retorna um snapshot validado sem criar arquivos nem iniciar workers."""
         nome_diretorio = self._campo_diretorio.text().strip()
         nome_projeto = self._campo_nome_projeto.text().strip()
-        descricao_projeto = self._campo_descricao_projeto.text().strip()
+        campo_descricao = self._campo_descricao_projeto
+        descricao_projeto = (
+            campo_descricao.toPlainText()
+            if hasattr(campo_descricao, "toPlainText")
+            else campo_descricao.text()
+        ).strip()
         destino = self._destino.strip()
         python = self._python_selecionado.strip()
         erros = []

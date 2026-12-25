@@ -18,6 +18,40 @@ from _MOTORES_.DISTRIBUIR.release.readme_links import (
 _ARQ = "executavel.processo_release"
 
 
+def classificar_erro_release(mensagem: str) -> str:
+    texto = str(mensagem or "").casefold()
+    if any(
+        trecho in texto
+        for trecho in (
+            "could not connect",
+            "couldn't connect",
+            "failed to connect",
+            "could not resolve",
+            "timed out",
+            "timeout",
+            "port 443",
+            "unable to access",
+            "falha_rede_github",
+        )
+    ):
+        return "falha_rede_github"
+    if "push_rejeitado_externo" in texto:
+        return "push_rejeitado_externo"
+    if any(
+        trecho in texto
+        for trecho in (
+            "non-fast-forward",
+            "fetch first",
+            "remote contains work",
+            "rejected",
+        )
+    ):
+        return "push_rejeitado_externo"
+    if "sincronizacao_publica_falhou" in texto:
+        return "sincronizacao_publica_falhou"
+    return "erro_release"
+
+
 class ProcessoReleaseThread(_ThreadSegura):
     linha = Signal(str)
     fase = Signal(str)

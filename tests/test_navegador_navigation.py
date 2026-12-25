@@ -83,6 +83,21 @@ class _FakeWebEngineView(_FakeWidget):
         self.focused = True
 
 
+class _FakeTimer:
+    callbacks = []
+
+    @classmethod
+    def singleShot(cls, _delay, callback):
+        cls.callbacks.append(callback)
+
+    @classmethod
+    def run_pending(cls):
+        callbacks = list(cls.callbacks)
+        cls.callbacks.clear()
+        for callback in callbacks:
+            callback()
+
+
 def _carregar_painel_sem_qt():
     class _WidgetType(_FakeWidget):
         pass
@@ -101,7 +116,7 @@ def _carregar_painel_sem_qt():
     qt_core.QUrl = _FakeUrl
     qt_core.QSettings = _WidgetType
     qt_core.QSignalBlocker = _WidgetType
-    qt_core.QTimer = _WidgetType
+    qt_core.QTimer = _FakeTimer
     qt_core.Signal = _Signal
 
     qt_gui = ModuleType("PySide6.QtGui")
@@ -229,6 +244,8 @@ class NavegadorNavigationTests(unittest.TestCase):
         painel = object.__new__(self.panel_module.PainelNavegador)
         painel._webengine_ready = True
         painel._encerrado = False
+        painel._navegacao_aba_criada_em_processamento = False
+        painel._fechamentos_agendados = set()
         painel._urls_navegacao_pendentes = []
         painel._buscador_padrao = "Google"
         painel._status = _FakeStatus()
@@ -273,6 +290,7 @@ class NavegadorNavigationTests(unittest.TestCase):
         )
 
     def test_created_link_to_local_origin_reuses_existing_tab(self):
+        _FakeTimer.callbacks.clear()
         painel = self._painel_base()
         existente = _FakeWebEngineView()
         existente._hen_private = False
@@ -297,6 +315,8 @@ class NavegadorNavigationTests(unittest.TestCase):
             ["http://127.0.0.1:8000/new"],
         )
         self.assertTrue(existente.focused)
+        painel._fechar_aba.assert_not_called()
+        _FakeTimer.run_pending()
         painel._fechar_aba.assert_called_once_with(1)
 
     def test_https_local_link_does_not_reuse_http_origin_tab(self):

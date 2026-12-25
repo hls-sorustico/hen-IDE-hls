@@ -1,0 +1,28 @@
+# Distribuir — recuperação automática de releases públicos — 2026-12-24
+
+## Implementado
+
+- Repositórios públicos locais existentes agora executam `git fetch origin`
+  e `git pull --rebase origin <branch>` antes de aplicar README/LICENSE e
+  enviar alterações.
+- Falhas de rebase são estruturadas e, ao detectar rebase em andamento, a
+  rotina tenta `git rebase --abort`.
+- A UI do Release classifica erros comuns de rede e rejeição externa.
+- Erros de rede exibem "Tentar novamente".
+- Rejeições do repositório público externo exibem
+  "Sincronizar público e tentar novamente"; a ação reaproveita o fluxo de
+  Release e o commit/tag local existente quando aplicável.
+
+## Validação
+
+- `python -m compileall -q _MOTORES_/DISTRIBUIR tests/test_external_release_repository.py tests/test_processo_release_resiliencia.py`: aprovado.
+- `git diff --check`: aprovado.
+- Testes focados: 25 aprovados, 1 ignorado.
+
+Arquivos alterados nesta etapa:
+- `_MOTORES_/DISTRIBUIR/release/repositorio_externo.py`
+- `_MOTORES_/DISTRIBUIR/release/processo_release.py`
+- `_MOTORES_/DISTRIBUIR/release_explorer.py`
+- `tests/test_external_release_repository.py`
+- `tests/test_processo_release_resiliencia.py`
+- `RESPOSTA_GEMINI.txt`

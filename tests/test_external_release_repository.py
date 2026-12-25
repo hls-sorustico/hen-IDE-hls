@@ -103,6 +103,42 @@ class ExternalReleaseRepositoryTests(unittest.TestCase):
             "private": False,
         }
 
+    def test_existing_repository_fetches_and_pulls_before_public_changes(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            project = Path(temporary) / "private-code"
+            project.mkdir()
+            (project / "README.md").write_text("Private project docs\n", encoding="utf-8")
+            destination = project.parent / "public-app-release"
+            destination.mkdir()
+            host = _FakeHost(
+                repository_exists=True,
+                origin="https://github.com/hen/public-app.git",
+            )
+
+            preparar_repositorio_release_externo(
+                str(project),
+                "public-app",
+                self._metadata(),
+                host,
+                license="none",
+            )
+
+            comandos = [args for args, _path, _auth in host.calls]
+            indice_fetch = next(
+                i for i, args in enumerate(comandos)
+                if args == ["fetch", "origin"]
+            )
+            indice_pull = next(
+                i for i, args in enumerate(comandos)
+                if args[:3] == ["pull", "--rebase", "origin"]
+            )
+            indice_commit = next(
+                i for i, args in enumerate(comandos)
+                if args[:2] == ["commit", "--only"]
+            )
+            self.assertLess(indice_fetch, indice_commit)
+            self.assertLess(indice_pull, indice_commit)
+
     def test_initializes_sibling_and_only_copies_root_readme(self):
         with tempfile.TemporaryDirectory() as temporary:
             project = Path(temporary) / "private-code"

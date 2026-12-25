@@ -21,23 +21,165 @@ PADROES_IGNORE_GLOBAL_PADRAO = (
 )
 
 
+def _registrar_erro_gitignore(metodo: str, mensagem: str) -> None:
+    try:
+        from LOG_.log import log
+
+        log.erro("git_ignore_global.py", metodo, mensagem)
+    except Exception:
+        try:
+            import sys
+
+            print(f"[git_ignore_global.py:{metodo}] {mensagem}", file=sys.stderr)
+        except (OSError, RuntimeError):
+            return
+
+
 class IgnoreGlobalGit:
     """Mantém as regras da IDE em AppData e preserva excludes globais existentes."""
 
     def __init__(self, pasta_appdata: str | os.PathLike | None = None):
         self.pasta_appdata = Path(pasta_appdata or PASTA_APPDATA)
         self.pasta_appdata.mkdir(parents=True, exist_ok=True)
-        self.arquivo = self.pasta_appdata / "git_ignore_global.txt"
-        self.arquivo_combinado = (
+        self.pasta_git = self.pasta_appdata / "git"
+        self.pasta_git.mkdir(parents=True, exist_ok=True)
+        self.arquivo = self.pasta_git / "git_ignore_global.txt"
+        self.arquivo_combinado = self.pasta_git / "git_ignore_global_combinado.txt"
+        self.arquivo_origem = self.pasta_git / "git_ignore_global_origem.txt"
+        self._arquivo_legado = self.pasta_appdata / "git_ignore_global.txt"
+        self._arquivo_combinado_legado = (
             self.pasta_appdata / "git_ignore_global_combinado.txt"
         )
-        self.arquivo_origem = self.pasta_appdata / "git_ignore_global_origem.txt"
+        self._arquivo_origem_legado = (
+            self.pasta_appdata / "git_ignore_global_origem.txt"
+        )
         self._lock = threading.RLock()
-        if not self.arquivo.exists():
-            self._escrever_atomico(
-                self.arquivo,
-                "\n".join(PADROES_IGNORE_GLOBAL_PADRAO) + "\n",
+        self._migrar_legado()
+        self._limpar_temporarios()
+        try:
+            if not self.arquivo.exists():
+                self._escrever_atomico(
+                    self.arquivo,
+                    "\n".join(PADROES_IGNORE_GLOBAL_PADRAO) + "\n",
+                )
+            elif self.arquivo.stat().st_size == 0:
+                self._escrever_atomico(
+                    self.arquivo,
+                    "\n".join(PADROES_IGNORE_GLOBAL_PADRAO) + "\n",
+                )
+            self._garantir_combinado()
+            self.validar_arquivos()
+        except (OSError, PermissionError, ValueError) as exc:
+            _registrar_erro_gitignore(
+                "__init__",
+                f"não consegui preparar os arquivos globais de Gitignore: {exc}",
             )
+            # Uma segunda tentativa é feita logo após falhas transitórias de
+            # escrita, antes de o chamador desistir da configuração global.
+            try:
+                self.pasta_git.mkdir(parents=True, exist_ok=True)
+                if (
+                    not self.arquivo.is_file()
+                    or self.arquivo.stat().st_size == 0
+                ):
+                    self._escrever_atomico(
+                        self.arquivo,
+                        "\n".join(PADROES_IGNORE_GLOBAL_PADRAO) + "\n",
+                    )
+                self._garantir_combinado()
+                self.validar_arquivos()
+            except (OSError, PermissionError, ValueError) as reparo:
+                _registrar_erro_gitignore(
+                    "__init__",
+                    f"falha definitiva ao reparar os arquivos globais de "
+                    f"Gitignore: {reparo}",
+                )
+                raise
+
+    def _limpar_temporarios(self) -> None:
+        if not self.pasta_git.is_dir():
+            return
+        for arquivo in self.pasta_git.iterdir():
+            if arquivo.is_file() and arquivo.name.endswith(".tmp"):
+                try:
+                    arquivo.unlink()
+                except OSError as exc:
+                    _registrar_erro_gitignore(
+                        "_limpar_temporarios",
+                        f"não consegui remover temporário {arquivo}: {exc}",
+                    )
+
+    def _migrar_legado(self) -> None:
+        pares = (
+            (self._arquivo_legado, self.arquivo),
+            (self._arquivo_combinado_legado, self.arquivo_combinado),
+            (self._arquivo_origem_legado, self.arquivo_origem),
+        )
+        for origem, destino in pares:
+            if destino.exists() or not origem.is_file():
+                continue
+            try:
+                self._escrever_atomico(
+                    destino,
+                    origem.read_text(encoding="utf-8", errors="replace"),
+                )
+            except OSError as exc:
+                _registrar_erro_gitignore(
+                    "_migrar_legado",
+                    f"não consegui migrar {origem} para {destino}: {exc}",
+                )
+
+    def _garantir_combinado(self) -> None:
+        origem = ""
+        try:
+            origem_salva = self.arquivo_origem.read_text(
+                encoding="utf-8", errors="replace"
+            ).strip()
+            if origem_salva:
+                origem = self._ler_arquivo_regular(
+                    Path(origem_salva).expanduser()
+                )
+        except (OSError, ValueError) as exc:
+            _registrar_erro_gitignore(
+                "_garantir_combinado",
+                f"origem externa indisponível; usando somente regras da IDE: {exc}",
+            )
+            origem = ""
+        self._gravar_combinado(origem)
+        if not self.arquivo_combinado.is_file():
+            raise OSError(
+                f"arquivo combinado não existe após a gravação: "
+                f"{self.arquivo_combinado}"
+            )
+        if self.arquivo_combinado.stat().st_size == 0:
+            raise OSError(
+                f"arquivo combinado ficou vazio após a gravação: "
+                f"{self.arquivo_combinado}"
+            )
+
+    def validar_arquivos(self) -> None:
+        self._validar_arquivo(self.arquivo, gravavel=False)
+        if self.arquivo.stat().st_size == 0:
+            raise OSError(f"arquivo base de ignore está vazio: {self.arquivo}")
+        self._validar_arquivo(self.arquivo_combinado, gravavel=False)
+        if self.arquivo_combinado.stat().st_size == 0:
+            raise OSError(
+                f"arquivo combinado de ignore está vazio: "
+                f"{self.arquivo_combinado}"
+            )
+        self._ler_arquivo_regular(self.arquivo)
+        self._ler_arquivo_regular(self.arquivo_combinado)
+
+    def combinado_valido_para_git(self) -> bool:
+        try:
+            self.validar_arquivos()
+            return True
+        except (OSError, PermissionError, ValueError) as exc:
+            _registrar_erro_gitignore(
+                "combinado_valido_para_git",
+                f"arquivo combinado inválido: {exc}",
+            )
+            return False
 
     @staticmethod
     def analisar_texto(texto: str) -> list[str]:
@@ -68,11 +210,13 @@ class IgnoreGlobalGit:
 
     def salvar(self, texto: str) -> list[str]:
         padroes = self.analisar_texto(texto)
+        if not padroes:
+            padroes = list(PADROES_IGNORE_GLOBAL_PADRAO)
         with self._lock:
             conteudo = "\n".join(padroes)
             self._escrever_atomico(
                 self.arquivo,
-                f"{conteudo}\n" if conteudo else "",
+                f"{conteudo}\n",
             )
         return padroes
 
@@ -116,33 +260,24 @@ class IgnoreGlobalGit:
         with self._lock:
             try:
                 existente = self._config_excludes_existente(git_cmd)
-                caminho_appdata = self.arquivo.resolve()
+                caminho_base = self.arquivo.resolve()
                 caminho_combinado = self.arquivo_combinado.resolve()
+                caminhos_legados = {
+                    self._arquivo_legado.resolve(),
+                    self._arquivo_combinado_legado.resolve(),
+                }
 
-                if existente is None:
-                    destino = caminho_appdata
-                    self._validar_arquivo(destino, gravavel=True)
-                else:
+                if existente:
                     caminho_existente = Path(existente).expanduser()
                     caminho_normalizado = caminho_existente.resolve()
-
-                    if caminho_normalizado == caminho_appdata:
-                        destino = caminho_appdata
-                        self._validar_arquivo(destino, gravavel=True)
-                    elif caminho_normalizado == caminho_combinado:
-                        try:
-                            origem_salva = self.arquivo_origem.read_text(
-                                encoding="utf-8"
-                            ).strip()
-                        except FileNotFoundError:
-                            origem_salva = ""
-                        if origem_salva:
-                            origem = Path(origem_salva).expanduser()
-                            regras_existentes = self._ler_arquivo_regular(origem)
-                            self._gravar_combinado(regras_existentes)
-                        self._validar_arquivo(caminho_combinado, gravavel=True)
-                        destino = caminho_combinado
-                    else:
+                    if (
+                        caminho_normalizado not in {
+                            caminho_base,
+                            caminho_combinado,
+                            *caminhos_legados,
+                        }
+                        and caminho_normalizado.is_file()
+                    ):
                         regras_existentes = self._ler_arquivo_regular(
                             caminho_existente
                         )
@@ -151,12 +286,24 @@ class IgnoreGlobalGit:
                             self.arquivo_origem,
                             str(caminho_existente) + "\n",
                         )
-                        destino = caminho_combinado
+                    elif caminho_normalizado == caminho_combinado:
+                        origem_salva = ""
+                        if self.arquivo_origem.is_file():
+                            origem_salva = self.arquivo_origem.read_text(
+                                encoding="utf-8", errors="replace"
+                            ).strip()
+                        if origem_salva:
+                            origem = Path(origem_salva).expanduser()
+                            if origem.is_file():
+                                self._gravar_combinado(
+                                    self._ler_arquivo_regular(origem)
+                                )
+                self._garantir_combinado()
+                self._validar_arquivo(caminho_combinado, gravavel=True)
+                destino = caminho_combinado
             except (OSError, RuntimeError, ValueError) as exc:
+                self._limpar_excludes_invalido(git_cmd)
                 return "", f"Não consegui preparar core.excludesFile: {exc}"
-
-            if existente and Path(existente).expanduser().resolve() == destino:
-                return str(destino), ""
 
             try:
                 resultado = subprocess.run(
@@ -175,11 +322,13 @@ class IgnoreGlobalGit:
                     **opcoes_processo_sem_console(capturar_saida=True),
                 )
             except Exception as exc:
+                self._limpar_excludes_invalido(git_cmd)
                 return "", f"Não consegui configurar core.excludesFile: {exc}"
             if resultado.returncode != 0:
                 detalhe = resultado.stderr.strip() or (
                     "o Git recusou a configuração global"
                 )
+                self._limpar_excludes_invalido(git_cmd)
                 return "", (
                     f"Não consegui configurar core.excludesFile: {detalhe}"
                 )
@@ -187,18 +336,55 @@ class IgnoreGlobalGit:
 
     def _gravar_combinado(self, regras_existentes: str) -> None:
         regras_ide = self._ler_arquivo_regular(self.arquivo)
+        regras_padrao = "\n".join(PADROES_IGNORE_GLOBAL_PADRAO)
         partes = [
             parte.rstrip("\n")
-            for parte in (regras_ide, regras_existentes)
-            if parte.strip()
+            for parte in (regras_ide, regras_padrao, regras_existentes)
+            if parte and parte.strip()
         ]
-        combinado = "\n".join(partes)
+        combinado = "\n".join(self._deduplicar_linhas(partes))
         self._validar_arquivo(self.arquivo_combinado, gravavel=True, criar=True)
         self._escrever_atomico(
             self.arquivo_combinado,
-            f"{combinado}\n" if combinado else "",
+            combinado + "\n",
         )
         self._validar_arquivo(self.arquivo_combinado, gravavel=True)
+
+    @staticmethod
+    def _deduplicar_linhas(partes: list[str]) -> list[str]:
+        linhas = []
+        vistos = set()
+        for parte in partes:
+            for linha in parte.splitlines():
+                linha = linha.strip()
+                if linha and linha not in vistos:
+                    vistos.add(linha)
+                    linhas.append(linha)
+        return linhas
+
+    @staticmethod
+    def _limpar_excludes_invalido(git_cmd: str) -> None:
+        try:
+            resultado = subprocess.run(
+                [git_cmd, "config", "--global", "--unset-all", "core.excludesFile"],
+                capture_output=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=5,
+                **opcoes_processo_sem_console(capturar_saida=True),
+            )
+            if resultado.returncode != 0:
+                detalhe = getattr(resultado, "stderr", "").strip()
+                _registrar_erro_gitignore(
+                    "_limpar_excludes_invalido",
+                    f"não consegui remover core.excludesFile inválido: "
+                    f"{detalhe or 'Git recusou a limpeza'}",
+                )
+        except (OSError, subprocess.SubprocessError) as exc:
+            _registrar_erro_gitignore(
+                "_limpar_excludes_invalido",
+                f"falha ao remover core.excludesFile inválido: {exc}",
+            )
 
     @staticmethod
     def _validar_arquivo(

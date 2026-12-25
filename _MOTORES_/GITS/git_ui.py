@@ -104,23 +104,20 @@ class PainelGitHub(QWidget):
         self._tela_conta.set_callback_adicionar_conta(self._ao_adicionar_conta)
         self._tela_conta.set_callback_conta_trocada(self._ao_conta_trocada)
 
-        self._pilha.addWidget(self._tela_entrar)
-        self._pilha.addWidget(self._tela_conta)
+        # Login e gerenciamento de contas pertencem à Tela Inicial; não ficam
+        # duplicados dentro do fluxo do painel de projeto.
         self._pilha.addWidget(self._tela_projeto)
 
         raiz.addWidget(self._pilha, 0)
         raiz.addWidget(self._terminal, 1)
 
-        if config_github().esta_logado():
-            cfg  = config_github()
+        cfg = config_github()
+        if cfg.esta_logado():
             nome = cfg.nome or cfg.login or ""
             self._terminal.ja_logado(nome)
-            self._pilha.setCurrentIndex(_TELA_CONTA)
-            self._tela_conta.atualizar_usuario()
-            log.info(_ARQ, "_construir", "sessão ativa — exibindo tela de conta")
         else:
             self._terminal.sistema_iniciado()
-            self._pilha.setCurrentIndex(_TELA_ENTRAR)
+        self._pilha.setCurrentIndex(0)
 
     def _criar_tela_projeto(self):
         tela = GitUIProjeto(self._terminal, host=self._host)
@@ -277,15 +274,12 @@ class PainelGitHub(QWidget):
     # ── Navegação entre telas ─────────────────────────────────────────
 
     def _ir_para_entrar(self):
-        log.info(_ARQ, "_ir_para_entrar", "voltando para tela 1")
-        self._pilha.setCurrentIndex(_TELA_ENTRAR)
+        log.info(_ARQ, "_ir_para_entrar", "conta/tokens saíram do fluxo interno")
+        self._pilha.setCurrentIndex(0)
 
     def _ir_para_conta(self):
-        log.info(_ARQ, "_ir_para_conta", "indo para tela 2")
-        self._projeto_atual = self._projeto_valido()
-        self._tela_conta.atualizar_usuario()
-        self._tela_conta.set_projeto(self._projeto_atual)
-        self._pilha.setCurrentIndex(_TELA_CONTA)
+        log.info(_ARQ, "_ir_para_conta", "conta/tokens saíram do fluxo interno")
+        self._pilha.setCurrentIndex(0)
 
     def _ir_para_projeto(self, caminho: str):
         log.ok(_ARQ, "_ir_para_projeto", f"projeto: {caminho}")
@@ -311,10 +305,9 @@ class PainelGitHub(QWidget):
             return
 
         self._projeto_atual = projeto
-        self._tela_conta.set_projeto(projeto)
         if self._tela_projeto._caminho != projeto:
             self._tela_projeto.abrir_projeto(projeto)
-        self._pilha.setCurrentIndex(_TELA_PROJETO)
+        self._pilha.setCurrentIndex(0)
         if emitir_projeto_baixado:
             self.projeto_baixado.emit(projeto)
 
@@ -322,7 +315,6 @@ class PainelGitHub(QWidget):
         self._mostrar_projeto(caminho)
 
     def _ao_autenticado(self) -> None:
-        self._tela_conta.atualizar_usuario()
         projeto = self._projeto_valido()
         if projeto and config_github().esta_logado():
             if self._tela_projeto._caminho == projeto:
@@ -347,16 +339,19 @@ class PainelGitHub(QWidget):
         self.criar_projeto_solicitado.emit()
 
     def _ao_adicionar_conta(self):
-        self._terminal.info("Faça login na outra conta do GitHub")
-        self._pilha.setCurrentIndex(_TELA_ENTRAR)
+        self._terminal.info(
+            "Cadastre ou troque contas na Tela Inicial; este painel não faz login."
+        )
 
     def _ao_conta_trocada(self):
         self.atualizar_conta()
 
     def abrir_conta_token(self) -> None:
-        """Abre a tela de login para trocar ou cadastrar um token pessoal."""
-        self._pilha.setCurrentIndex(_TELA_ENTRAR)
-        self._tela_entrar.focar_token()
+        """Conta/tokens são gerenciados pela Tela Inicial."""
+        self._terminal.info(
+            "Use a Tela Inicial para cadastrar ou trocar token da conta GitHub."
+        )
+        self._pilha.setCurrentIndex(0)
 
     # ── API pública (chamada pelo App_.py) ────────────────────────────
 
@@ -367,25 +362,43 @@ class PainelGitHub(QWidget):
 
     def atualizar_conta(self):
         """Atualiza a UI Git após a troca central de conta GitHub."""
-        self._tela_conta.atualizar_usuario()
         self._tela_projeto.atualizar_conta()
         if self._projeto_valido():
             self._mostrar_projeto(self._projeto_atual)
-        elif config_github().esta_logado():
-            self._pilha.setCurrentIndex(_TELA_CONTA)
         else:
-            self._pilha.setCurrentIndex(_TELA_ENTRAR)
+            self._pilha.setCurrentIndex(0)
 
     def set_projeto(self, caminho: str):
         log.info(_ARQ, "set_projeto", f"projeto definido externamente: {caminho}")
         self._projeto_atual = self._projeto_valido(caminho)
-        self._tela_conta.set_projeto(self._projeto_atual)
+        if self._projeto_atual:
+            try:
+                alvo = str(Path(self._projeto_atual).resolve()).casefold()
+                for projeto_recente in config_github().projetos_recentes():
+                    recente = projeto_recente.get("caminho", "")
+                    if (
+                        recente
+                        and str(Path(recente).resolve()).casefold() == alvo
+                    ):
+                        conta_projeto = str(
+                            projeto_recente.get("conta") or ""
+                        ).strip()
+                        if (
+                            conta_projeto
+                            and conta_projeto.casefold()
+                            != str(config_github().login or "").casefold()
+                        ):
+                            config_github().ativar_conta(conta_projeto)
+                        break
+            except (OSError, RuntimeError, TypeError, ValueError) as exc:
+                log.aviso(
+                    _ARQ,
+                    "set_projeto",
+                    f"não consegui restaurar conta do projeto: {exc}",
+                )
 
         if not self._projeto_atual:
-            if config_github().esta_logado():
-                self._ir_para_conta()
-            else:
-                self._pilha.setCurrentIndex(_TELA_ENTRAR)
+            self._pilha.setCurrentIndex(0)
             return
 
         if config_github().esta_logado():
@@ -398,6 +411,5 @@ class PainelGitHub(QWidget):
             self._mostrar_projeto(self._projeto_atual)
             log.ok(_ARQ, "set_projeto", "projeto com .git → tela 3")
         else:
-            self._tela_conta.atualizar_usuario()
-            self._pilha.setCurrentIndex(_TELA_CONTA)
-            log.info(_ARQ, "set_projeto", "projeto sem .git → tela 2")
+            self._mostrar_projeto(self._projeto_atual)
+            log.info(_ARQ, "set_projeto", "projeto sem .git → painel do projeto")

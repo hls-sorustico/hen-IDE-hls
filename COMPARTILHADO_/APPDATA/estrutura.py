@@ -30,6 +30,7 @@ _SUBPASTAS: list[str] = [
     "configuracoes",  # JSONs de configuração do usuário (atalhos, perfil, etc.)
     "dicionarios",    # dicionários do corretor ortográfico PT-BR
     "navegador",      # favoritos, histórico, perfil web e cache do navegador
+    "git",            # arquivos globais de ignore do Git da IDE
 ]
 
 # ─── JSONs de configuração a migrar para AppData/configuracoes/ no primeiro uso
@@ -119,6 +120,15 @@ PASTAS
   navegador/
     Favoritos, histórico, sessão e dados do navegador integrado.
 
+  git/
+    Arquivos relacionados ao ignore global do Git da IDE:
+    git_ignore_global.txt (regras editáveis), git_ignore_global_combinado.txt
+    (arquivo usado pelo core.excludesFile) e git_ignore_global_origem.txt
+    (origem externa preservada, quando houver). A pasta e o combinado são
+    criados automaticamente na inicialização da IDE e reparados antes das
+    operações Git. Arquivos vazios ou ilegíveis são registrados e removido
+    o apontamento inválido de core.excludesFile antes de executar o Git.
+
   _venv_hen_/
     Pacotes Python compartilhados instalados pela IDE.
 
@@ -176,6 +186,34 @@ def _garantir_leia_me(pasta_appdata: str, criados: list[str]) -> None:
             criados.append(destino)
         except Exception:
             pass
+        return
+
+    # Instalações antigas podem já possuir o LEIA-ME; acrescenta somente a
+    # seção nova, sem apagar notas pessoais já existentes.
+    marcador = "Arquivos Git/gitignore"
+    try:
+        with open(destino, "r", encoding="utf-8") as f:
+            atual = f.read()
+        if marcador not in atual:
+            with open(destino, "a", encoding="utf-8") as f:
+                f.write(
+                    "\n\n"
+                    + marcador
+                    + "\n"
+                    + "---------------------------------\n"
+                    + "Os arquivos globais de ignore do Git ficam em git/:\n"
+                    + "  - git_ignore_global.txt: regras da IDE.\n"
+                    + "  - git_ignore_global_combinado.txt: conteúdo combinado usado "
+                      "por core.excludesFile.\n"
+                    + "  - git_ignore_global_origem.txt: referência ao arquivo "
+                      "externo combinado, quando aplicável.\n"
+                    + "A pasta e o arquivo combinado são criados automaticamente "
+                      "na inicialização da IDE, reparados se estiverem vazios ou "
+                      "ausentes e atualizados antes das operações Git. Falhas são "
+                      "registradas no log; core.excludesFile inválido não é aplicado.\n"
+                )
+    except Exception:
+        pass
 
 # ─── API pública ──────────────────────────────────────────────────────────────
 

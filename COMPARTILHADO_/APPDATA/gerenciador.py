@@ -24,6 +24,7 @@ import shlex
 import shutil
 import sys
 import json
+import importlib.util
 from glob import glob
 from importlib.metadata import distributions
 from CONFIGURA_ import (
@@ -104,6 +105,45 @@ class GerenciadorAppData:
         self._pasta_configura = pasta_configura
 
         criados = garantir_estrutura(PASTA_APPDATA, pasta_configura)
+        try:
+            caminho_git_ignore = os.path.abspath(
+                os.path.join(
+                    os.path.dirname(__file__), "..", "..",
+                    "_MOTORES_", "GITS", "git_ignore_global.py",
+                )
+            )
+            especificacao = importlib.util.spec_from_file_location(
+                "_hen_git_ignore_startup", caminho_git_ignore
+            )
+            if especificacao and especificacao.loader:
+                modulo = importlib.util.module_from_spec(especificacao)
+                especificacao.loader.exec_module(modulo)
+                gerenciador_gitignore = modulo.IgnoreGlobalGit(PASTA_APPDATA)
+                caminho, erro = gerenciador_gitignore.arquivo_para_git()
+                if not caminho or erro:
+                    raise RuntimeError(
+                        erro or "core.excludesFile não foi configurado"
+                    )
+                if not gerenciador_gitignore.combinado_valido_para_git():
+                    raise RuntimeError(
+                        "arquivo combinado de ignore não passou na validação "
+                        "após a inicialização"
+                    )
+        except Exception as exc:
+            try:
+                from LOG_.log import log
+
+                log.erro(
+                    "gerenciador.py",
+                    "inicializar",
+                    "falha na inicialização automática do Gitignore global "
+                    f"do AppData: {exc}",
+                )
+            except Exception as erro_log:
+                print(
+                    "Falha na inicialização do Gitignore global "
+                    f"do AppData: {exc}; falha ao registrar no log: {erro_log}",
+                )
 
         if criados:
             try:

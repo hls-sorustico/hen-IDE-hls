@@ -97,6 +97,27 @@ class NavegadorStorageTests(unittest.TestCase):
             self.assertIsNone(tabela)
             storage.close()
 
+    def test_search_engine_preference_syncs_from_config_without_sqlite_copy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp) / "configurar.json"
+            config.write_text(
+                '{"navegador": {"buscador_padrao": "DuckDuckGo"}}',
+                encoding="utf-8",
+            )
+            storage = NavegadorStorage(Path(tmp) / "browser.sqlite3")
+
+            self.assertEqual(
+                storage.sincronizar_buscador_padrao(config),
+                "DuckDuckGo",
+            )
+            self.assertEqual(storage.buscador_padrao, "DuckDuckGo")
+            tabela = storage._connection.execute(
+                "SELECT 1 FROM sqlite_master "
+                "WHERE type = 'table' AND name = 'browser_preferences'"
+            ).fetchone()
+            self.assertIsNone(tabela)
+            storage.close()
+
 
 if __name__ == "__main__":
     unittest.main()

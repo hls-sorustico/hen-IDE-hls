@@ -109,24 +109,13 @@
   ✅ TextoProvider: .txt .log .csv .ini .cfg .toml
      outline_mode='none', realça as linhas SAC iniciadas por #:, sem execução
 
-  [hen/]  ✅ COMPLETO
-  ✅ henProvider: .hen — outline_mode='tree_hen', can_run=False
-     tem_barra_formatacao=True, estilo_visual='caderno'
-     status_rotulo_a='Seção', mostrar_erros=False
-     folding_fn: linhas iniciando com # (título/subtítulo)
-  ✅ realce.py — RealceSintaxeHen
-     Marcadores escondidos (cor fundo + tam=1pt); conteúdo formatado de verdade:
-     # Título (17pt negrito), ## Subtítulo (13.5pt negrito), **negrito**, *itálico*,
-     !! destaque (fundo amarelo), [[link]] (cor destaque), - lista, [ ]/[x] checklist
-  ✅ outline.py — analisar_hen()
-     Árvore hierárquica 2 níveis: # Título → filhos [## Subtítulo, ...]
-     Subtítulos sem título pai viram raízes; navega até a linha no editor
-  ✅ _DOC_hen.txt — documentação completa do provider
-  ✅ Integração painel_outline.py:
-     _analisar_hen() delegador (mode='tree_hen')
-     _construir_barra_formatacao(): 7 botões (Título, Subtítulo, Lista, Checklist,
-       Destaque, Negrito, Link); oculta por padrão, aparece só em .hen
-     _aplicar_formatacao_hen(): prefixos de linha + wrap de seleção
+  [hen/]  NÃO PRESENTE NESTE CHECKOUT
+  ⚠️ Não existe pasta Mult_Linguas/hen/ nem provider/realce/outline .hen fisicamente.
+  ⚠️ A menção anterior de henProvider neste arquivo não corresponde ao estado
+     real do repositório; não deve ser tratada como implementação concluída.
+  [OUTLINE]
+  ⚠️ Código legado pode referenciar o modo 'tree_hen', mas ele não é registrado
+     por LANGUAGE_PROVIDER enquanto .hen não tiver uma pasta/provider neste checkout.
 
   [Shims de compatibilidade em Funcionalidades/]
   ✅ Funcionalidades/realce_sintaxe.py       → re-exporta Python/realce.py
@@ -138,11 +127,11 @@
   ✅ 13 métodos delegadores implementados:
      _analisar_json, _analisar_json_regex, _analisar_xml, _analisar_yaml,
      _analisar_js, _analisar_sh, _analisar_sql,
-     _analisar_c, _analisar_make, _analisar_lua, _analisar_hen,
+     _analisar_c, _analisar_make, _analisar_lua,
      _popular_preview_md, _popular_preview_html
   ✅ Despacho por outline_mode nos 13 modos em _atualizar()
-  ✅ _construir_barra_formatacao() + _aplicar_formatacao_hen() — exclusivos hen
-  ✅ toggle barra: _barra_formatacao.setVisible(provider.tem_barra_formatacao)
+  ⚠️ _construir_barra_formatacao()/_aplicar_formatacao_hen() devem permanecer
+     inativos enquanto não houver provider .hen fisicamente registrado.
 
   [Integração com main_window.py — F1 silencioso]
   ✅ provider.can_run == False → return silencioso (dois pontos de saída)
@@ -235,20 +224,10 @@
    refatoração do corretor; flag é usada pelo editor para instanciar CorretorOrtografico)
 
 --- 2026-07-13: Provider hen (.hen) — editor de anotações ---
-✅ hen/__init__.py — henProvider completo:
-   extensions=['.hen'], outline_mode='tree_hen', can_run=False
-   tem_barra_formatacao=True, estilo_visual='caderno'
-   folding_fn: # (título/subtítulo), provide_outline → analisar_hen()
-✅ hen/realce.py — RealceSintaxehen:
-   Mecanismo "marcador invisível + conteúdo formatado de verdade":
-   #/## escondidos, conteúdo em fonte maior/negrito; **/*/!!/[[]] tratados inline
-✅ hen/outline.py — analisar_hen():
-   Árvore hierárquica 2 níveis, navega até linha no editor
-✅ Integração painel_outline.py:
-   tree_hen dispatch, _analisar_hen(), barra de formatação com 7 botões,
-   toggle por provider.tem_barra_formatacao
-✅ hen/_DOC_hen.txt criado — documentação completa do provider
-✅ _DOC_MULT_LINGUAS.txt e _STATUS_MULT_LINGUAS.txt atualizados
+⚠️ Provider não presente neste checkout:
+   não existe hen/__init__.py, hen/realce.py, hen/outline.py ou hen/_DOC_hen.txt
+   fisicamente. As entradas históricas acima não confirmam implementação no
+   repositório atual e não devem ser tratadas como provider concluído.
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 

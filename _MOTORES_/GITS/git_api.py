@@ -177,6 +177,9 @@ class GitHubAPI:
     ) -> list[str]:
         """Retorna permissões necessárias que não constam no cabeçalho OAuth."""
         exigidos = {str(item).strip() for item in necessarios if str(item).strip()}
+        escopos_cobertos = set(self.ultimo_scopes or ())
+        if "user" in escopos_cobertos:
+            escopos_cobertos.update(("read:user", "user:email", "user:follow"))
         usuario = self.buscar_usuario()
         if not isinstance(usuario, dict):
             raise RuntimeError(
@@ -189,7 +192,7 @@ class GitHubAPI:
                 # expose OAuth scopes; the requested action remains authoritative.
                 return []
             return sorted(exigidos)
-        return sorted(exigidos - self.ultimo_scopes)
+        return sorted(exigidos - escopos_cobertos)
 
     def validar_scopes(self, necessarios: set[str] | tuple[str, ...]) -> bool:
         """Confere escopos OAuth informados pelo GitHub sem revelar o token."""

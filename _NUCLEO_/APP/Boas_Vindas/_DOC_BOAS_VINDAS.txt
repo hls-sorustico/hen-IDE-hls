@@ -272,8 +272,8 @@ REGRAS
   valores; não deve repetir navegadores, lista de Pythons ou campos editáveis.
 • Na página Novo Projeto, nome do projeto é obrigatório e descrição é opcional.
   O nome da pasta é sugerido a partir do nome do projeto e pode ser personalizado.
-  A descrição alimenta {{descricao}} nos templates e fica em .hen/projeto.json,
-  arquivo local ignorado pelo Git.
+  A descrição usa área de texto multilinha (QTextEdit), alimenta {{descricao}}
+  nos templates e fica em .hen/projeto.json, arquivo local ignorado pelo Git.
 • A opção “Criar venv automaticamente” inicia marcada. Se o usuário a desmarcar,
   o projeto é criado sem .venv automática para configuração manual posterior.
 • A lista de interpretadores Python é exibida e buscada mesmo quando

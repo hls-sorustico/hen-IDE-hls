@@ -429,6 +429,83 @@ class GerenciadorGit:
         except Exception as exc:
             return "", f"Não consegui carregar o Ignore Global da IDE: {exc}"
 
+    def _remover_core_excludes_invalido(self) -> None:
+        try:
+            resultado = subprocess.run(
+                [self._cmd_git(), "config", "--global", "--unset-all",
+                 "core.excludesFile"],
+                capture_output=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=5,
+                **opcoes_processo_sem_console(capturar_saida=True),
+            )
+            if resultado.returncode not in (0, 5):
+                detalhe = resultado.stderr.strip() or "Git recusou a limpeza"
+                try:
+                    from LOG_.log import log
+
+                    log.erro(
+                        "git_gerente.py",
+                        "_remover_core_excludes_invalido",
+                        f"não consegui remover core.excludesFile inválido: {detalhe}",
+                    )
+                except Exception as exc:
+                    print(
+                        "não consegui remover core.excludesFile inválido: "
+                        f"{detalhe}; falha ao registrar no log: {exc}"
+                    )
+        except (OSError, subprocess.SubprocessError) as exc:
+            try:
+                from LOG_.log import log
+
+                log.erro(
+                    "git_gerente.py",
+                    "_remover_core_excludes_invalido",
+                    f"falha ao remover core.excludesFile inválido: {exc}",
+                )
+            except Exception as erro_log:
+                print(
+                    f"falha ao remover core.excludesFile inválido: {exc}; "
+                    f"falha ao registrar no log: {erro_log}"
+                )
+
+    def _preparar_core_excludes_para_comando(self) -> str:
+        try:
+            from .git_ignore_global import ignore_global_git
+
+            caminho, erro = ignore_global_git().arquivo_para_git(self._cmd_git())
+            if erro or not caminho:
+                raise RuntimeError(erro or "arquivo combinado não retornado")
+            arquivo = Path(caminho)
+            if (
+                not arquivo.is_file()
+                or arquivo.stat().st_size == 0
+                or not os.access(arquivo, os.R_OK)
+            ):
+                raise OSError(
+                    f"arquivo combinado inexistente, vazio ou ilegível: {arquivo}"
+                )
+            arquivo.read_text(encoding="utf-8")
+            return str(arquivo)
+        except Exception as exc:
+            try:
+                from LOG_.log import log
+
+                log.erro(
+                    "git_gerente.py",
+                    "_preparar_core_excludes_para_comando",
+                    f"não consegui preparar core.excludesFile; executando Git sem "
+                    f"essa configuração: {exc}",
+                )
+            except Exception as erro_log:
+                print(
+                    f"não consegui preparar core.excludesFile: {exc}; "
+                    f"falha ao registrar no log: {erro_log}"
+                )
+            self._remover_core_excludes_invalido()
+            return ""
+
     @staticmethod
     def _args_com_ignore_global(args: list[str], caminho_arquivo: str):
         return [
@@ -1766,6 +1843,7 @@ class GerenciadorGit:
     ) -> ResultadoGit:
         """Executa um comando git e retorna ResultadoGit."""
         try:
+            self._preparar_core_excludes_para_comando()
             ambiente = os.environ.copy()
             if env:
                 ambiente.update(env)

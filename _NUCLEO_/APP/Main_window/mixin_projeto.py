@@ -744,7 +744,9 @@ class MixinProjeto:
             if _norm(getattr(editor, "file_path", None)) == _norm(caminho):
                 # Duplo-clique: converte preview para permanente antes de ativar
                 if self.tabs._preview_editor is editor:
-                    self.tabs._converter_preview_para_permanente(editor)
+                    self.tabs._converter_preview_para_permanente(
+                        editor, force=True
+                    )
                 self.tabs.setCurrentIndex(indice)
 
                 return

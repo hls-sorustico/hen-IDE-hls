@@ -2322,22 +2322,21 @@ class MainWindowBase(QMainWindow):
                 self._fechando_ide = False
                 super().closeEvent(event)
                 event.ignore()
-                return
+            else:
+                try:
+                    from LOG_.log import log
+                    log.info("base.py", "closeEvent", "shutdown concluído — encerrando QApplication")
+                except Exception:
+                    pass
 
-            try:
-                from LOG_.log import log
-                log.info("base.py", "closeEvent", "shutdown concluído — encerrando QApplication")
-            except Exception:
-                pass
-
-            super().closeEvent(event)
-            app = QApplication.instance()
-            if app is not None and self._hen_finalizar_aplicacao:
-                QTimer.singleShot(
-                    0,
-                    lambda app=app: app.quit()
-                    if not janelas_ativas(app) else None,
-                )
+                super().closeEvent(event)
+                app = QApplication.instance()
+                if app is not None and self._hen_finalizar_aplicacao:
+                    QTimer.singleShot(
+                        0,
+                        lambda app=app: app.quit()
+                        if not janelas_ativas(app) else None,
+                    )
 
     # ── Picker dialog ─────────────────────────────────────────────────────────
 

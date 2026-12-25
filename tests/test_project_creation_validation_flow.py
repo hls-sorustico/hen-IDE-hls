@@ -62,6 +62,14 @@ class _FakeMessageBox:
 
 
 class ProjectCreationValidationFlowTests(unittest.TestCase):
+    def test_active_creation_description_uses_text_edit(self):
+        source = (
+            ROOT / "_NUCLEO_/APP/Boas_Vindas/dialogo_novo_projeto.py"
+        ).read_text(encoding="utf-8")
+        active_panel = source.split("class PainelNovoProjeto(QWidget):", 1)[1]
+        self.assertIn("self._campo_descricao_projeto = QTextEdit()", active_panel)
+        self.assertIn("campo_descricao.toPlainText()", active_panel)
+
     def setUp(self):
         _FakeMessageBox.instances = []
 

@@ -52,7 +52,7 @@ o usuário entenda sem conhecer o jargão do Git.
 - Corrupção, configuração inválida e erros sem reparo seguro mostram detalhes
   copiáveis; não são sobrescritos, ignorados ou forçados automaticamente.
   O tratamento não cobre push/pull nem promete consertar erros desconhecidos.
-  (detalhes em PROXIMAS_IMPLEMENTACOES.txt, IMP-16)
+  (detalhes e pendências em _STATUS_GIT_.txt, IMP-16)
 
 ─────────────────────────────────────────────────────────────────
 # ARQUIVOS
@@ -217,13 +217,21 @@ o usuário entenda sem conhecer o jargão do Git.
                            têm timeout e encerramento da árvore no cancelamento.
 
   git_ignore_global.py    IgnoreGlobalGit. Persiste as regras em
-                           PASTA_APPDATA/git_ignore_global.txt, cria os padrões
-                           padrão e configura core.excludesFile global. Se já
-                           houver outro excludesFile, mantém sua origem e
-                           combina as regras em um arquivo gerenciado no
-                            AppData. A lista inicial é somente: dist/, build/,
-                            __pycache__/, .hein/, .hen/executavel/ e
-                            .hen/release/.
+                           PASTA_APPDATA/git/git_ignore_global.txt (arquivo
+                           fonte/editável) e gera PASTA_APPDATA/git/
+                           git_ignore_global_combinado.txt (arquivo efetivo
+                           usado por core.excludesFile). Se já houver outro
+                           excludesFile, mantém sua origem em
+                           git_ignore_global_origem.txt e combina suas regras
+                           no arquivo gerenciado. Caminhos antigos na raiz do
+                           AppData são migrados para git/. Na inicialização e
+                           antes das operações Git, a pasta e ambos os arquivos
+                           são reparados/verificados; um combinado ausente,
+                           vazio ou ilegível não é aplicado e o core.excludesFile
+                           inválido é removido para que o Git continue sem travar.
+                           Falhas são registradas no log. A lista inicial é
+                           somente: dist/, build/, __pycache__/,
+                           .hein/, .hen/executavel/ e .hen/release/.
 
   c__git_ui_projeto/
     _paineis_git_controles.py
@@ -277,7 +285,7 @@ Nomes dos botões (já implementados, IMP-05/06/07):
       tooltip: "Mostra todas as versões salvas e permite restaurar uma
                 anterior."
 
-Layout da aba Git no terminal central (implementado, IMP-08):
+Layout da aba Git no terminal central (IMP-08: FEITO no código; falta validar no Windows):
   QSplitter horizontal, proporção 68/32, ajustável pelo usuário.
 
   ┌─ GIT LOCAL ──────────────────────────────────────┐
@@ -306,10 +314,9 @@ Comportamento desejado ainda NÃO implementado (ver _STATUS_GIT.txt):
   - Reabrir projeto já publicado com origin ausente: restaurar o remote
     a partir de projetos_recentes em config_github(), em thread, e
     exibir "Repositório reconectado ao GitHub." (IMP-12).
-  - Histórico inline: "Histórico" deve abrir dentro da própria aba Git
-    (sub-aba ou QStackedWidget), sem abrir nova aba no terminal central.
-    Hoje o Signal abrir_historico_terminal(painel) faz main_window abrir
-    _PainelHistoricoVersoes em outra aba (IMP-11).
+  - Histórico inline já é a implementação atual: o painel de versões fica
+    dentro da aba "Salvar"; não foi encontrado no código atual o Signal
+    abrir_historico_terminal(painel) descrito em versões anteriores.
   - Os campos do diálogo de publicação são enviados à API; a descrição é
     sugerida por metadados locais ou pelo README e continua editável.
 
@@ -387,6 +394,45 @@ COMMIT + PUSH:
   5. Botão "Enviar pro GitHub" → GerenciadorGit envia a branch atual para origin.
   6. Após push OK: registrar_push(caminho) é chamado no worker.
 
+SINCRONIZAÇÃO AUTOMÁTICA E CONFLITOS:
+  • Se o push encontra rejeição por histórico remoto divergente, o código
+    tenta git pull --rebase --autostash --no-edit origin <branch> e repete
+    o push. Quando o rebase não está disponível, tenta fallback com
+    git pull --no-edit --no-rebase --autostash.
+  • Em conflito de sincronização, o rebase/merge pendente é abortado e o
+    resultado identifica os caminhos conflitantes. O painel oferece três
+    escolhas: manter a versão local, aceitar a versão do GitHub ou agora não.
+  • Para push seletivo, a sincronização usa uma worktree temporária até o
+    commit escolhido; commits locais posteriores e a branch de trabalho não
+    são alterados. Falta interface Windows para confirmar todo o fluxo.
+
+PUSH BLOQUEADO POR SEGREDOS (GH013):
+  • Quando o GitHub rejeita o envio pela proteção contra segredos, o painel
+    identifica GH013/Push Protection/secret scanning e mostra um diagnóstico
+    em português com caminhos/linhas locais encontrados quando disponíveis.
+  • O usuário pode optar por limpar o histórico local e reenviar ou cancelar.
+    A resposta explica que revogar/gerar credenciais novas é necessário e que
+    o .gitignore não remove conteúdo já existente no histórico.
+
+ENVIO SELETIVO EM WORKTREE TEMPORÁRIA:
+  • "Enviar até esta versão" sincroniza um conjunto selecionado sem mover a
+    branch de trabalho nem commits locais posteriores. A implementação cria
+    uma worktree temporária, sincroniza até o commit escolhido e remove a
+    worktree ao finalizar.
+
+NOTIFICAÇÃO DE COMMIT AO SAC:
+  • Quando o commit concluído chega ao painel principal, commit_realizado
+    é propagado pelo PainelGitHub/PainelAbasInferiores até o adaptador do SAC.
+    O adaptador chama gerar_para_commit() no painel SAC, que registra o evento
+    no histórico do SAC. Isso é uma notificação de commit, não um hook pre-push.
+
+LIMPEZA LOCAL DO HISTÓRICO:
+  • O painel oferece limpar caminhos bloqueados do histórico local preservando
+    os arquivos do projeto no disco. Com base remota conhecida, usa reset --soft
+    até a base e remove caminhos do índice; sem commit remoto, reconstrói um
+    commit inicial limpo por índice temporário. O GitHub não é alterado pela
+    limpeza local.
+
 ENVIOS PENDENTES E CANCELAMENTO:
   • Ao abrir a aba GitHub "Enviar", git log identifica os commits locais que
     ainda não estão no upstream. Sem upstream, o fallback usa a branch remota
@@ -447,12 +493,17 @@ MODO STAGING (ativado pelo botão "Main" do Git):
   5. Ao sair da aba Git → PainelAbasInferior._trocar() → sair_modo_staging()
 
 RESTAURAR VERSÃO:
-  1. _JanelaHistorico lista commits via git log
-  2. Usuário clica "Restaurar" em um commit
-  3. GerenciadorGit: git checkout <hash>
-  4. FileWatcher detecta mudança no disco → editor recarrega
-  ⚠ Resultado: repositório entra em "detached HEAD"
-    Para voltar: git checkout main pelo terminal integrado
+  1. A lista chama _restaurar(versao) e pede confirmação.
+  2. O texto do diálogo informa: "Alterações não salvas serão perdidas."
+  3. Em caso positivo, GerenciadorGit executa
+     git checkout <hash> -- . (não git checkout <hash>).
+  4. Não há stash, backup ou snapshot automático nesse fluxo.
+  5. Em teste isolado do Git 2.43 informado para esta documentação,
+     alterações não salvas foram perdidas, arquivos criados depois da
+     versão escolhida continuaram na pasta e o branch não mudou.
+  6. FileWatcher pode recarregar arquivos abertos.
+  O branch não muda pelo comando observado; não há evidência neste fluxo
+  de entrada em detached HEAD por git checkout <hash> -- .
 
 PULL:
    1. GerenciadorGit: git pull origin main com credencial temporária da sessão ativa
@@ -557,13 +608,11 @@ FONTES CONSULTADAS (documentação oficial do Git):
         do subprocesso e removido dos resultados, sem alterar origin.
 
   SINAL USADO EXTERNAMENTE:
-    GitUIProjeto.abrir_painel_git  — emitido ao clicar botão "Main"
-      → base.py conecta a _abrir_aba_nucleo_no_terminal() E a
-        PainelArquivos.entrar_modo_staging()
-
-  Sinal a remover quando IMP-11 for feita:
-    GitUIProjeto.abrir_historico_terminal(object) e sua conexão no
-    main_window.
+    GitUIProjeto.abrir_painel_git foi usado em versões anteriores da
+    integração; a arquitetura atual usa GitHost.open_git_panel() e
+    LegacyMainWindowGitHost.set_staging_mode() para abrir o painel/ativar
+    staging. Não foi encontrado no código atual o sinal
+    abrir_historico_terminal; o histórico de versões é apresentado inline.
 
 
 # INTEGRAÇÕES
@@ -572,10 +621,9 @@ FONTES CONSULTADAS (documentação oficial do Git):
   _NUCLEO_.APP/main_window/base.py
     Recebe signals: projeto_baixado(str),
     criar_projeto_solicitado()
-    Conecta: abrir_painel_git → entrar_modo_staging()
-    Chama:   painel_git.conectar_painel_arquivos(painel_arquivos)
-    Deve chamar tela_projeto.montar_painel_terminal() para montar a aba
-    Git (layout GIT LOCAL | GITHUB).
+    Usa LegacyMainWindowGitHost para o contrato GitHost atual.
+    Não foi encontrada neste workspace uma chamada de
+    conectar_painel_git() na MainWindow.
 
   _NUCLEO_.APP/Boas_Vindas/janela_picker.py
     Reutiliza config_github(), _PainelDeviceFlow, GitHubAPI e
@@ -594,9 +642,10 @@ FONTES CONSULTADAS (documentação oficial do Git):
     PainelArquivos.entrar_modo_staging() / sair_modo_staging()
     disparadas pelo ciclo de vida da aba Git.
 
-  _NUCLEO_/nucleo_exportar.py
-    Hook pre-push: nucleo.gerar_para_commit() antes do push.
-    [INFORMAÇÃO NÃO CONFIRMADA] aguarda implementação do Núcleo.
+  Hook pre-push do Núcleo:
+    Não existe neste workspace _NUCLEO_/nucleo_exportar.py nem hook pre-push
+    confirmado no fluxo Git. A integração atual encontrada é de
+    commit_realizado → SAC. Este item está A DECIDIR por possível obsolescência.
 
   GerenciadorAbas_AutoSalve + FileWatcher
     Detectam mudanças no disco após pull e checkout.
@@ -687,16 +736,18 @@ FONTES CONSULTADAS (documentação oficial do Git):
   A remoção da chamada explícita foi verificada no código; o comportamento
   visual ainda precisa ser confirmado no Windows.
 
-- Em c__git_ui_projeto/_projeto.py, _ao_salvar usa git describe por
-  subprocess.run sem opcoes_processo_sem_console() quando o projeto ainda não
-  tem VERSION. Não há ligação direta desse caminho com os sinais de scroll;
-  a aparição de console nesse caso ainda precisa de validação no Windows.
+- Em c__git_ui_projeto/_projeto.py, o fluxo atual não foi encontrado
+  executando git describe em _ao_salvar; a preparação da versão usa
+  COMPARTILHADO_.versionamento e consultas Git com o helper de console.
+  A ausência de console em todos os caminhos ainda precisa de validação no Windows.
 
 - Chave OAuth do projeto: https://github.com/settings/applications/3637104
 
-- Restaurar versão coloca o repo em "detached HEAD".
-  Retorno ao estado atual: git checkout main (ou master)
-  pelo terminal integrado da IDE.
+- Restaurar versão usa git checkout <hash> -- . e não contém stash/backup
+  automático no fluxo encontrado. Em teste isolado do Git 2.43, alterações
+  não salvas foram perdidas, arquivos criados depois continuaram na pasta
+  e o branch não mudou. A afirmação de detached HEAD não se aplica ao
+  comando com pathspec observado.
 
 - git_terminal.py é exclusivo para logs do painel Git —
   diferente do terminal PowerShell da IDE.
@@ -720,10 +771,9 @@ FONTES CONSULTADAS (documentação oficial do Git):
   que o menu de contexto tente fazer checkout nelas (git checkout
   de uma remote branch exige criar branch local de rastreamento).
 
-- limpar_cache_gitignore(): usa git ls-files -i --exclude-standard
+- limpar_cache_gitignore(): usa git ls-files -c -i --exclude-standard
   que respeita todos os padrões de .gitignore, .gitignore global e
   .git/info/exclude. Não precisa parsear o .gitignore manualmente.
-  (ver [VERIFICAR] sobre -c em git_gerente.py, na seção ARQUIVOS)
 
 - Um .gitignore só vale para arquivos ainda não rastreados. Arquivo que
   já entrou no índice continua aparecendo no git status até ser retirado

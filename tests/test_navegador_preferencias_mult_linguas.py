@@ -391,6 +391,14 @@ class NavegadorPreferenciasTests(unittest.TestCase):
 
 
 class MultiLinguasSmokeTests(unittest.TestCase):
+    def test_hen_provider_is_not_claimed_when_directory_is_absent(self):
+        hen_dir = (
+            ROOT / "_MOTORES_" / "EDITORES" / "Mult_Linguas" / "hen"
+        )
+        self.assertFalse(hen_dir.is_dir())
+        with _language_manager() as manager:
+            self.assertFalse(manager.is_registered(".hen"))
+
     def test_browser_preferences_tab_mirrors_and_saves_core_settings(self):
         with _terminal_preferences_module() as module:
             preferencias = {

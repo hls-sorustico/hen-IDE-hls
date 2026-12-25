@@ -211,6 +211,13 @@ class AbaWidget(QWidget):
         self._fechando = True
         self._btn_x.setEnabled(False)
         tab_widget.fechar_aba(indice)
+        container = self.parent()
+        barra = container.parent() if container is not None else None
+        if (
+            barra is not None
+            and hasattr(barra, "_reconstruir_abas")
+        ):
+            QTimer.singleShot(0, barra._reconstruir_abas)
         if tab_widget.widget(indice) is widget:
             self._fechando = False
             self._btn_x.setEnabled(True)

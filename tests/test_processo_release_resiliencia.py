@@ -93,6 +93,27 @@ class ProcessoReleaseResilienciaTests(unittest.TestCase):
         with patch.dict(sys.modules, stubs):
             spec.loader.exec_module(modulo)
         cls._thread_release = modulo.ProcessoReleaseThread
+        cls._classificar_erro_release = staticmethod(
+            getattr(
+                modulo,
+                "classificar_erro_release",
+                lambda _texto: "erro_release",
+            )
+        )
+
+    def test_classifica_erros_de_rede_e_rejeicao_publica(self):
+        self.assertEqual(
+            self._classificar_erro_release(
+                "Could not connect to server at port 443"
+            ),
+            "falha_rede_github",
+        )
+        self.assertEqual(
+            self._classificar_erro_release(
+                "[push_rejeitado_externo] non-fast-forward; fetch first"
+            ),
+            "push_rejeitado_externo",
+        )
 
     @staticmethod
     def _metodo(caminho, nome):

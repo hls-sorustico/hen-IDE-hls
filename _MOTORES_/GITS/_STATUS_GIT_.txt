@@ -27,6 +27,8 @@ hen IDE — Módulo _MOTORES_/Git
   - Push geral e push até uma versão identificam rejeições por histórico remoto,
     executam `git pull --rebase --autostash --no-edit` e repetem o push. Se o
     rebase não estiver disponível, tentam `git pull --no-edit --no-rebase --autostash`.
+  - Falhas GH013/Push Protection são identificadas no painel com diagnóstico
+    em português e opções de limpeza local/reenviar ou cancelar.
   - O envio seletivo sincroniza em uma worktree temporária até o commit escolhido;
     commits locais posteriores e a branch de trabalho não são alterados.
   - Conflitos listam caminhos, abortam o rebase/merge antes de retornar e usam
@@ -201,7 +203,8 @@ hen IDE — Módulo _MOTORES_/Git
     arquivos do disco.
   - Salvar e enviar removem do índice arquivos já rastreados que correspondem
     ao Ignore Global. Antes do commit, a análise em background alerta no terminal
-    sobre arquivos maiores que 10 MB.
+    sobre arquivos acima do limite atual. Este trecho histórico foi atualizado:
+    o limite atual do código é 100 MiB.
   - GitTerminal mostra "Cancelar" durante operações Git compatíveis; os
     subprocessos recebem evento de cancelamento. O helper assíncrono descarta
     callbacks quando o widget dono foi destruído.
@@ -213,7 +216,8 @@ hen IDE — Módulo _MOTORES_/Git
     O histórico inclui hash, data/hora, badge semver, Restaurar e Apagar.
   - A aba "Enviar" lista commits pendentes e tamanho estimado em background,
     permite "Enviar até esta versão" sem reescrever o histórico e apresenta
-    reset --soft explícito quando há arquivo pendente acima de 10 MB.
+    reset --soft explícito para o fluxo de limpeza bloqueada. O limite
+    antigo citado nesta seção era 10 MB; o código atual usa 100 MiB.
   - 11 testes direcionados cobrem AppData, configuração global, limpeza real
     do índice, commit protegido, callbacks RuntimeError, rótulo versionado,
     histórico e push seletivo.
@@ -326,65 +330,114 @@ hen IDE — Módulo _MOTORES_/Git
 
 ## PENDENTE / PRÓXIMA ORDEM  🔲
 
-  Detalhes completos dos itens novos (IMP-15 a IMP-18): PROXIMAS_IMPLEMENTACOES.txt
+Esta é a única lista de pendências deste módulo.
 
-  Novos (incidente de 2026-11-10 — projeto CONTROL_PROD_HelSync):
-  [x] IMP-15  Ignore Global desrastreado antes de salvar/enviar; arquivos
-              acima de 100 MB são alertados. O pop-up geral para identificar
-              bancos, venvs e outros artefatos permanece fora deste escopo.
-  [~] IMP-16  "Salvar no Git" identifica falhas comuns e oferece ações
-              contextuais; falhas desconhecidas e outros comandos não são
-              reparados automaticamente.
-  [ ] IMP-17  .gitignore padrão na publicação inicial do projeto
-  [ ] IMP-18  Condensar no terminal os avisos "LF will be replaced by CRLF"
+IMP-15 — TRAVA DE SEGURANÇA ANTES DE SALVAR/ENVIAR — PARCIAL
+  Implementado hoje:
+  - Antes do fluxo de salvar, o painel limpa caminhos correspondentes ao
+    Ignore Global e consulta arquivos pesados.
+  - Arquivos individuais com pelo menos 100 MiB são avisados no commit e
+    bloqueados no push quando presentes em commits pendentes.
+  - O push limpa caminhos globais e valida commits pendentes.
+  - Limpeza local de histórico bloqueado existe no painel.
+  Falta:
+  - Pop-up geral que classifique bancos, venvs, pastas suspeitas e
+    quantidade de arquivos antes do git add.
+  - Opções "Ignorar e limpar", "Salvar assim mesmo" e "Cancelar" para
+    esse conjunto geral.
+  - Aplicação coerente da trava na publicação inicial.
+  Comportamento esperado:
+  - Em thread, antes do git add, detectar arquivos/pastas suspeitas,
+    arquivos acima do limite, quantidade anormal de arquivos novos e
+    rastreados que o ignore passa a bloquear.
+  - Nunca apagar arquivos do disco; limpeza atua no .gitignore e no índice.
+  - Nunca seguir automaticamente: cancelar é o padrão.
+  - Ações de ignorar devem acrescentar padrões sem duplicar ou remover
+    linhas do usuário.
+  Regras propostas para confirmar/implementar:
+  - limite atual único de 100 MiB em CONFIGURA_/__init__.py;
+  - pasta/quantidade/extensões/padrões conhecidos ficam fora da regra
+    fixa até serem especificados.
+  Como testar:
+  1. Projeto com pasta de ~150 MB fora do ignore → análise aparece.
+  2. Ignorar e limpar → arquivo/pasta sai do índice, disco permanece,
+     salvar conclui.
+  3. Cancelar → nenhum commit criado e nenhuma alteração no ignore/índice.
+  4. Projeto limpo → nenhum pop-up indevido e salvar normal.
 
-  [x] IMP-11  Histórico inline
-      A lista de commits, com ações por versão, fica abaixo dos controles
-      de salvamento na aba "Salvar"; não abre outra aba no terminal central.
+IMP-16 — AÇÕES SEGURAS PARA FALHAS AO SALVAR — PARCIAL
+  O salvar identifica index.lock e algumas falhas comuns e oferece ações
+  contextuais. Push/pull e erros desconhecidos não têm a mesma cobertura.
+  Comportamento esperado a concluir:
+  - index.lock: diagnóstico em português, botão de recuperação, verificação
+    de processos Git e idade da trava, confirmação, remoção somente de
+    .git/index.lock e uma única repetição.
+  - Nunca encerrar processos do sistema nem remover outras travas.
+  - Identidade ausente: solicitar dados, gravar configuração local e repetir.
+  - Conflito: orientar resolução manual e abrir alterações.
+  - Caminho longo no Windows: confirmação antes de core.longpaths local.
+  - Espaço/permissão/erro desconhecido: diagnóstico seguro e tentativa manual.
+  Como testar:
+  1. Criar index.lock seguro, salvar e verificar mensagem/botão.
+  2. Operação Git real em andamento não remove a trava.
+  3. Arquivo travado por outro programa não é removido.
+  4. Identidade ausente grava localmente e repete uma vez.
 
-  [ ] IMP-12  Remote "origin" ausente não é restaurado ao reabrir projeto
-      ARQUIVO: git_ui.py + git_gerente.py
-      ESPERADO: ao abrir projeto já publicado pela IDE com origin ausente
-        e URL salva em projetos_recentes (github_config.json), reconfigurar
-        o remote automaticamente e exibir "Repositório reconectado ao
-        GitHub."; se não houver URL salva, mostrar o estado "sem
-        repositório remoto".
-      ATUAL: set_projeto() só checa tem_git() e vai direto para a Tela 3;
-        o push depois falha com "origin does not appear to be a git
-        repository" sem o usuário entender o motivo.
-      ONDE: git_ui.py — set_projeto() e _ir_para_projeto(): após confirmar
-        .git, rodar git remote -v; se vazio, buscar em
-        config_github().projetos_recentes e chamar git.definir_remoto()
-        em thread.
-      DEPENDÊNCIA: IMP-09 (_atualizar_estado_remoto) — já implementada.
+IMP-17 — .GITIGNORE PADRÃO NA PUBLICAÇÃO INICIAL — PARCIAL
+  Hoje garantir_gitignore() roda no fluxo de publicação antes de
+  salvar_versao()/git add inicial em b__git_ui_conta.py. Se o arquivo não
+  existe, cria os padrões abaixo; se já existe, não acrescenta padrões
+  faltantes.
+  Padrões atuais:
+    __pycache__/, *.py[cod], .venv/, venv/, env/, .env, .hen/, *.db,
+    *.db-journal, *.db-wal, *.db-shm, *.log, dist/, build/, .idea/,
+    .vscode/
+  Falta: mesclar padrões ausentes em .gitignore existente sem remover/
+  duplicar linhas e avisar o que foi acrescentado.
+  Como testar:
+  1. Publicar projeto sem .gitignore → arquivo criado antes do primeiro commit.
+  2. Commit inicial não contém .venv nem .hen.
+  3. .gitignore existente recebe somente padrões ausentes acordados, preservando
+     conteúdo do usuário.
 
-  [?] IMP-13  Nome da conta logada na Tela 3
-      Provavelmente coberto por IMP-09 (_lbl_usuario), implementada
-      depois da lista original. Confirmar no código antes de refazer.
+IMP-18 — CONDENSAR AVISOS LF/CRLF — PENDENTE
+  Comportamento esperado:
+  - Agrupar warnings repetidos de LF será substituído por CRLF em uma mensagem
+    resumida no terminal.
+  - Erros reais continuam íntegros.
+  - Não alterar core.autocrlf sem aviso.
+  Como testar:
+  1. Adicionar muitos arquivos no Windows que gerem warnings repetidos.
+  2. Confirmar uma linha resumo com quantidade e ausência de spam.
+  3. Erro real de git add aparece sem condensação indevida.
 
-  [x] IMP-14  Forma visível de vincular projeto a repositório existente
-      A lateral agora mostra " + Criar Repositório" e "Conectar existente"
-      quando há sessão GitHub e falta `remote origin`.
+IMP-12 — REMOTE ORIGIN AO REABRIR PROJETO — PENDENTE
+  Comportamento esperado: ao abrir projeto publicado pela IDE com origin
+  ausente e URL conhecida em projetos_recentes, restaurar o remote em thread
+  e informar reconexão; sem URL conhecida, mostrar estado sem remote.
+  Como testar: projeto publicado, remover origin local, reabrir e validar
+  reconexão/estado.
 
-  [ ] Falha no push sem feedback acionável (antigo item 3.5)
-      ESPERADO: quando o push falha por ausência de remoto ou erro de
-        autenticação, o terminal mostra mensagem em português simples
-        ("Repositório não conectado ao GitHub. Configure um repositório
-        antes de enviar.") e há botão de recuperação visível.
-      ATUAL: _ao_enviar._concluido() só trata r.ok/r.erro e mostra o erro
-        técnico do git. O botão de enviar já fica desabilitado sem remote
-        (IMP-10), mas a mensagem em português para o erro de push em si
-        ainda precisa ser confirmada no código.
-      ONDE: c__git_ui_projeto._ao_enviar._concluido(): detectar ausência
-        de remoto / falha de autenticação no r.erro e exibir mensagem
-        simples + log.aviso(); chamar _atualizar_estado_remoto().
+IMP-08 — LAYOUT DA ABA GIT — FEITO NO CÓDIGO / FALTA VALIDAR NO WINDOWS
+  montar_painel_terminal() monta split horizontal lado a lado e proporção
+  inicial 68/32. A interface não foi aberta nesta vistoria.
 
-  Herdados do status anterior:
-  1. Chamar conectar_painel_git(git_ui_projeto) na main_window para ativar
-     o botão Git da barra lateral direita
-  2. Conectar hook pre-push ao Núcleo quando _NUCLEO_ estiver pronto
-  3. Conectar arquivos_staging_selecionados() ao fluxo de commit
-     (git add seletivo por arquivo em vez de git add .)
+Mensagem acionável de push — PENDENTE
+  O terminal/popup deve distinguir remoto ausente e falha de autenticação,
+  mostrar texto em português e ação de recuperação coerente.
+  Como testar: push sem origin e com token inválido/expirado.
+
+Git add seletivo por arquivos_staging_selecionados — PENDENTE
+  A API existe na FileTree, mas o fluxo normal de salvar não passa uma lista
+  ao GerenciadorGit e usa git add ., salvo casos de lista explícita.
+  Como testar: marcar subconjunto na staging da FileTree e confirmar que
+  somente esses arquivos entram no commit.
+
+conectar_painel_git — A DECIDIR
+  Pode estar obsoleto pela arquitetura GitHost atual. Não remover até decidir.
+
+Hook pre-push do Núcleo — A DECIDIR
+  Pode estar obsoleto ou exigir integração atual. Não remover até decidir.
 
 
 ## BUGS CORRIGIDOS
@@ -412,9 +465,13 @@ hen IDE — Módulo _MOTORES_/Git
 
 
 ## PROBLEMAS CONHECIDOS
-  - Restaurar versão coloca o repositório em "detached HEAD".
-    Não há botão para retornar ao main — usuário precisa usar
-    o terminal integrado manualmente.
+  - Restaurar versão pede confirmação e avisa que alterações não salvas
+    serão perdidas, mas não faz stash/backup automático. A restauração
+    executa git checkout <hash> -- . Em teste isolado do Git 2.43,
+    alterações não salvas foram perdidas, arquivos criados depois
+    continuaram na pasta e o branch não mudou. Não há botão dedicado
+    confirmado para sair de detached HEAD; o comando observado não
+    demonstra entrada nele.
   - Arquivos rastreados antes de uma regra do .gitignore permanecem até
     a limpeza explícita do índice e um commit; o Ignore Global é limpo antes
     de salvar/enviar.
@@ -438,14 +495,16 @@ hen IDE — Módulo _MOTORES_/Git
 
 --- 2026-07-19: Botão Limpar .gitignore + integração staging FileTree ---
 ✅ git_gerente.py: GerenciadorGit.limpar_cache_gitignore(pasta)
-   git ls-files -i --exclude-standard → lista rastreados no .gitignore
+   git ls-files -c -i --exclude-standard → lista rastreados no .gitignore
    git rm --cached -r -- <lista> → remove do índice sem apagar do disco
 ✅ c__git_ui_projeto.py _PainelStatus: botão "🧹 Limpar .gitignore"
    Tooltip em português explica o que acontece e que os arquivos não são apagados
    _limpar_gitignore(): chama git_gerente, exibe no terminal, recarrega lista
-✅ git_ui.py / base.py: sinal abrir_painel_git conectado também a
-   PainelArquivos.entrar_modo_staging() — ativa checkboxes na FileTree
-   ao abrir o terminal Git (botão "Main")
+⚠ Arquitetura histórica de git_ui.py/base.py e sinal abrir_painel_git:
+   a integração atual usa o contrato GitHost
+   (LegacyMainWindowGitHost.open_git_panel/set_staging_mode).
+   O comportamento visual da integração
+   atual ainda depende de validação no Windows.
 
 --- 2026-08-06: planejamento Git/GitHub (antigo PT_git_github.txt) ---
 ✅ IMP-01, IMP-02, IMP-03 corrigidos (ver BUGS CORRIGIDOS)
@@ -475,8 +534,9 @@ hen IDE — Módulo _MOTORES_/Git
    entrar no layout. O QPushButton já tinha o pai corpo.
 ⚠️ A aparição como janela top-level foi relatada pelo usuário, mas a correção
    visual ainda depende de validação no Windows.
-⚠️ c__git_ui_projeto/_projeto.py: _ao_salvar executa git describe sem o helper
-   quando não há VERSION; ocorrência de console nesse caminho não confirmada.
+⚠️ Histórico anterior afirmava git describe em _ao_salvar sem helper.
+   O código atual não foi encontrado executando essa chamada nesse fluxo;
+   ausência de console em todos os caminhos ainda precisa de validação no Windows.
 
 --- 2026-11-10: incidente de salvar no projeto CONTROL_PROD_HelSync ---
 ⚠️ Salvar falhou com "index.lock: arquivo já existe" depois de o projeto
@@ -485,8 +545,8 @@ hen IDE — Módulo _MOTORES_/Git
    git rm -r --cached, conferir git status, commit).
 ✅ Recuperação segura de index.lock e ações para falhas comuns adicionadas
    ao fluxo "Salvar no Git"; diagnósticos desconhecidos podem ser copiados.
-✅ Gerado PROXIMAS_IMPLEMENTACOES.txt com IMP-15 a IMP-18 (trava de
-   segurança, botão destravar, .gitignore padrão, avisos CRLF).
+✅ Especificações migradas para a única lista de pendências deste documento;
+   o arquivo antigo de próximas implementações foi removido.
 ✅ PT_git_github.txt consolidado neste arquivo e no _DOC_GIT.txt.
 
 --- 2026-11-26: suporte ao release externo do DISTRIBUIR ---

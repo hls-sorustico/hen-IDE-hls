@@ -1053,7 +1053,9 @@ class JanelaPicker(QWidget):
 
         frame = QFrame()
         frame.setStyleSheet(
-            f"QFrame {{ background: {self._cca}; border-top: 2px solid {self._cvd}; }}"
+            f"QFrame {{ background: {self._cca}; "
+            f"border-top-width: 2px; border-top-style: solid; "
+            f"border-top-color: {self._cvd}; }}"
         )
         lay = QHBoxLayout(frame)
         lay.setContentsMargins(48, 14, 48, 14); lay.setSpacing(20)
@@ -1740,7 +1742,20 @@ class JanelaPicker(QWidget):
             return
         try:
             if reply.error() != QNetworkReply.NetworkError.NoError:
-                self._ao_repos_erro(reply.errorString()); return
+                status = reply.attribute(
+                    QNetworkRequest.HttpStatusCodeAttribute
+                )
+                status_texto = f"HTTP {status}" if status else "sem código HTTP"
+                self._ao_repos_erro(f"{status_texto}: {reply.errorString()}")
+                return
+            status = reply.attribute(
+                QNetworkRequest.HttpStatusCodeAttribute
+            )
+            if status and int(status) != 200:
+                self._ao_repos_erro(
+                    f"HTTP {status}: resposta não aceita"
+                )
+                return
             dados = json.loads(bytes(reply.readAll()).decode())
             repos = [
                 {"name": r["name"], "private": r["private"], "clone_url": r["clone_url"]}
@@ -1798,9 +1813,10 @@ class JanelaPicker(QWidget):
             self._gh_lista_lay.addWidget(iw)
         self._gh_lista_lay.addStretch()
 
-    def _ao_repos_erro(self, _erro: str):
+    def _ao_repos_erro(self, erro: str):
         self._gh_status_lbl.setText(
-            "Não foi possível carregar os repositórios. Tente novamente."
+            "Não foi possível carregar os repositórios. "
+            f"{erro or 'Tente novamente.'}"
         )
         self._gh_status_lbl.show()
         self._gh_scroll.hide()

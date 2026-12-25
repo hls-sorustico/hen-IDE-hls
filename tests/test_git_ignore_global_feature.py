@@ -65,7 +65,10 @@ class IgnoreGlobalGitTests(unittest.TestCase):
             with patch.object(_ignore_mod, "PASTA_APPDATA", temporario):
                 gerenciador = IgnoreGlobalGit()
 
-            self.assertEqual(Path(gerenciador.arquivo).parent, Path(temporario))
+            self.assertEqual(
+                Path(gerenciador.arquivo).parent,
+                Path(temporario) / "git",
+            )
             self.assertTrue(gerenciador.arquivo.is_file())
             self.assertEqual(
                 gerenciador.carregar(),
@@ -91,7 +94,7 @@ class IgnoreGlobalGitTests(unittest.TestCase):
                 caminho, aviso = gerenciador.arquivo_para_git("git")
 
             self.assertEqual(aviso, "")
-            self.assertEqual(caminho, str(gerenciador.arquivo.resolve()))
+            self.assertEqual(caminho, str(gerenciador.arquivo_combinado.resolve()))
             self.assertEqual(
                 run.call_args.args[0],
                 [
@@ -100,7 +103,7 @@ class IgnoreGlobalGitTests(unittest.TestCase):
                     "--global",
                     "--replace-all",
                     "core.excludesFile",
-                    str(gerenciador.arquivo.resolve()),
+                    str(gerenciador.arquivo_combinado.resolve()),
                 ],
             )
 
@@ -151,40 +154,45 @@ class IgnoreGlobalGitTests(unittest.TestCase):
                 combinado,
             )
 
-    def test_does_not_configure_missing_existing_excludes_file(self):
+    def test_replaces_missing_existing_excludes_file_with_combined_file(self):
         with tempfile.TemporaryDirectory() as temporario:
             gerenciador = IgnoreGlobalGit(temporario)
             ausente = Path(temporario) / "missing-global-ignore"
+            resultado = SimpleNamespace(returncode=0, stdout="", stderr="")
             with (
                 patch.object(
                     gerenciador,
                     "_config_excludes_existente",
                     return_value=str(ausente),
                 ),
-                patch.object(_ignore_mod.subprocess, "run") as run,
+                patch.object(_ignore_mod.subprocess, "run", return_value=resultado) as run,
             ):
                 caminho, erro = gerenciador.arquivo_para_git("git")
 
-            self.assertEqual(caminho, "")
-            self.assertIn("não existe", erro)
-            run.assert_not_called()
+            self.assertEqual(caminho, str(gerenciador.arquivo_combinado.resolve()))
+            self.assertEqual(erro, "")
+            self.assertEqual(run.call_args.args[0][-1], caminho)
 
-    def test_does_not_configure_a_missing_combined_file(self):
+    def test_missing_combined_file_is_recreated_before_configuration(self):
         with tempfile.TemporaryDirectory() as temporario:
             gerenciador = IgnoreGlobalGit(temporario)
+            gerenciador.arquivo_combinado.unlink()
+            resultado = SimpleNamespace(returncode=0, stdout="", stderr="")
             with (
                 patch.object(
                     gerenciador,
                     "_config_excludes_existente",
                     return_value=str(gerenciador.arquivo_combinado),
                 ),
-                patch.object(_ignore_mod.subprocess, "run") as run,
+                patch.object(_ignore_mod.subprocess, "run", return_value=resultado) as run,
             ):
                 caminho, erro = gerenciador.arquivo_para_git("git")
 
-            self.assertEqual(caminho, "")
-            self.assertIn("não existe", erro)
-            run.assert_not_called()
+            self.assertEqual(caminho, str(gerenciador.arquivo_combinado.resolve()))
+            self.assertEqual(erro, "")
+            self.assertTrue(gerenciador.arquivo_combinado.is_file())
+            self.assertGreater(gerenciador.arquivo_combinado.stat().st_size, 0)
+            run.assert_called_once()
 
     def test_does_not_replace_a_non_writable_combined_file(self):
         with tempfile.TemporaryDirectory() as temporario:
@@ -199,13 +207,14 @@ class IgnoreGlobalGitTests(unittest.TestCase):
             conteudo_anterior = gerenciador.arquivo_combinado.read_text(
                 encoding="utf-8"
             )
+            resultado = SimpleNamespace(returncode=0, stdout="", stderr="")
             with (
                 patch.object(
                     gerenciador,
                     "_config_excludes_existente",
                     return_value=str(origem),
                 ),
-                patch.object(_ignore_mod.subprocess, "run") as run,
+                patch.object(_ignore_mod.subprocess, "run", return_value=resultado) as run,
             ):
                 caminho, erro = gerenciador.arquivo_para_git("git")
 
@@ -215,7 +224,11 @@ class IgnoreGlobalGitTests(unittest.TestCase):
                 gerenciador.arquivo_combinado.read_text(encoding="utf-8"),
                 conteudo_anterior,
             )
-            run.assert_not_called()
+            self.assertTrue(run.called)
+            self.assertEqual(
+                run.call_args.args[0],
+                ["git", "config", "--global", "--unset-all", "core.excludesFile"],
+            )
 
     def test_adds_and_removes_one_anchored_path_rule(self):
         with tempfile.TemporaryDirectory() as temporario:
@@ -228,6 +241,30 @@ class IgnoreGlobalGitTests(unittest.TestCase):
             self.assertNotIn(regra, gerenciador.carregar())
             with self.assertRaises(ValueError):
                 gerenciador.adicionar_caminho("../fora.txt")
+
+    def test_empty_save_keeps_non_empty_default_rules(self):
+        with tempfile.TemporaryDirectory() as temporario:
+            gerenciador = IgnoreGlobalGit(temporario)
+
+            padroes = gerenciador.salvar("")
+
+            self.assertEqual(
+                padroes,
+                list(_ignore_mod.PADROES_IGNORE_GLOBAL_PADRAO),
+            )
+            self.assertGreater(gerenciador.arquivo.stat().st_size, 0)
+
+    def test_zero_byte_combined_file_is_repaired(self):
+        with tempfile.TemporaryDirectory() as temporario:
+            gerenciador = IgnoreGlobalGit(temporario)
+            gerenciador.arquivo_combinado.write_text("", encoding="utf-8")
+
+            gerenciador._garantir_combinado()
+
+            self.assertGreater(gerenciador.arquivo_combinado.stat().st_size, 0)
+            self.assertIn(".hein/", gerenciador.arquivo_combinado.read_text(
+                encoding="utf-8"
+            ))
 
 
 class GitIgnoreCacheTests(unittest.TestCase):

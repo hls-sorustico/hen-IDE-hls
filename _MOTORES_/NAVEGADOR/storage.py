@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import sqlite3
 import threading
@@ -15,6 +16,47 @@ from _NUCLEO_.APP.browser_address import (
     is_http_url,
     normalizar_url_servidor_local,
 )
+
+
+def ler_buscador_padrao_config(caminho_config: str | Path | None = None) -> str | None:
+    if caminho_config is None:
+        candidatos: list[Path] = []
+        try:
+            from CONFIGURA_ import ARQUIVO_CONFIG
+
+            candidatos.append(Path(ARQUIVO_CONFIG))
+        except (ImportError, AttributeError):
+            pass
+        candidatos.append(
+            Path(__file__).resolve().parents[2] / "CONFIGURA_" / "configurar.json"
+        )
+    else:
+        candidatos = [Path(caminho_config)]
+
+    for caminho in candidatos:
+        if not caminho.is_file():
+            continue
+        try:
+            texto = caminho.read_text(encoding="utf-8-sig")
+            texto = re.sub(
+                r'"(?:[^"\\]|\\.)*"|//[^\n]*',
+                lambda match: (
+                    match.group(0)
+                    if match.group(0).startswith('"')
+                    else ""
+                ),
+                texto,
+            )
+            dados = json.loads(texto)
+        except (OSError, json.JSONDecodeError):
+            continue
+        navegador = dados.get("navegador") if isinstance(dados, dict) else None
+        if not isinstance(navegador, dict):
+            continue
+        buscador = navegador.get("buscador_padrao")
+        if isinstance(buscador, str) and buscador.strip():
+            return buscador.strip()
+    return None
 
 
 def resolver_caminho_banco(caminho_dados: str | Path) -> Path:
@@ -33,6 +75,7 @@ class NavegadorStorage:
 
     def __init__(self, caminho_banco: str | Path):
         self.database_path = Path(caminho_banco)
+        self.buscador_padrao: str | None = None
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
         self._connection = sqlite3.connect(
@@ -71,6 +114,14 @@ class NavegadorStorage:
                 )
                 """
             )
+
+    def sincronizar_buscador_padrao(
+        self, caminho_config: str | Path | None = None
+    ) -> str | None:
+        buscador = ler_buscador_padrao_config(caminho_config)
+        self.buscador_padrao = buscador
+        return buscador
+
     def record_visit(self, url: str, title: str = "") -> bool:
         if not is_http_url(url):
             return False

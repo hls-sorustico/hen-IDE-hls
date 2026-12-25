@@ -10,8 +10,8 @@ from COMPARTILHADO_.versionamento import (
 )
 from LOG_.log import log
 
-_REPO_API = "https://api.github.com/repos/Henriq-Ls/hen-IDE/releases"
-_REPO_URL = "https://github.com/Henriq-Ls/hen-IDE/releases/latest"
+_REPO_API = "https://api.github.com/repos/hen-riqls/henIDE/releases"
+_REPO_URL = "https://github.com/hen-riqls/henIDE/releases/latest"
 
 
 class _WorkerVerifica(_ThreadSegura):
@@ -22,7 +22,19 @@ class _WorkerVerifica(_ThreadSegura):
         try:
             r = requests.get(_REPO_API, timeout=8)
             if r.status_code != 200:
-                log.aviso("atualizador.py", "run", f"API retornou {r.status_code}")
+                if r.status_code == 404:
+                    log.info(
+                        "atualizador.py",
+                        "run",
+                        "API de releases não encontrou releases ou o repositório; "
+                        "nenhuma atualização será notificada.",
+                    )
+                else:
+                    log.aviso(
+                        "atualizador.py",
+                        "run",
+                        f"API retornou {r.status_code}",
+                    )
                 return
 
             lista = r.json()
