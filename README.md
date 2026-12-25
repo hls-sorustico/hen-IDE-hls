@@ -362,3 +362,5 @@ Os arquivos de licença oficial ainda não estavam definidos na documentação d
 - [Código-fonte (`.zip` — `v0.1.38`)](https://github.com/hen-riqls/henIDE/archive/refs/tags/v0.1.38.zip)
 - [Código-fonte (`.tar.gz` — `v0.1.38`)](https://github.com/hen-riqls/henIDE/archive/refs/tags/v0.1.38.tar.gz)
 <!-- HEN-RELEASE-LINKS:END -->
+#   h e n - I D E - h l s  
+ 
