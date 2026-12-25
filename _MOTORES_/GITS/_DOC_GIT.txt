@@ -60,27 +60,23 @@ o usuário entenda sem conhecer o jargão do Git.
 
   __init__.py              exporta PainelGitHub
 
-  git_ui.py                Orquestrador. Ponto de entrada do painel.
-                           Controla navegação entre as 3 telas.
+  git_ui.py                Orquestrador do painel do projeto; contém
+                           somente a tela do projeto. Login e gestão
+                           de contas pertencem à Tela Inicial.
                            Sinais: projeto_baixado(str),
                            criar_projeto_solicitado()
 
-  a__git_ui_entrar.py      TELA 1 — Login / autenticação.
-                           GitUIEntrar. Se já logado → vai para
-                           GitUIConta. _PainelDeviceFlow exibe o
-                           código e atualiza quando autorizado.
+  a__git_ui_entrar.py      Componentes antigos de login e o GitTerminal.
+                           GitUIEntrar não é instanciada pelo painel do
+                           projeto; a Tela Inicial gerencia login/token.
+                           _PainelDeviceFlow ainda pode ser usado pela
+                           Tela Inicial.
 
-  b__git_ui_conta.py       TELA 2 — Conta e repositórios.
-                           GitUIConta. _DialogPublicar: formulário
-                            com nome, descrição e visibilidade antes
-                            de criar repositório. Nome/descrição são sugeridos
-                            pelos metadados locais; projetos antigos usam o
-                            primeiro parágrafo do README como sugestão.
-                           Quando há um projeto aberto, oferece
-                           "Abrir projeto atual (<nome>)" para retornar ao
-                           painel Git desse projeto.
+  b__git_ui_conta.py       A tela GitUIConta não é instanciada pelo painel
+                           do projeto. _DialogPublicar permanece reutilizado
+                           como formulário de criação de repositório.
 
-  c__git_ui_projeto.py     TELA 3 — Projeto aberto.
+  c__git_ui_projeto.py     Tela do projeto aberto.
                            GitUIProjeto. Commit, push, pull, histórico.
                            _JanelaHistorico: lista commits com botão
                            "Restaurar" em cada item.
@@ -688,7 +684,11 @@ FONTES CONSULTADAS (documentação oficial do Git):
   credenciais antigos em outras pastas não são importados nem apagados.
 - Login GitHub é opcional e config_github() é a fonte única da sessão.
 - A Tela Inicial registra e valida contas; o painel do projeto não permite
-  trocar, excluir ou sair de uma conta.
+  trocar, excluir, desconectar ou cadastrar uma conta, nem abrir o guia de
+  token. A Aba Repositório mantém o status do token e as ações de repositório.
+- O seletor de repositório mantém a ação "Criar repositório no GitHub", mesmo
+  quando já existe um remote. Se confirmado, o novo remote substitui o vínculo
+  local; o repositório remoto anterior não é apagado.
 - Cada perfil em `contas` contém seu próprio token e metadados; o JSON guarda
   apenas `conta_ativa` como referência global, sem cópias globais de login/token.
   Remover um perfil apaga apenas essa entrada; remover o perfil ativo desconecta

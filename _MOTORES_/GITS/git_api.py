@@ -220,14 +220,14 @@ class GitHubAPI:
             if config_github().acessos_token(self.login).get("valido") is True:
                 return True
             raise RuntimeError(
-                "O GitHub não informou os escopos e a sessão não está validada. "
-                "Conecte novamente uma conta GitHub pela aba Git → Conta."
+                "O GitHub não informou os escopos e a conta vinculada não está "
+                "validada. Confira a conta na Tela Inicial."
             )
         if ausentes:
             nomes = ", ".join(ausentes)
             raise RuntimeError(
                 f"Permissões ausentes no token: {nomes}. "
-                "Gere e conecte um token pessoal pela aba Git → Conta."
+                "Atualize o token da conta vinculada pela Tela Inicial."
             )
         return True
 

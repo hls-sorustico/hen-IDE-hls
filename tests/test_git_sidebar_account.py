@@ -13,6 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 GITS = ROOT / "_MOTORES_" / "GITS"
 PROJECT_UI = GITS / "c__git_ui_projeto" / "_projeto.py"
+GIT_UI = GITS / "git_ui.py"
 ACCOUNT_FORMATTER_PATH = GITS / "conta_exibicao.py"
 
 
@@ -111,6 +112,27 @@ class GitSidebarAccountTests(unittest.TestCase):
         self.assertNotIn("btn_trocar_conta", panel_source)
         self.assertNotIn("btn_excluir_conta", panel_source)
         self.assertNotIn("btn_sair_conta", panel_source)
+        self.assertNotIn("mostrar_guia_token_github", panel_source)
+        self.assertNotIn("Saia da conta e entre novamente", panel_source)
+
+    def test_project_flow_excludes_account_screens_but_keeps_repo_creation(self):
+        git_ui_source = GIT_UI.read_text(encoding="utf-8")
+        project_menu = _method_text(
+            PROJECT_UI,
+            "GitUIProjeto",
+            "_abrir_menu_projeto",
+        )
+        project_source = PROJECT_UI.read_text(encoding="utf-8")
+
+        self.assertNotIn("GitUIEntrar", git_ui_source)
+        self.assertNotIn("GitUIConta", git_ui_source)
+        self.assertIn("Criar repositório no GitHub", project_menu)
+        self.assertIn("criar.triggered.connect(self._acao_criar_repo)", project_menu)
+        self.assertLess(
+            project_menu.index("Criar repositório no GitHub"),
+            project_menu.index("if self._url_origin()"),
+        )
+        self.assertIn("def _acao_criar_repo", project_source)
 
 
 if __name__ == "__main__":

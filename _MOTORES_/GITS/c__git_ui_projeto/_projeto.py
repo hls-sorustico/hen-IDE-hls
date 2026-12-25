@@ -702,7 +702,10 @@ class GitUIProjeto(QWidget):
 
         menu = QMenu(self)
         menu.setStyleSheet(self._estilo_menu)
+        criar = menu.addAction("Criar repositório no GitHub")
+        criar.triggered.connect(self._acao_criar_repo)
         if self._url_origin():
+            menu.addSeparator()
             abrir = menu.addAction("Abrir no GitHub")
             abrir.setIcon(icone_tema("mdi.github"))
             abrir.triggered.connect(self._acao_abrir_github)
@@ -712,7 +715,8 @@ class GitUIProjeto(QWidget):
             desvincular = menu.addAction("Desvincular repositório")
             desvincular.triggered.connect(self._acao_desvincular_repo)
         else:
-            menu.addAction("Nenhum repositório remoto configurado")
+            estado = menu.addAction("Nenhum repositório remoto configurado")
+            estado.setEnabled(False)
 
         menu.exec(self._lbl_projeto.mapToGlobal(
             self._lbl_projeto.rect().bottomLeft()
@@ -866,6 +870,14 @@ class GitUIProjeto(QWidget):
         descricao = dialogo.descricao()
         privado = dialogo.privado()
         chave_licenca = dialogo.licenca()
+        if self._url_origin() and not HenPopup.confirmar(
+            "Vincular ao novo repositório",
+            "Este projeto já possui um repositório remoto. "
+            "O novo repositório substituirá o vínculo local; "
+            "o repositório remoto atual não será apagado.",
+            parent=self,
+        ):
+            return
         evento = self._iniciar_cancelamento_git(
             "Criando repositório e commit inicial"
         )
@@ -1188,29 +1200,11 @@ class GitUIProjeto(QWidget):
             sucesso, status_http, erro_escopos = resultado or (False, None, "")
             if erro_escopos:
                 self._terminal.erro(erro_escopos)
-                if "permissões ausentes" in erro_escopos.casefold() or "escopos" in erro_escopos.casefold():
-                    import re
-                    correspondencia = re.search(
-                        r"permissões ausentes(?: no token)?:\s*([^.]*)",
-                        erro_escopos,
-                        re.IGNORECASE,
-                    )
-                    faltantes = (
-                        [item.strip() for item in correspondencia.group(1).split(",") if item.strip()]
-                        if correspondencia
-                        else ["delete_repo"]
-                    )
-                    from COMPARTILHADO_.UTILITARIOS.guia_token_github import (
-                        mostrar_guia_token_github,
-                    )
-                    mostrar_guia_token_github(
-                        parent=self,
-                        escopos_ausentes=faltantes,
-                    )
-                else:
-                    _popup_falha_git(
-                        self, "Não foi possível validar o token", erro_escopos
-                    )
+                _popup_falha_git(
+                    self,
+                    "Falha na autorização da conta vinculada",
+                    erro_escopos,
+                )
                 return
             if sucesso:
                 self._terminal.ok(f"Repositório apagado no GitHub: {repo_path}")
@@ -1227,9 +1221,9 @@ class GitUIProjeto(QWidget):
             elif status_http == 403:
                 mensagem = (
                     "O GitHub recusou a exclusão (403). "
-                    "Saia da conta e entre novamente para autorizar "
-                    "a permissão de apagar repositórios, e confirme que "
-                    "essa conta é proprietária ou administradora do repositório."
+                    "Verifique na Tela Inicial se a conta vinculada a este "
+                    "projeto tem permissão para apagar repositórios e se é "
+                    "proprietária ou administradora do repositório."
                 )
                 self._terminal.erro(mensagem)
                 _popup_falha_git(self, "Não foi possível apagar o repositório", mensagem)

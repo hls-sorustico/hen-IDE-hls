@@ -177,7 +177,8 @@ hen IDE — Módulo _MOTORES_/Git
     ou pelo README; ambos editáveis. A descrição é enviada à API do GitHub.
   - README existente é preservado; quando ausente, a publicação cria um
     README com o nome e a descrição disponíveis.
-  - Navegação entre 3 telas (git_ui.py)
+  - git_ui.py exibe apenas a tela do projeto; login e conta ficam na Tela Inicial
+  - Menu do repositório permite criar mesmo quando um remote já existe
   - _acao_criar_repo() — execução em background thread; botões
     bloqueados durante operação; falha trata None no callback
   - Sessão GitHub reutilizada pela tela de boas-vindas, sem Device Flow duplicado.
