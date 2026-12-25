@@ -153,7 +153,9 @@ hen IDE — Módulo _MOTORES_/Git
 
 ### Núcleo Git
   - Autenticação OAuth Device Flow (git_autentica.py)
-  - Persistência de token em %APPDATA%\hen\github_config.json
+  - Persistência de tokens e vínculos projeto/conta em
+    <AppData>\git_github\github_config.json
+  - Credenciais GitHub em caminhos antigos não são importadas nem apagadas.
   - Login automático nas sessões seguintes
   - API GitHub REST v3 (git_api.py): obter usuário, listar repos,
     criar repositório, obter repositório e apagar repositório

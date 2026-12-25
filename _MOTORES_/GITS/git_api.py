@@ -35,14 +35,30 @@ def _erro_importacao_pynacl(exc: ImportError) -> RuntimeError:
 
 
 class GitHubAPI:
-    def __init__(self):
+    def __init__(self, conta_login: str | None = None):
+        self._conta_login = conta_login
         self.ultimo_status_http: int | None = None
         self.ultimo_scopes: set[str] | None = None
 
-    def _headers(self) -> dict:
+    @property
+    def login(self) -> str:
+        if self._conta_login is not None:
+            return self._conta_login
+        return config_github().login
+
+    @property
+    def token(self) -> str:
+        if self._conta_login is not None:
+            return config_github().token_da_conta(self._conta_login)
+        return config_github().token
+
+    def _headers(self, token: str | None = None) -> dict:
+        token = self.token if token is None else token
+        if not token:
+            raise RuntimeError("Nenhuma credencial GitHub está disponível.")
         return {
 
-            "Authorization":        f"token {config_github().token}",
+            "Authorization":        f"token {token}",
             "Accept":               "application/vnd.github+json",
             "X-GitHub-Api-Version": "2022-11-28",
             "Content-Type":         "application/json",
@@ -52,12 +68,15 @@ class GitHubAPI:
         self.ultimo_status_http = None
         self.ultimo_scopes = None
         sessao = config_github()
-        token = sessao.token
+        token = self.token
+        login = self.login
+        if not token:
+            return None
         try:
             req = urllib.request.Request(
                 f"{_BASE}{endpoint}",
                 headers={
-                    **self._headers(),
+                    **self._headers(token),
                     "Authorization": f"token {token}",
                 },
             )
@@ -77,7 +96,7 @@ class GitHubAPI:
                         escopos_informados=self.ultimo_scopes is not None,
                         fine_grained=token.startswith("github_pat_"),
                         status_http=resp.status,
-                        login=sessao.login,
+                        login=login,
                         token=token,
                     )
                 return dados
@@ -91,7 +110,7 @@ class GitHubAPI:
                     escopos_informados=False,
                     fine_grained=token.startswith("github_pat_"),
                     status_http=e.code,
-                    login=sessao.login,
+                    login=login,
                     token=token,
                 )
             log.erro(_ARQ, "_get", f"GET {endpoint} → {e.code}")
@@ -177,17 +196,17 @@ class GitHubAPI:
     ) -> list[str]:
         """Retorna permissões necessárias que não constam no cabeçalho OAuth."""
         exigidos = {str(item).strip() for item in necessarios if str(item).strip()}
-        escopos_cobertos = set(self.ultimo_scopes or ())
-        if "user" in escopos_cobertos:
-            escopos_cobertos.update(("read:user", "user:email", "user:follow"))
         usuario = self.buscar_usuario()
         if not isinstance(usuario, dict):
             raise RuntimeError(
                 "Não foi possível validar as permissões da sessão GitHub "
                 f"(HTTP {self.ultimo_status_http or 'sem resposta'})."
             )
+        escopos_cobertos = set(self.ultimo_scopes or ())
+        if "user" in escopos_cobertos:
+            escopos_cobertos.update(("read:user", "user:email", "user:follow"))
         if self.ultimo_scopes is None:
-            if config_github().acessos_token().get("valido") is True:
+            if config_github().acessos_token(self.login).get("valido") is True:
                 # Fine-grained tokens and some GitHub credential types do not
                 # expose OAuth scopes; the requested action remains authoritative.
                 return []
@@ -198,7 +217,7 @@ class GitHubAPI:
         """Confere escopos OAuth informados pelo GitHub sem revelar o token."""
         ausentes = self.escopos_ausentes(necessarios)
         if self.ultimo_scopes is None:
-            if config_github().acessos_token().get("valido") is True:
+            if config_github().acessos_token(self.login).get("valido") is True:
                 return True
             raise RuntimeError(
                 "O GitHub não informou os escopos e a sessão não está validada. "
@@ -251,7 +270,7 @@ class GitHubAPI:
         ):
             raise ValueError("Nome de repositório público inválido.")
 
-        login = config_github().login.strip()
+        login = self.login.strip()
         if not login:
             usuario = self.buscar_usuario()
             login = str(usuario.get("login", "")).strip() if usuario else ""
@@ -292,7 +311,7 @@ class GitHubAPI:
         self, dono: str, repositorio: str
     ) -> bool:
         """Armazena o token da sessão Git como secret de Actions, cifrado no cliente."""
-        token = config_github().token
+        token = self.token
         if not token:
             raise RuntimeError("Não há sessão GitHub ativa para configurar o secret.")
         dono = str(dono or "").strip()

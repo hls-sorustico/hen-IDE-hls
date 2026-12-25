@@ -42,7 +42,7 @@ class AppDataReorganizationTests(unittest.TestCase):
         )
         self.assertEqual(
             Path(manager.github_config),
-            root / "seguranca" / "github_config.json",
+            root / "git_github" / "github_config.json",
         )
 
     def test_migration_copies_legacy_files_and_preserves_all_sources(self):
@@ -63,7 +63,7 @@ class AppDataReorganizationTests(unittest.TestCase):
                 "sac_prompts.json": {"docstring": {"funcao": "prompt"}},
                 "templates_projeto.json": {"versao": 2, "templates": []},
                 "tarefas.json": [],
-                "github_config.json": {"token": "root-source"},
+                "github_config.json": {"conta": "root-source"},
                 "configurar.json": {"ui": {"tema": "claro"}},
                 "nucleo.json": {"nucleo": True},
             }
@@ -95,7 +95,6 @@ class AppDataReorganizationTests(unittest.TestCase):
                 "sac_prompts.json": root / "sac" / "sac_prompts.json",
                 "templates_projeto.json": root / "templates" / "templates_projeto.json",
                 "tarefas.json": root / "tarefas" / "tarefas.json",
-                "github_config.json": root / "seguranca" / "github_config.json",
                 "configurar.json": root / "configuracoes" / "configurar.json",
                 "nucleo.json": root / "configuracoes" / "nucleo.json",
             }
@@ -107,7 +106,12 @@ class AppDataReorganizationTests(unittest.TestCase):
                         destination.read_bytes(), (root / source_name).read_bytes()
                     )
 
-            self.assertTrue((root / "seguranca/github_config.json").is_file())
+            self.assertFalse((root / "seguranca/github_config.json").exists())
+            self.assertFalse((root / "git_github/github_config.json").exists())
+            self.assertEqual(
+                json.loads((root / "github_config.json").read_text("utf-8")),
+                {"conta": "root-source"},
+            )
             self.assertTrue(old_github.is_file())
             self.assertTrue(default_marker.is_file())
             self.assertEqual(
@@ -118,7 +122,10 @@ class AppDataReorganizationTests(unittest.TestCase):
             self.assertTrue((root / "estado_editor/state.json").is_file())
             self.assertTrue((root / "editor_states/state.json").is_file())
 
-            for name in ("estado", "logs", "ia", "sac", "templates", "seguranca"):
+            for name in (
+                "estado", "logs", "ia", "sac", "templates", "seguranca",
+                "git_github",
+            ):
                 self.assertTrue((root / name).is_dir())
 
     def test_migration_is_idempotent_and_never_overwrites_conflicts(self):

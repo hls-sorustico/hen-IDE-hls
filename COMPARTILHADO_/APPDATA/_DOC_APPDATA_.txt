@@ -136,8 +136,8 @@ Padrão arquitetural: Singleton Facade.
   ├── ia/                    prompts, perguntas e provedores configurados
   ├── sac/                   prompts editáveis do SAC
   ├── templates/             templates de arquivos para novos projetos
-  ├── seguranca/             credenciais e configurações de integrações
-  │   └── github_config.json configuração/token do GitHub
+  ├── git_github/            contas GitHub e associação conta/projeto
+  │   └── github_config.json tokens e vínculos locais (não versionados)
   ├── navegador/              perfil e banco SQLite do navegador integrado
   ├── dicionarios/           dicionários PT-BR e vocabulário pessoal
   ├── temas/                 temas instalados e baixados pelo usuário
@@ -272,7 +272,7 @@ Restaurar padrão (menu Configurações → "Restaurar Padrões"):
     _NUCLEO_.APP/main_window.py       → fazer_backup() no closeEvent() ✅
     _MOTORES_.EDITORES/Autocomplete/     → appdata.autocompletar (fontes) ✅
     _MOTORES_.EDITORES/Core/estado_EDITORES.py → appdata.estado_EDITORES (pendente)
-    _MOTORES_/GITS/    → appdata.github_config (seguranca/github_config.json)
+    _MOTORES_/GITS/    → appdata.github_config (git_github/github_config.json)
     qualquer módulo que precisar de caminho de AppData
 
 ─────────────────────────────────────────────────────────────────

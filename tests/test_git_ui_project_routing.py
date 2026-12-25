@@ -33,6 +33,7 @@ class GitUIProjectRoutingTests(unittest.TestCase):
             _caminho="",
             abrir_projeto=Mock(),
             atualizar_conta=Mock(),
+            definir_conta_projeto=Mock(),
         )
         self.widget = SimpleNamespace(
             _projeto_atual=None,
@@ -84,7 +85,6 @@ class GitUIProjectRoutingTests(unittest.TestCase):
             with (
                 patch.object(git_config, "_PASTA", config_dir),
                 patch.object(git_config, "_ARQUIVO", config_dir / "github.json"),
-                patch.object(git_config, "_ARQUIVOS_LEGADOS", ()),
             ):
                 cfg = git_config.ConfiguracaoGitHub()
                 cfg.registrar_sessao("fake-token-a", "conta-a", "Conta A")
@@ -110,7 +110,7 @@ class GitUIProjectRoutingTests(unittest.TestCase):
                 }
                 self.assertEqual(contas_por_caminho[project_a.resolve()], "conta-a")
                 self.assertEqual(contas_por_caminho[project_b.resolve()], "conta-b")
-                self.assertEqual(cfg.login, "conta-a")
+                self.assertEqual(cfg.login, "conta-b")
 
     def test_deleted_project_account_disconnects_instead_of_using_other_account(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -122,7 +122,6 @@ class GitUIProjectRoutingTests(unittest.TestCase):
             with (
                 patch.object(git_config, "_PASTA", config_dir),
                 patch.object(git_config, "_ARQUIVO", config_dir / "github.json"),
-                patch.object(git_config, "_ARQUIVOS_LEGADOS", ()),
             ):
                 cfg = git_config.ConfiguracaoGitHub()
                 cfg.registrar_sessao("fake-token-a", "conta-a", "Conta A")
@@ -137,7 +136,8 @@ class GitUIProjectRoutingTests(unittest.TestCase):
                 with patch.object(git_ui, "config_github", return_value=cfg):
                     git_ui.PainelGitHub.set_projeto(self.widget, str(project))
 
-                self.assertFalse(cfg.esta_logado())
+                self.assertEqual(cfg.login, "conta-b")
+                self.assertEqual(cfg.token, "fake-token-b")
                 self.widget._terminal.aviso.assert_called_once()
                 self.assertIn(
                     "@conta-a",
@@ -149,7 +149,10 @@ class GitUIProjectRoutingTests(unittest.TestCase):
             project = Path(temporary) / "Email_Replit"
             project.mkdir()
             self.widget._projeto_atual = str(project)
-            session = SimpleNamespace(esta_logado=lambda: True)
+            session = SimpleNamespace(
+                esta_logado=lambda: True,
+                preparar_conta_projeto=Mock(return_value=("", True)),
+            )
 
             with patch.object(git_ui, "config_github", return_value=session):
                 git_ui.PainelGitHub._ao_autenticado(self.widget)
@@ -166,7 +169,10 @@ class GitUIProjectRoutingTests(unittest.TestCase):
             project = Path(temporary) / "Email_Replit"
             project.mkdir()
             self.widget._projeto_atual = str(project)
-            session = SimpleNamespace(esta_logado=lambda: True)
+            session = SimpleNamespace(
+                esta_logado=lambda: True,
+                preparar_conta_projeto=Mock(return_value=("", True)),
+            )
 
             with patch.object(git_ui, "config_github", return_value=session):
                 git_ui.PainelGitHub._ao_push_realizado(self.widget)

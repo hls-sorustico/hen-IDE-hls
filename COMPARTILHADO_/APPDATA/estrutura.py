@@ -31,6 +31,7 @@ _SUBPASTAS: list[str] = [
     "dicionarios",    # dicionários do corretor ortográfico PT-BR
     "navegador",      # favoritos, histórico, perfil web e cache do navegador
     "git",            # arquivos globais de ignore do Git da IDE
+    "git_github",     # contas e vínculos de projetos do GitHub
 ]
 
 # ─── JSONs de configuração a migrar para AppData/configuracoes/ no primeiro uso
@@ -296,7 +297,6 @@ def _migrar_arquivos_soltos(pasta_appdata: str, criados: list[str]) -> None:
         ("nucleo_prompts.json", "sac/sac_prompts.json"),
         ("templates_projeto.json", "templates/templates_projeto.json"),
         ("tarefas.json", "tarefas/tarefas.json"),
-        ("github_config.json", "seguranca/github_config.json"),
         ("configurar.json", "configuracoes/configurar.json"),
         ("atalhos.json", "configuracoes/atalhos.json"),
         ("autocomplete.json", "configuracoes/autocomplete.json"),
@@ -315,25 +315,6 @@ def _migrar_arquivos_soltos(pasta_appdata: str, criados: list[str]) -> None:
         if _copiar_sem_sobrescrever(origem, destino):
             if _arquivo_persistente_valido(destino):
                 criados.append(destino)
-
-    # O Git antigo guardava o token em Roaming\\hen, fora das raízes sandbox
-    # e produção. Só copia para a instalação ativa quando não há destino.
-    origem_github_legada = os.path.join(
-        os.path.dirname(os.path.abspath(pasta_appdata)),
-        "hen",
-        "github_config.json",
-    )
-    destino_github = os.path.join(
-        pasta_appdata, "seguranca", "github_config.json"
-    )
-    if (
-        _arquivo_persistente_valido(origem_github_legada)
-        and not os.path.exists(destino_github)
-        and _copiar_sem_sobrescrever(origem_github_legada, destino_github)
-        and _arquivo_persistente_valido(destino_github)
-    ):
-        criados.append(destino_github)
-
 
 def _copiar_pasta_legada(origem: str, destino: str) -> None:
     """Mescla uma pasta antiga sem substituir arquivos nem apagar a origem."""

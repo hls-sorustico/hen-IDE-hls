@@ -3917,10 +3917,6 @@ class GerenciadorGit:
                 cancel_event=cancel_event,
                 callback_progresso=callback_progresso,
             )
-        from .git_config import config_github
-
-        sessao = config_github()
-        token = sessao.token if sessao.esta_logado() else ""
         if not token:
             return ResultadoGit(
                 ok=False,

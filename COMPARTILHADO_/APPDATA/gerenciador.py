@@ -190,9 +190,9 @@ class GerenciadorAppData:
 
     @property
     def github_config(self) -> str:
-        """github_config.json — token OAuth GitHub."""
+        """github_config.json — contas e vínculos GitHub em git_github/."""
 
-        return os.path.join(PASTA_SEGURANCA, "github_config.json")
+        return os.path.join(PASTA_APPDATA, "git_github", "github_config.json")
 
     def caminho_leitura(
         self, caminho_canonico: str, *legados: str, validar_json: bool = False

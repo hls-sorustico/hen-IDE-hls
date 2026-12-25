@@ -163,13 +163,12 @@ o usuário entenda sem conhecer o jargão do Git.
 
   git_config.py            Fonte central da sessão e das contas salvas.
                            ConfiguracaoGitHub. Singleton config_github().
-                           Salvo em PASTA_SEGURANCA/github_config.json; a conta
-                           ativa fornece o token para Git, API e Release.
-                           Ao abrir um projeto, registra a conta ativa em
-                           projetos_recentes; se já houver conta registrada,
-                           restaura-a sem substituir o vínculo. Se a conta
-                           registrada não existir mais, desconecta a sessão e
-                           avisa antes de permitir uso de outra conta.
+                           Salvo em AppData/git_github/github_config.json.
+                           Contas são gerenciadas na Tela Inicial; cada projeto
+                           mantém seu próprio vínculo em projetos_recentes.
+                           Operações Git, API e Release usam a conta vinculada,
+                           sem alterar a conta global. Se ela não estiver
+                           disponível, a operação falha sem usar outra conta.
                            A validação de GET /user persiste o status e o
                            cabeçalho X-OAuth-Scopes no perfil ativo. Tokens
                            fine-grained sem esse cabeçalho ficam marcados como
@@ -685,21 +684,20 @@ FONTES CONSULTADAS (documentação oficial do Git):
   via _em_thread — nunca na thread principal
 - REQUISITO: git instalado no sistema e no PATH
   Verificar: CMD → git --version
-- Token armazenado em `github_config.json` dentro de `PASTA_SEGURANCA`.
+- Token armazenado em `AppData/git_github/github_config.json`; arquivos de
+  credenciais antigos em outras pastas não são importados nem apagados.
 - Login GitHub é opcional e config_github() é a fonte única da sessão.
-- O Launcher e Git → Conta usam a mesma validação e registram tokens no
-  gerenciador central; o seletor do Launcher emite a mudança para atualizar
-  a sessão exibida no painel Git aberto.
+- A Tela Inicial registra e valida contas; o painel do projeto não permite
+  trocar, excluir ou sair de uma conta.
 - Cada perfil em `contas` contém seu próprio token e metadados; o JSON guarda
   apenas `conta_ativa` como referência global, sem cópias globais de login/token.
   Remover um perfil apaga apenas essa entrada; remover o perfil ativo desconecta
   a sessão, sem ativar outra conta implicitamente.
-- Os seletores do Launcher e do painel Git permitem trocar entre perfis salvos
-  e oferecem exclusão local individual com confirmação.
+- Os perfis podem ser trocados ou excluídos na Tela Inicial, com confirmação.
 - O link de geração preseleciona `repo`, `workflow`, `delete_repo`,
   `read:user` e `user:email`; o Device Flow solicita os mesmos escopos.
 - Release nunca mantém token próprio em `.hen/release/release.json`: o host
-  recebe o token da conta GitHub ativa na IDE.
+  recebe o token vinculado ao projeto.
 - Token não pode aparecer em URL, argumentos do Git, .git/config ou logs.
 - O guia explica Note, Expiration, Select scopes e Generate token, avisa que
   um token sem expiração permanece válido até revogação e só abre a página

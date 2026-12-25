@@ -110,6 +110,40 @@ class TestImportGitHubProjetoCompatibility(unittest.TestCase):
 
 
 class TestContaGitHubCentral(unittest.TestCase):
+    def test_ignora_arquivos_de_conta_de_outros_diretorios(self):
+        with tempfile.TemporaryDirectory() as diretorio:
+            root = Path(diretorio)
+            arquivos_antigos = (
+                root / "github_config.json",
+                root / "seguranca" / "github_config.json",
+                root / "hen" / "github_config.json",
+            )
+            for arquivo in arquivos_antigos:
+                arquivo.parent.mkdir(parents=True, exist_ok=True)
+                arquivo.write_text(
+                    json.dumps({
+                        "contas": [{
+                            "login": f"conta-{len(str(arquivo))}",
+                            "token": "fake-token-nao-carregar",
+                        }],
+                        "conta_ativa": f"conta-{len(str(arquivo))}",
+                    }),
+                    encoding="utf-8",
+                )
+            pasta_nova = root / "git_github"
+            arquivo_novo = pasta_nova / "github_config.json"
+
+            with (
+                mock.patch.object(git_config, "_PASTA", pasta_nova),
+                mock.patch.object(git_config, "_ARQUIVO", arquivo_novo),
+                mock.patch.object(git_config, "_inst", None),
+            ):
+                cfg = git_config.ConfiguracaoGitHub()
+
+            self.assertFalse(cfg.esta_logado())
+            self.assertEqual(cfg.projetos_recentes(), [])
+            self.assertFalse(arquivo_novo.exists())
+            self.assertTrue(all(arquivo.is_file() for arquivo in arquivos_antigos))
     def test_abertura_de_projeto_salva_e_restaura_conta_sem_sobrescrever(self):
         with tempfile.TemporaryDirectory() as diretorio:
             pasta = Path(diretorio)
@@ -123,7 +157,6 @@ class TestContaGitHubCentral(unittest.TestCase):
                 mock.patch.object(
                     git_config, "_ARQUIVO", config_dir / "github.json"
                 ),
-                mock.patch.object(git_config, "_ARQUIVOS_LEGADOS", ()),
             ):
                 cfg = git_config.ConfiguracaoGitHub()
                 cfg.registrar_sessao("fake-token-a", "conta-a", "Conta A")
@@ -139,7 +172,6 @@ class TestContaGitHubCentral(unittest.TestCase):
                     cfg.preparar_conta_projeto("Projeto B", str(projeto_b)),
                     ("conta-b", True),
                 )
-                cfg.ativar_conta("conta-b")
                 self.assertEqual(
                     cfg.preparar_conta_projeto("Projeto A", str(projeto_a)),
                     ("conta-a", True),
@@ -150,7 +182,7 @@ class TestContaGitHubCentral(unittest.TestCase):
                 }
                 self.assertEqual(contas[projeto_a.resolve()], "conta-a")
                 self.assertEqual(contas[projeto_b.resolve()], "conta-b")
-                self.assertEqual(cfg.login, "conta-a")
+                self.assertEqual(cfg.login, "conta-b")
 
     def test_abertura_desconecta_quando_conta_salva_foi_removida(self):
         with tempfile.TemporaryDirectory() as diretorio:
@@ -163,7 +195,6 @@ class TestContaGitHubCentral(unittest.TestCase):
                 mock.patch.object(
                     git_config, "_ARQUIVO", config_dir / "github.json"
                 ),
-                mock.patch.object(git_config, "_ARQUIVOS_LEGADOS", ()),
             ):
                 cfg = git_config.ConfiguracaoGitHub()
                 cfg.registrar_sessao("fake-token-a", "conta-a", "Conta A")
@@ -177,7 +208,8 @@ class TestContaGitHubCentral(unittest.TestCase):
                     cfg.preparar_conta_projeto("Projeto", str(projeto)),
                     ("conta-a", False),
                 )
-                self.assertFalse(cfg.esta_logado())
+                self.assertEqual(cfg.login, "conta-b")
+                self.assertEqual(cfg.token, "fake-token-b")
 
     def test_persiste_escopos_reais_e_reseta_ao_substituir_token(self):
         with tempfile.TemporaryDirectory() as diretorio:
@@ -185,7 +217,6 @@ class TestContaGitHubCentral(unittest.TestCase):
             with (
                 mock.patch.object(git_config, "_PASTA", pasta),
                 mock.patch.object(git_config, "_ARQUIVO", pasta / "github.json"),
-                mock.patch.object(git_config, "_ARQUIVOS_LEGADOS", ()),
             ):
                 cfg = git_config.ConfiguracaoGitHub()
                 cfg.registrar_sessao("github_pat_test", "conta", "Conta")
@@ -283,17 +314,28 @@ class TestContaGitHubCentral(unittest.TestCase):
         self.assertFalse(resultado["escopos_informados"])
         self.assertEqual(resultado["escopos"], [])
 
-    def test_troca_conta_propaga_token_para_api_e_release(self):
+    def test_projetos_usam_suas_contas_sem_alterar_a_sessao_global(self):
         with tempfile.TemporaryDirectory() as diretorio:
             pasta = Path(diretorio)
+            projeto_a = pasta / "projeto-a"
+            projeto_b = pasta / "projeto-b"
+            projeto_a.mkdir()
+            projeto_b.mkdir()
             with (
                 mock.patch.object(git_config, "_PASTA", pasta),
                 mock.patch.object(git_config, "_ARQUIVO", pasta / "github.json"),
-                mock.patch.object(git_config, "_ARQUIVOS_LEGADOS", ()),
             ):
                 cfg = git_config.ConfiguracaoGitHub()
                 cfg.registrar_sessao("token-um", "conta-um", "Conta Um")
                 cfg.registrar_sessao("token-dois", "conta-dois", "Conta Dois")
+                cfg.ativar_conta("conta-um")
+                cfg.registrar_abertura_projeto(
+                    "Projeto A", str(projeto_a)
+                )
+                cfg.ativar_conta("conta-dois")
+                cfg.registrar_abertura_projeto(
+                    "Projeto B", str(projeto_b)
+                )
 
                 with (
                     mock.patch.object(git_api, "config_github", return_value=cfg),
@@ -301,37 +343,57 @@ class TestContaGitHubCentral(unittest.TestCase):
                         git_config, "config_github", return_value=cfg
                     ),
                 ):
-                    api = GitHubAPI()
-                    cfg.ativar_conta("conta-um")
+                    api_a = GitHubAPI(conta_login="conta-um")
+                    api_b = GitHubAPI(conta_login="conta-dois")
                     self.assertEqual(
-                        api._headers()["Authorization"], "token token-um"
+                        api_a._headers()["Authorization"], "token token-um"
+                    )
+                    self.assertEqual(
+                        api_b._headers()["Authorization"], "token token-dois"
                     )
 
                     git = mock.Mock()
                     git.executar_autenticado.return_value = SimpleNamespace(
                         ok=True, saida="", erro=""
                     )
-                    janela = SimpleNamespace(
+                    janela_a = SimpleNamespace(
+                        current_project_path=str(projeto_a),
                         _motor_loader=SimpleNamespace(
                             motor_ativo=lambda _nome: True
                         )
                     )
-                    host = LegacyMainWindowExecutableHost(janela)
-                    with mock.patch.object(host, "_git_manager", return_value=git):
-                        host.run_git(["push", "origin", "main"], ".", authenticated=True)
-                    self.assertEqual(
-                        git.executar_autenticado.call_args.args[2], "token-um"
+                    janela_b = SimpleNamespace(
+                        current_project_path=str(projeto_b),
+                        _motor_loader=SimpleNamespace(
+                            motor_ativo=lambda _nome: True
+                        )
                     )
-
-                    cfg.ativar_conta("conta-dois")
+                    host_a = LegacyMainWindowExecutableHost(janela_a)
+                    host_b = LegacyMainWindowExecutableHost(janela_b)
+                    self.assertEqual(host_a._github_login_for_project(""), "")
+                    with (
+                        mock.patch.object(host_a, "_git_manager", return_value=git),
+                        mock.patch.object(host_b, "_git_manager", return_value=git),
+                    ):
+                        host_a.run_git(
+                            ["push", "origin", "main"],
+                            str(projeto_a),
+                            authenticated=True,
+                        )
+                        host_b.run_git(
+                            ["push", "origin", "main"],
+                            str(projeto_b),
+                            authenticated=True,
+                        )
                     self.assertEqual(
-                        api._headers()["Authorization"], "token token-dois"
+                        git.executar_autenticado.call_args_list[0].args[2],
+                        "token-um",
                     )
-                    with mock.patch.object(host, "_git_manager", return_value=git):
-                        host.run_git(["push", "origin", "main"], ".", authenticated=True)
                     self.assertEqual(
-                        git.executar_autenticado.call_args.args[2], "token-dois"
+                        git.executar_autenticado.call_args_list[1].args[2],
+                        "token-dois",
                     )
+                    self.assertEqual(cfg.login, "conta-dois")
 
     def test_release_git_remoto_usa_helper_autenticado_sem_expor_token(self):
         with tempfile.TemporaryDirectory() as diretorio:
@@ -340,14 +402,16 @@ class TestContaGitHubCentral(unittest.TestCase):
             with (
                 mock.patch.object(git_config, "_PASTA", pasta),
                 mock.patch.object(git_config, "_ARQUIVO", pasta / "github.json"),
-                mock.patch.object(git_config, "_ARQUIVOS_LEGADOS", ()),
                 mock.patch.object(git_config, "_inst", None),
                 mock.patch.dict(os.environ, {"GIT_CONFIG_COUNT": "0"}),
             ):
-                git_config.ConfiguracaoGitHub().registrar_sessao(
+                configuracao = git_config.ConfiguracaoGitHub()
+                configuracao.registrar_sessao(
                     token, "conta-ativa", "Conta Ativa"
                 )
-                configuracao = git_config.config_github()
+                configuracao.registrar_abertura_projeto(
+                    "Projeto release", str(pasta)
+                )
                 git = GerenciadorGit()
                 janela = SimpleNamespace(
                     _motor_loader=SimpleNamespace(
@@ -554,7 +618,6 @@ class TestContaGitHubCentral(unittest.TestCase):
             with (
                 mock.patch.object(git_config, "_PASTA", pasta),
                 mock.patch.object(git_config, "_ARQUIVO", arquivo),
-                mock.patch.object(git_config, "_ARQUIVOS_LEGADOS", ()),
             ):
                 cfg = git_config.ConfiguracaoGitHub()
                 cfg.registrar_sessao(
@@ -630,7 +693,10 @@ class TestAutenticacaoGitPorAmbiente(unittest.TestCase):
         gerente = GerenciadorGit()
 
         with tempfile.TemporaryDirectory() as diretorio:
-            sessao = SimpleNamespace(esta_logado=lambda: True, token=token)
+            sessao = SimpleNamespace(
+                esta_logado=lambda: True,
+                token="token-global-diferente",
+            )
             with (
                 mock.patch.dict(os.environ, {"GIT_CONFIG_COUNT": "0"}),
                 mock.patch.object(
@@ -713,12 +779,15 @@ class TestAutenticacaoGitPorAmbiente(unittest.TestCase):
                 mock.patch.object(
                     git_config, "_ARQUIVO", pasta / "dados" / "github.json"
                 ),
-                mock.patch.object(git_config, "_ARQUIVOS_LEGADOS", ()),
                 mock.patch.object(git_config, "_inst", None),
                 mock.patch.dict(os.environ, {"GIT_CONFIG_COUNT": "0"}),
             ):
                 cfg = git_config.ConfiguracaoGitHub()
                 cfg.registrar_sessao(token, "conta-ativa", "Conta Ativa")
+                for caminho in (privado, externo):
+                    cfg.registrar_abertura_projeto(
+                        caminho.name, str(caminho)
+                    )
                 dummy_main_window = SimpleNamespace()
                 host = LegacyMainWindowExecutableHost(dummy_main_window)
                 self.assertFalse(hasattr(dummy_main_window, "_motor_loader"))
@@ -769,11 +838,14 @@ class TestAutenticacaoGitPorAmbiente(unittest.TestCase):
                     [privado, externo],
                 )
 
-    def test_host_sem_conta_ativa_retorna_erro_sem_subprocess(self):
+    def test_host_sem_conta_vinculada_retorna_erro_sem_subprocess(self):
         janela_sem_loader = SimpleNamespace()
         host = LegacyMainWindowExecutableHost(janela_sem_loader)
         git = GerenciadorGit()
-        sessao_vazia = SimpleNamespace(token="", esta_logado=lambda: False)
+        sessao_vazia = SimpleNamespace(
+            token_da_conta=lambda _login: "",
+            conta_projeto=lambda _caminho: "",
+        )
         with (
             mock.patch.object(host, "_git_manager", return_value=git),
             mock.patch.object(
@@ -789,14 +861,15 @@ class TestAutenticacaoGitPorAmbiente(unittest.TestCase):
 
         self.assertIsInstance(resultado, CapabilityUnavailable)
         self.assertEqual(
-            resultado.message, "Nenhuma conta GitHub autenticada ativa."
+            resultado.message, "Este projeto não tem uma conta GitHub disponível."
         )
         executar_git.assert_not_called()
 
-    def test_operacao_github_sem_token_explicito_usa_conta_ativa(self):
-        token = "token-conta-ativa"
+    def test_operacao_github_usa_token_explicito_sem_substituir_conta_global(self):
+        token = "token-explicito-do-projeto"
         gerente = GerenciadorGit()
-        sessao = SimpleNamespace(esta_logado=lambda: True, token=token)
+        token_global = "token-global-de-outra-conta"
+        sessao = SimpleNamespace(esta_logado=lambda: True, token=token_global)
 
         def executar(args, pasta, env=None, **kwargs):
             b64 = base64.b64encode(
@@ -816,7 +889,7 @@ class TestAutenticacaoGitPorAmbiente(unittest.TestCase):
             mock.patch.object(git_config, "config_github", return_value=sessao),
         ):
             resultado = gerente._executar_autenticado(
-                ["push", "origin", "main"], ".", "token-capturado-antigo"
+                ["push", "origin", "main"], ".", token
             )
 
         self.assertTrue(resultado.ok)

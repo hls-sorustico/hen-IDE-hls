@@ -146,7 +146,7 @@ def _popup_falha_git(parent, titulo: str, mensagem: str) -> None:
 
 
 class _DialogSelecionarRepositorio(QDialog):
-    """Lista os repositórios da conta ativa para trocar o origin."""
+    """Lista os repositórios da conta vinculada para trocar o origin."""
 
     def __init__(self, repositorio_atual: str = "", parent=None):
         super().__init__(parent)
@@ -290,7 +290,8 @@ class GitUIProjeto(QWidget):
         self._terminal          = terminal
         self._host              = host
         self._git               = GerenciadorGit()
-        self._api               = GitHubAPI()
+        self._conta_login_projeto = ""
+        self._conta_projeto_disponivel = False
         self._caminho           : str = ""
         self._escopos_github_ativos: list[str] | None = None
         self._geracao_escopos_github = 0
@@ -311,9 +312,6 @@ class GitUIProjeto(QWidget):
         self._caminho_tamanho_em_calculo = ""
         self._caminho_versao_em_calculo = ""
         self._cb_fechar_projeto = None
-        self._cb_sair           = None
-        self._cb_abrir_conta_token = None
-        self._cb_conta_trocada = None
         self._cb_recriar_tela = None
         self._painel_terminal = None
         self._painel_terminal_destruido = False
@@ -323,15 +321,6 @@ class GitUIProjeto(QWidget):
 
     def set_callback_fechar_projeto(self, fn):
         self._cb_fechar_projeto = fn
-
-    def set_callback_sair(self, fn):
-        self._cb_sair = fn
-
-    def set_callback_abrir_conta_token(self, fn):
-        self._cb_abrir_conta_token = fn
-
-    def set_callback_conta_trocada(self, fn):
-        self._cb_conta_trocada = fn
 
     def set_callback_recriar_tela(self, fn):
         self._cb_recriar_tela = fn
@@ -599,10 +588,6 @@ class GitUIProjeto(QWidget):
         self._gh_lbl_escopos.setStyleSheet(
             "font-size:10px; color:#888; padding:2px 8px 8px 8px;"
         )
-        self._btn_gerenciar_token = _botao("  Trocar token ou consultar o guia")
-        self._btn_gerenciar_token.clicked.connect(self._abrir_guia_token)
-        self._btn_sair_conta = _botao("  Desconectar conta")
-        self._btn_sair_conta.clicked.connect(self._acao_sair_conta)
         self._btn_reconectar = _botao("  Trocar repositório")
         self._btn_reconectar.setIcon(icone_tema("mdi.link-variant"))
         self._btn_reconectar.setIconSize(QSize(14, 14))
@@ -645,6 +630,25 @@ class GitUIProjeto(QWidget):
         )
 
     # ── API pública ───────────────────────────────────────────────────
+
+    def definir_conta_projeto(self, login: str, disponivel: bool) -> None:
+        self._conta_login_projeto = str(login or "").strip()
+        self._conta_projeto_disponivel = bool(
+            disponivel
+            and self._conta_login_projeto
+            and config_github().token_da_conta(self._conta_login_projeto)
+        )
+
+    def _token_projeto(self) -> str:
+        if not self._conta_projeto_disponivel:
+            return ""
+        return config_github().token_da_conta(self._conta_login_projeto)
+
+    def _nome_conta_projeto(self) -> str:
+        return config_github().nome_da_conta(self._conta_login_projeto)
+
+    def _api_projeto(self) -> GitHubAPI:
+        return GitHubAPI(conta_login=self._conta_login_projeto)
 
     def abrir_projeto(self, caminho: str):
         self._terminal.limpar_acao_recuperacao()
@@ -714,39 +718,6 @@ class GitUIProjeto(QWidget):
             self._lbl_projeto.rect().bottomLeft()
         ))
 
-    def _trocar_conta_github(self, login: str) -> None:
-        if not config_github().ativar_conta(login):
-            self._terminal.erro("Conta salva não encontrada.")
-            return
-        if self._cb_conta_trocada:
-            self._cb_conta_trocada()
-        else:
-            self.atualizar_conta()
-        self._terminal.ok(f"Conta ativa: @{login}")
-
-    def _excluir_conta_github(self, login: str) -> None:
-        if not HenPopup.confirmar(
-            "Excluir conta cadastrada",
-            f"Excluir a conta @{login} deste dispositivo?",
-            informativo=(
-                "Somente o token e os dados salvos desta conta serão removidos "
-                "da hen-IDE. As outras contas não serão alteradas. "
-                "O token não será revogado no GitHub."
-            ),
-            sim="Excluir conta",
-            nao="Cancelar",
-            parent=self,
-        ):
-            return
-        if not config_github().remover_conta(login):
-            self._terminal.erro("A conta não foi encontrada na lista salva.")
-            return
-        if self._cb_conta_trocada:
-            self._cb_conta_trocada()
-        else:
-            self.atualizar_conta()
-        self._terminal.info(f"Conta @{login} removida deste dispositivo.")
-
     def _acao_abrir_github(self):
         if not self._caminho:
 
@@ -767,17 +738,18 @@ class GitUIProjeto(QWidget):
         if not self._caminho:
             return
 
-        if not config_github().esta_logado():
+        if not self._token_projeto():
             self._terminal.erro(
-                "Nenhuma sessão ativa — entre no GitHub para escolher um repositório."
+                "A conta vinculada a este projeto não está disponível."
             )
             return
 
         remoto_atual = self._url_origin()
         dialogo = _DialogSelecionarRepositorio(remoto_atual, parent=self)
+        api = self._api_projeto()
 
         def _carregar():
-            return self._api.listar_repositorios()
+            return api.listar_repositorios()
 
         ponte = _em_thread(
             _carregar,
@@ -815,7 +787,7 @@ class GitUIProjeto(QWidget):
         caminho = self._caminho
         preparado, erro_preparo = self._garantir_git_local(caminho)
         r = (
-            self._git.definir_remoto(caminho, url_final, config_github().token)
+            self._git.definir_remoto(caminho, url_final, self._token_projeto())
             if preparado
             else None
         )
@@ -868,9 +840,11 @@ class GitUIProjeto(QWidget):
                 self._terminal.erro(f"Falha ao desvincular: {r.erro}")
 
     def _acao_criar_repo(self):
-        token = config_github().token
+        token = self._token_projeto()
         if not token:
-            self._terminal.erro("Nenhuma sessão ativa — faça login primeiro")
+            self._terminal.erro(
+                "A conta vinculada a este projeto não está disponível."
+            )
             return
 
         nome_sugerido = os.path.basename(os.path.normpath(self._caminho))
@@ -899,13 +873,15 @@ class GitUIProjeto(QWidget):
             return
         tipo = "privado" if privado else "público"
         caminho = self._caminho
+        api = self._api_projeto()
+        login = self._conta_login_projeto
+        nome_conta = self._nome_conta_projeto() or login
         self._terminal.info(f"Criando repositório {tipo} '{nome}' no GitHub...")
         self._bloquear_botoes(True)
 
         def _criar():
             if evento.is_set():
                 return None, "Operação cancelada pelo usuário."
-            api = GitHubAPI()
             if chave_licenca and not localizar_arquivo_licenca(caminho):
                 modelo = api.obter_modelo_licenca(chave_licenca)
                 if not modelo:
@@ -953,11 +929,10 @@ class GitUIProjeto(QWidget):
             preparado, erro_preparo = self._garantir_git_local(caminho)
             if not preparado:
                 return None, erro_preparo
-            cfg = config_github()
             identidade = self._git.configurar_identidade_local(
                 caminho,
-                cfg.nome or cfg.login,
-                f"{cfg.login}@users.noreply.github.com",
+                nome_conta,
+                f"{login}@users.noreply.github.com",
             )
             if not identidade.ok:
                 return None, (
@@ -1054,43 +1029,10 @@ class GitUIProjeto(QWidget):
         p = _em_thread(_criar, _concluido, self)
         self._pontes.append(p)
 
-    def _acao_sair_conta(self):
-        if not HenPopup.confirmar(
-            "Sair da conta",
-            "Deseja sair da conta do GitHub?",
-            informativo="O token local será removido.",
-            parent=self,
-        ):
-            return
-        from COMPARTILHADO_.UTILITARIOS.guia_token_github import (
-            mostrar_guia_token_github,
-        )
-        mostrar_guia_token_github(
-            parent=self,
-            abrir_conta=self._cb_abrir_conta_token,
-        )
-        config_github().limpar_sessao()
-        self._atualizar_estado_remoto()
-        self._carregar_escopos_github()
-        self._terminal.info("Sessão encerrada — faça login novamente")
-        log.info(_ARQ, "_acao_sair_conta", "sessão encerrada")
-        if self._cb_sair:
-            self._cb_sair()
-
-    def _abrir_guia_token(self):
-        """Mostra o guia de token e permite seguir para o campo de troca."""
-        from COMPARTILHADO_.UTILITARIOS.guia_token_github import (
-            mostrar_guia_token_github,
-        )
-        mostrar_guia_token_github(
-            parent=self,
-            abrir_conta=self._cb_abrir_conta_token,
-        )
-
     def _carregar_escopos_github(self):
         self._geracao_escopos_github += 1
         geracao = self._geracao_escopos_github
-        token = config_github().token
+        token = self._token_projeto()
         if not token:
             self._escopos_github_ativos = []
             self._gh_lbl_escopos.setText("Permissões do token: conta desconectada.")
@@ -1103,11 +1045,12 @@ class GitUIProjeto(QWidget):
         self._escopos_github_ativos = None
         self._gh_lbl_escopos.setText("Consultando permissões do token no GitHub…")
         self._atualizar_rotulo_conta_lateral()
+        api = self._api_projeto()
+        login = self._conta_login_projeto
 
         def _buscar():
-            api = GitHubAPI()
             usuario = api.buscar_usuario()
-            acessos = config_github().acessos_token()
+            acessos = config_github().acessos_token(login)
             return {
                 "ok": isinstance(usuario, dict),
                 "scopes": sorted(api.ultimo_scopes or []),
@@ -1191,9 +1134,11 @@ class GitUIProjeto(QWidget):
         self._pontes.append(ponte)
 
     def _acao_deletar_repo(self):
-        token = config_github().token
+        token = self._token_projeto()
         if not token:
-            self._terminal.erro("Nenhuma sessão ativa — faça login primeiro")
+            self._terminal.erro(
+                "A conta vinculada a este projeto não está disponível."
+            )
 
             return
 
@@ -1229,13 +1174,14 @@ class GitUIProjeto(QWidget):
         proprietario, nome = repo_path.split("/", 1)
         self._terminal.aviso(f"Apagando repositório {repo_path}...")
         self._bloquear_botoes(True)
+        api = self._api_projeto()
 
         def _apagar():
             try:
-                sucesso = self._api.deletar_repositorio(proprietario, nome)
-                return sucesso, self._api.ultimo_status_http, ""
+                sucesso = api.deletar_repositorio(proprietario, nome)
+                return sucesso, api.ultimo_status_http, ""
             except Exception as exc:
-                return False, self._api.ultimo_status_http, str(exc)
+                return False, api.ultimo_status_http, str(exc)
 
         def _concluido(resultado):
             self._bloquear_botoes(False)
@@ -1260,7 +1206,6 @@ class GitUIProjeto(QWidget):
                     mostrar_guia_token_github(
                         parent=self,
                         escopos_ausentes=faltantes,
-                        abrir_conta=self._cb_abrir_conta_token,
                     )
                 else:
                     _popup_falha_git(
@@ -1569,7 +1514,7 @@ class GitUIProjeto(QWidget):
             self._btn_enviar.setEnabled(
                 bool(commits)
                 and not pesados
-                and bool(config_github().token)
+                and bool(self._token_projeto())
                 and self._verificar_remoto()
             )
             if callable(ao_concluir):
@@ -1638,9 +1583,11 @@ class GitUIProjeto(QWidget):
     ):
         if not self._caminho:
             return
-        token = config_github().token
+        token = self._token_projeto()
         if not token:
-            self._terminal.erro("Erro: não há sessão ativa")
+            self._terminal.erro(
+                "A conta vinculada a este projeto não está disponível."
+            )
             return
         evento = self._iniciar_cancelamento_git(
             "Aplicando resolução do conflito de envio"
@@ -1722,9 +1669,11 @@ class GitUIProjeto(QWidget):
     def _ao_enviar_ate(self, commit: dict, _checked=False):
         if not self._caminho:
             return
-        token = config_github().token
+        token = self._token_projeto()
         if not token:
-            self._terminal.erro("Erro: não há sessão ativa")
+            self._terminal.erro(
+                "A conta vinculada a este projeto não está disponível."
+            )
             return
         hash_commit = str(commit.get("hash_completo", "")).strip()
         if not hash_commit:
@@ -2515,8 +2464,8 @@ class GitUIProjeto(QWidget):
         if not _qobject_valido(self):
             return False
 
-        cfg   = config_github()
-        login = cfg.login or ""
+        token = self._token_projeto()
+        login = self._conta_login_projeto if token else ""
         url_origin = self._url_origin()
         tem_remoto = bool(url_origin)
         botao_apagar = getattr(self, "_btn_apagar_git_local", None)
@@ -2553,7 +2502,7 @@ class GitUIProjeto(QWidget):
             if _qobject_valido(botao_enviar):
                 botao_enviar.setEnabled(False)
             if _qobject_valido(botao_atualizar):
-                botao_atualizar.setEnabled(bool(cfg.token))
+                botao_atualizar.setEnabled(bool(token))
             url_limpa = re.sub(r"https://[^@]+@", "https://", url_origin)
             if _qobject_valido(lbl_repo_url):
                 lbl_repo_url.setText(url_limpa)
@@ -2584,9 +2533,8 @@ class GitUIProjeto(QWidget):
         lbl_conta = getattr(self, "_lbl_conta_lateral", None)
         if not _qobject_valido(lbl_conta):
             return
-        cfg = config_github()
-        logado = cfg.esta_logado()
-        login = str(cfg.login or "").strip() if logado else ""
+        logado = bool(self._token_projeto())
+        login = self._conta_login_projeto if logado else ""
         lbl_conta.setText(formatar_rotulo_conta(logado, login))
         if logado:
             cor = tema_global().cor("interface.botao_padrao_texto", VERDE)
@@ -2878,8 +2826,6 @@ class GitUIProjeto(QWidget):
         lay_repo.addWidget(self._gh_lbl_usuario)
         lay_repo.addWidget(self._gh_lbl_estado)
         lay_repo.addWidget(self._gh_lbl_escopos)
-        lay_repo.addWidget(self._btn_gerenciar_token)
-        lay_repo.addWidget(self._btn_sair_conta)
         lbl_repo_titulo = QLabel("Repositório remoto:")
         lbl_repo_titulo.setStyleSheet("font-size:10px; color:#555; background:transparent;")
         lay_repo.addWidget(lbl_repo_titulo)
@@ -2925,7 +2871,9 @@ class GitUIProjeto(QWidget):
         abas_gh.addTab(painel_repo,    "Repositório")
         abas_gh.addTab(painel_enviar,  "Enviar")
         abas_gh.addTab(painel_baixar,  "Baixar")
-        abas_gh.setTabToolTip(0, "Conta, permissões e vínculo do repositório remoto.")
+        abas_gh.setTabToolTip(
+            0, "Conta vinculada a este projeto e vínculo do repositório remoto."
+        )
         abas_gh.setTabToolTip(1, "Consulta versões pendentes e envia ao GitHub.")
         abas_gh.setTabToolTip(2, "Atualiza o projeto com mudanças remotas.")
         abas_gh.currentChanged.connect(self._ao_trocar_aba_github)
@@ -4035,9 +3983,11 @@ class GitUIProjeto(QWidget):
             )
             return
 
-        token = config_github().token
+        token = self._token_projeto()
         if not token:
-            self._terminal.erro("Erro: não há sessão ativa")
+            self._terminal.erro(
+                "A conta vinculada a este projeto não está disponível."
+            )
 
             return
         cache = self._commits_pendentes_cache or {}
@@ -4214,9 +4164,11 @@ class GitUIProjeto(QWidget):
         if not self._caminho:
             return
 
-        token = config_github().token
+        token = self._token_projeto()
         if not token:
-            self._terminal.erro("Erro: não há sessão ativa")
+            self._terminal.erro(
+                "A conta vinculada a este projeto não está disponível."
+            )
             return
 
         if not HenPopup.confirmar(
@@ -4350,9 +4302,11 @@ class GitUIProjeto(QWidget):
         if not self._caminho:
             return
 
-        token = config_github().token
+        token = self._token_projeto()
         if not token:
-            self._terminal.erro("Erro: não há sessão ativa")
+            self._terminal.erro(
+                "A conta vinculada a este projeto não está disponível."
+            )
             return
 
         if not HenPopup.confirmar(
@@ -4440,9 +4394,11 @@ class GitUIProjeto(QWidget):
         if not self._caminho:
             return
 
-        token = config_github().token
+        token = self._token_projeto()
         if not token:
-            self._terminal.erro("Erro: não há sessão ativa")
+            self._terminal.erro(
+                "A conta vinculada a este projeto não está disponível."
+            )
             return
 
         evento = self._iniciar_cancelamento_git(
@@ -4514,9 +4470,11 @@ class GitUIProjeto(QWidget):
 
             return
 
-        token = config_github().token
+        token = self._token_projeto()
         if not token:
-            self._terminal.erro("Erro: não há sessão ativa para baixar do GitHub")
+            self._terminal.erro(
+                "A conta vinculada a este projeto não está disponível."
+            )
             return
 
         if not HenPopup.confirmar(
@@ -4732,7 +4690,8 @@ class GitUIProjeto(QWidget):
 
     def _apagar_versao(self, versao: dict, painel_ref=None):
         """
-        Remove um commit do histórico local e, se token ativo, do GitHub também.
+        Remove um commit local e, se a conta do projeto estiver disponível,
+        atualiza também o histórico remoto.
         Usa git reset --mixed (HEAD) ou git rebase --onto (commits anteriores).
         """
         hash_c = versao.get("hash_curto", "")
@@ -4744,13 +4703,14 @@ class GitUIProjeto(QWidget):
             f"Apagar permanentemente o commit <b>{msg_v}</b> ({hash_c})?",
             informativo=(
                 "Esta ação reescreve o histórico Git e não pode ser desfeita facilmente.\n"
-                "Se houver token ativo, o GitHub também será atualizado com force-push."
+                "Se a conta vinculada estiver disponível, o GitHub também será "
+                "atualizado com force-push."
             ),
             parent=self,
         ):
             return
 
-        token = config_github().token
+        token = self._token_projeto()
         evento = self._iniciar_cancelamento_git()
         if evento is None:
             return

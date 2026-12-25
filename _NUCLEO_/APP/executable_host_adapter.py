@@ -23,6 +23,12 @@ class LegacyMainWindowExecutableHost(MainWindowHostAdapter):
     def project_path(self) -> str | None:
         return getattr(self._window, "current_project_path", None) or None
 
+    def _github_login_for_project(self, project_path: str | None = None) -> str:
+        from _MOTORES_.GITS.git_config import config_github
+
+        caminho = self.project_path if project_path is None else project_path
+        return config_github().conta_projeto(caminho) if caminho else ""
+
     def get_theme(self) -> Mapping[str, object] | CapabilityUnavailable:
         return self._cores_tema()
 
@@ -129,7 +135,8 @@ class LegacyMainWindowExecutableHost(MainWindowHostAdapter):
         try:
             from _MOTORES_.GITS.git_config import config_github
 
-            return bool(config_github().token)
+            login = self._github_login_for_project()
+            return bool(login and config_github().token_da_conta(login))
         except Exception as exc:
             return CapabilityUnavailable(
                 "github_session_available",
@@ -142,10 +149,11 @@ class LegacyMainWindowExecutableHost(MainWindowHostAdapter):
         try:
             from _MOTORES_.GITS.git_config import config_github
 
-            login = config_github().login.strip()
-            if not login:
+            login = self._github_login_for_project()
+            if not login or not config_github().token_da_conta(login):
                 return CapabilityUnavailable(
-                    "github_account_login", "Entre no GitHub pela aba Git primeiro."
+                    "github_account_login",
+                    "Este projeto não tem uma conta GitHub disponível.",
                 )
             return login
         except Exception as exc:
@@ -162,7 +170,9 @@ class LegacyMainWindowExecutableHost(MainWindowHostAdapter):
         try:
             from _MOTORES_.GITS.git_api import GitHubAPI
 
-            return GitHubAPI().validar_scopes(set(required))
+            return GitHubAPI(
+                conta_login=self._github_login_for_project()
+            ).validar_scopes(set(required))
         except Exception as exc:
             return CapabilityUnavailable(
                 "verify_github_scopes",
@@ -177,7 +187,9 @@ class LegacyMainWindowExecutableHost(MainWindowHostAdapter):
         try:
             from _MOTORES_.GITS.git_api import GitHubAPI
 
-            return GitHubAPI().escopos_ausentes(set(required))
+            return GitHubAPI(
+                conta_login=self._github_login_for_project()
+            ).escopos_ausentes(set(required))
         except Exception as exc:
             return CapabilityUnavailable(
                 "github_missing_scopes",
@@ -212,7 +224,9 @@ class LegacyMainWindowExecutableHost(MainWindowHostAdapter):
         try:
             from _MOTORES_.GITS.git_api import GitHubAPI
 
-            repository = GitHubAPI().garantir_repositorio_publico(name)
+            repository = GitHubAPI(
+                conta_login=self._github_login_for_project()
+            ).garantir_repositorio_publico(name)
             return {
                 "name": str(repository.get("name", "")),
                 "owner": str((repository.get("owner") or {}).get("login", "")),
@@ -246,7 +260,9 @@ class LegacyMainWindowExecutableHost(MainWindowHostAdapter):
         try:
             from _MOTORES_.GITS.git_api import GitHubAPI
 
-            return GitHubAPI().configurar_secret_release_externo(
+            return GitHubAPI(
+                conta_login=self._github_login_for_project(project_path)
+            ).configurar_secret_release_externo(
                 componentes[0], componentes[1]
             )
         except Exception as exc:
@@ -319,11 +335,12 @@ class LegacyMainWindowExecutableHost(MainWindowHostAdapter):
             if autenticacao_github:
                 from _MOTORES_.GITS.git_config import config_github
 
-                token = config_github().token
+                login = self._github_login_for_project(project_path)
+                token = config_github().token_da_conta(login)
                 if not token:
                     return CapabilityUnavailable(
                         "run_authenticated_git",
-                        "Nenhuma conta GitHub autenticada ativa.",
+                        "Este projeto não tem uma conta GitHub disponível.",
                     )
                 result = git.executar_autenticado(
                     list(arguments), project_path, token

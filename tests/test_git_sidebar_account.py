@@ -13,7 +13,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 GITS = ROOT / "_MOTORES_" / "GITS"
 PROJECT_UI = GITS / "c__git_ui_projeto" / "_projeto.py"
-ORCHESTRATOR = GITS / "git_ui.py"
 ACCOUNT_FORMATTER_PATH = GITS / "conta_exibicao.py"
 
 
@@ -84,36 +83,34 @@ class GitSidebarAccountTests(unittest.TestCase):
             atualizar,
         )
         self.assertIn(
-            "self._lbl_conta_lateral.setText(formatar_rotulo_conta(logado, login))",
+            "lbl_conta.setText(formatar_rotulo_conta(logado, login))",
             atualizar,
         )
 
-    def test_open_account_switch_and_disconnect_refresh_sidebar_label(self):
-        abrir_projeto = _method_text(
-            PROJECT_UI,
-            "GitUIProjeto",
-            "abrir_projeto",
+    def test_project_panel_has_no_account_management_controls(self):
+        tree = ast.parse(PROJECT_UI.read_text(encoding="utf-8"))
+        project_panel = next(
+            node
+            for node in tree.body
+            if isinstance(node, ast.ClassDef) and node.name == "GitUIProjeto"
         )
-        atualizar_conta = _method_text(
-            PROJECT_UI,
-            "GitUIProjeto",
-            "atualizar_conta",
-        )
-        sair_conta = _method_text(
-            PROJECT_UI,
-            "GitUIProjeto",
-            "_acao_sair_conta",
-        )
-        trocar_conta = _method_text(
-            ORCHESTRATOR,
-            "PainelGitHub",
-            "_ao_conta_trocada",
-        )
+        method_names = {
+            node.name
+            for node in project_panel.body
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        }
+        panel_source = ast.unparse(project_panel)
 
-        self.assertIn("self._atualizar_estado_remoto()", abrir_projeto)
-        self.assertIn("self._atualizar_estado_remoto()", atualizar_conta)
-        self.assertIn("self._atualizar_estado_remoto()", sair_conta)
-        self.assertIn("self._tela_projeto.atualizar_conta()", trocar_conta)
+        self.assertFalse(
+            any(
+                marker in method_name.casefold()
+                for method_name in method_names
+                for marker in ("trocar_conta", "excluir_conta", "apagar_conta", "sair_conta")
+            )
+        )
+        self.assertNotIn("btn_trocar_conta", panel_source)
+        self.assertNotIn("btn_excluir_conta", panel_source)
+        self.assertNotIn("btn_sair_conta", panel_source)
 
 
 if __name__ == "__main__":

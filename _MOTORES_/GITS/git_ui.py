@@ -122,9 +122,6 @@ class PainelGitHub(QWidget):
     def _criar_tela_projeto(self):
         tela = GitUIProjeto(self._terminal, host=self._host)
         tela.set_callback_fechar_projeto(self._ir_para_conta)
-        tela.set_callback_sair(self._ir_para_entrar)
-        tela.set_callback_abrir_conta_token(self.abrir_conta_token)
-        tela.set_callback_conta_trocada(self._ao_conta_trocada)
         tela.set_callback_recriar_tela(self._recriar_tela_projeto)
         tela.commit_realizado.connect(self.commit_realizado)
         tela.push_realizado.connect(self._ao_push_realizado)
@@ -304,9 +301,24 @@ class PainelGitHub(QWidget):
             self._ir_para_conta()
             return
 
+        projeto_trocado = self._projeto_atual != projeto
+        cfg = config_github()
+        conta, disponivel = cfg.preparar_conta_projeto(
+            Path(projeto).name,
+            projeto,
+        )
+        self._tela_projeto.definir_conta_projeto(conta, disponivel)
+        if conta and not disponivel and projeto_trocado:
+            self._terminal.aviso(
+                f"A conta @{conta} vinculada a este projeto não está mais "
+                "disponível neste AppData. Nenhuma outra conta será usada."
+            )
+
         self._projeto_atual = projeto
         if self._tela_projeto._caminho != projeto:
             self._tela_projeto.abrir_projeto(projeto)
+        else:
+            self._tela_projeto.atualizar_conta()
         self._pilha.setCurrentIndex(0)
         if emitir_projeto_baixado:
             self.projeto_baixado.emit(projeto)
@@ -325,13 +337,13 @@ class PainelGitHub(QWidget):
 
     def _ao_push_realizado(self) -> None:
         projeto = self._projeto_valido()
-        if projeto and config_github().esta_logado():
+        if projeto:
             self._mostrar_projeto(projeto)
         self.push_realizado.emit()
 
     def _ao_atualizacao_realizada(self) -> None:
         projeto = self._projeto_valido()
-        if projeto and config_github().esta_logado():
+        if projeto:
             self._mostrar_projeto(projeto)
 
     def _ao_criar_projeto(self):
@@ -370,41 +382,9 @@ class PainelGitHub(QWidget):
 
     def set_projeto(self, caminho: str):
         log.info(_ARQ, "set_projeto", f"projeto definido externamente: {caminho}")
-        self._projeto_atual = self._projeto_valido(caminho)
-        if self._projeto_atual:
-            cfg = config_github()
-            try:
-                projeto = Path(self._projeto_atual)
-                conta_projeto, conta_disponivel = cfg.preparar_conta_projeto(
-                    projeto.name,
-                    str(projeto),
-                )
-                if conta_projeto and not conta_disponivel:
-                    self._terminal.aviso(
-                        f"A conta @{conta_projeto} salva para este projeto "
-                        "foi excluída deste dispositivo. Entre manualmente "
-                        "com outra conta para continuar."
-                    )
-            except (OSError, RuntimeError, TypeError, ValueError) as exc:
-                log.aviso(
-                    _ARQ,
-                    "set_projeto",
-                    f"não consegui registrar/restaurar conta do projeto: {exc}",
-                )
-
-        if not self._projeto_atual:
+        projeto = self._projeto_valido(caminho)
+        if not projeto:
+            self._projeto_atual = None
             self._pilha.setCurrentIndex(0)
             return
-
-        if config_github().esta_logado():
-            self._mostrar_projeto(self._projeto_atual)
-            return
-
-        from .git_gerente import GerenciadorGit
-        git = GerenciadorGit()
-        if git.tem_git(self._projeto_atual):
-            self._mostrar_projeto(self._projeto_atual)
-            log.ok(_ARQ, "set_projeto", "projeto com .git → tela 3")
-        else:
-            self._mostrar_projeto(self._projeto_atual)
-            log.info(_ARQ, "set_projeto", "projeto sem .git → painel do projeto")
+        self._mostrar_projeto(projeto)

@@ -6,20 +6,17 @@ Salva token, usuário e projetos recentes em JSON local.
 from __future__ import annotations
 
 from collections.abc import Iterable
+from copy import deepcopy
 import json
 import os
 from LOG_.log import log
 _ARQ = "git_config.py"
 from pathlib import Path
-from CONFIGURA_ import PASTA_APPDATA, PASTA_SEGURANCA
+from CONFIGURA_ import PASTA_APPDATA
 from COMPARTILHADO_.APPDATA import appdata
 
-_PASTA = Path(PASTA_SEGURANCA)
+_PASTA = Path(PASTA_APPDATA) / "git_github"
 _ARQUIVO = _PASTA / "github_config.json"
-_ARQUIVOS_LEGADOS = (
-    Path(PASTA_APPDATA) / "github_config.json",
-    Path(PASTA_APPDATA).parent / "hen" / "github_config.json",
-)
 
 _PADRAO = {
     "contas": [],
@@ -45,17 +42,16 @@ class ConfiguracaoGitHub:
         try:
             caminho = appdata.caminho_leitura(
                 str(_ARQUIVO),
-                *(str(p) for p in _ARQUIVOS_LEGADOS),
                 validar_json=True,
             )
             if os.path.isfile(caminho):
                 with open(caminho, "r", encoding="utf-8") as f:
                     self._dados = json.load(f)
             else:
-                self._dados = dict(_PADRAO)
+                self._dados = deepcopy(_PADRAO)
             self._migrar_conta_legada()
         except Exception:
-            self._dados = dict(_PADRAO)
+            self._dados = deepcopy(_PADRAO)
 
     def _migrar_conta_legada(self):
         """Migra dados antigos e mantém credenciais somente no perfil da conta."""
@@ -155,13 +151,18 @@ class ConfiguracaoGitHub:
         self.salvar()
 
     def _conta_ativa(self) -> dict | None:
-        login = str(self._dados.get("conta_ativa") or "").casefold()
+        return self._conta_por_login(self._dados.get("conta_ativa") or "")
+
+    def _conta_por_login(self, login: str) -> dict | None:
+        chave = str(login or "").strip().casefold()
+        if not chave:
+            return None
         if not login:
             return None
         return next(
             (
                 conta for conta in self._dados.get("contas", [])
-                if str(conta.get("login") or "").casefold() == login
+                if str(conta.get("login") or "").casefold() == chave
             ),
             None,
         )
@@ -195,6 +196,17 @@ class ConfiguracaoGitHub:
 
     def esta_logado(self) -> bool:
         return bool(self.token and self.login)
+
+    def conta_salva(self, login: str) -> bool:
+        return self._conta_por_login(login) is not None
+
+    def token_da_conta(self, login: str) -> str:
+        conta = self._conta_por_login(login)
+        return str(conta.get("token") or "") if conta else ""
+
+    def nome_da_conta(self, login: str) -> str:
+        conta = self._conta_por_login(login)
+        return str(conta.get("nome") or "") if conta else ""
 
     def limpar_sessao(self):
         self._dados["conta_ativa"] = ""
@@ -247,8 +259,12 @@ class ConfiguracaoGitHub:
         login: str | None = None,
         token: str | None = None,
     ) -> None:
-        """Persiste o resultado validado do token no perfil atualmente ativo."""
-        perfil = self._conta_ativa()
+        """Persiste o resultado no perfil correspondente ao token validado."""
+        perfil = (
+            self._conta_por_login(login)
+            if login is not None
+            else self._conta_ativa()
+        )
         if perfil is None:
             return
         if login is not None and str(perfil.get("login") or "").casefold() != login.casefold():
@@ -268,9 +284,13 @@ class ConfiguracaoGitHub:
         }
         self.salvar()
 
-    def acessos_token(self) -> dict:
-        """Retorna o estado e os escopos reais conhecidos do token ativo."""
-        perfil = self._conta_ativa()
+    def acessos_token(self, login: str | None = None) -> dict:
+        """Retorna o estado e os escopos reais conhecidos de uma conta."""
+        perfil = (
+            self._conta_por_login(login)
+            if login is not None
+            else self._conta_ativa()
+        )
         validacao = perfil.get("validacao_token", {}) if perfil else {}
         return {
             "valido": validacao.get("valido"),
@@ -334,6 +354,10 @@ class ConfiguracaoGitHub:
             None,
         )
 
+    def conta_projeto(self, caminho: str) -> str:
+        projeto = self._projeto_recente_por_caminho(caminho)
+        return str(projeto.get("conta") or "").strip() if projeto else ""
+
     def registrar_abertura_projeto(
         self,
         nome: str,
@@ -344,6 +368,9 @@ class ConfiguracaoGitHub:
         projeto = self._projeto_recente_por_caminho(caminho)
         conta_salva = str(projeto.get("conta") or "").strip() if projeto else ""
         if conta_salva:
+            if url and projeto.get("url") != url:
+                projeto["url"] = url
+                self.salvar()
             return conta_salva
 
         conta = self.login
@@ -356,7 +383,6 @@ class ConfiguracaoGitHub:
             }
             recentes = self._dados.setdefault("projetos_recentes", [])
             recentes.insert(0, projeto)
-            del recentes[10:]
         else:
             projeto.update({
                 "nome": nome,
@@ -373,12 +399,9 @@ class ConfiguracaoGitHub:
         caminho: str,
         url: str = "",
     ) -> tuple[str, bool]:
-        """Registra a primeira conta do projeto ou restaura a já vinculada."""
+        """Vincula a conta inicial sem alterar a sessão global."""
         conta = self.registrar_abertura_projeto(nome, caminho, url)
-        if not conta or self.ativar_conta(conta):
-            return conta, True
-        self.limpar_sessao()
-        return conta, False
+        return conta, not conta or bool(self.token_da_conta(conta))
 
     def adicionar_projeto_recente(self, nome: str, caminho: str, url: str):
         lst = self._dados.get("projetos_recentes", [])
@@ -404,7 +427,7 @@ class ConfiguracaoGitHub:
             "url": url,
             "conta": conta,
         })
-        self._dados["projetos_recentes"] = lst[:10]
+        self._dados["projetos_recentes"] = lst
         self.salvar()
 
     def projetos_recentes(self) -> list[dict]:
